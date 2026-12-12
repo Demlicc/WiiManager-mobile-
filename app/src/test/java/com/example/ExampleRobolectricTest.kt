@@ -30,6 +30,8 @@ class ExampleRobolectricTest {
             "https://github.com/mq1/TinyWiiBackupManager",
             context.getString(R.string.credits_original_url)
         )
+        assertEquals("GPL-3.0", context.getString(R.string.credits_license_badge))
+        assertEquals("https://www.gnu.org/licenses/gpl-3.0.html", context.getString(R.string.credits_license_url))
     }
 
     @Test
