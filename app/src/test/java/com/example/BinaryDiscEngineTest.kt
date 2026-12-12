@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.io.BinaryUtils
+import com.example.io.CoverArtManager
+import com.example.io.CoverArtType
 import com.example.io.DiscHeaderParser
 import com.example.io.HomebrewClient
 import com.example.model.ConsoleSystem
@@ -89,5 +91,36 @@ class BinaryDiscEngineTest {
             HomebrewClient.normalizeHomebrewArchivePath("meta.xml", "usbloader_gx")
         )
         assertNull(HomebrewClient.normalizeHomebrewArchivePath("apps/usbloader_gx/", "usbloader_gx"))
+    }
+
+    @Test
+    fun coverArtUrlBuilder_resolvesRegionAndValidatesGameId() {
+        assertTrue(CoverArtManager.isValidGameId("RMCE01"))
+        assertTrue(CoverArtManager.isValidGameId("GALE01"))
+        assertFalse(CoverArtManager.isValidGameId("AB"))
+        assertFalse(CoverArtManager.isValidGameId("RMC-01"))
+
+        assertEquals(
+            listOf("US", "EN"),
+            CoverArtManager.resolveRegionCandidates("RMCE01", DiscRegion.USA)
+        )
+        assertEquals(
+            listOf("DE", "EN", "US"),
+            CoverArtManager.resolveRegionCandidates("RMCD01", DiscRegion.PAL_DE)
+        )
+        assertEquals(
+            listOf("JA", "EN", "US"),
+            CoverArtManager.resolveRegionCandidates("RMCJ01", DiscRegion.JAPAN)
+        )
+
+        val urls = CoverArtManager.buildCandidateUrls("rmce01", DiscRegion.USA, CoverArtType.COVER_3D)
+        assertEquals(
+            listOf(
+                "https://art.gametdb.com/wii/cover3D/US/RMCE01.png",
+                "https://art.gametdb.com/wii/cover3D/EN/RMCE01.png"
+            ),
+            urls
+        )
+        assertTrue(CoverArtManager.buildCandidateUrls("INVALID!", DiscRegion.PAL, CoverArtType.DISC).isEmpty())
     }
 }

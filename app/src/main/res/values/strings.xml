@@ -7,6 +7,7 @@
     <string name="nav_tools">Tools</string>
     <string name="nav_logs">Logs</string>
     <string name="action_add_folder">Mount Folder</string>
+    <string name="action_import_games">Import</string>
     <string name="action_set_target">Target Drive</string>
     <string name="action_rescan">Rescan</string>
     <string name="action_transfer_selected">Transfer</string>
@@ -18,7 +19,10 @@
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
     <string name="empty_library_title">No Backup Folders Mounted</string>
-    <string name="empty_library_body">Mount an SD card, USB OTG drive, or local folder via Android Storage Access Framework to scan ISO, WBFS, CISO, GCZ, WIA, and RVZ backups.</string>
+    <string name="empty_library_body">Mount an SD card, USB OTG drive, or local folder via Storage Access Framework, or import Wii/GameCube files directly from internal storage.</string>
     <string name="search_placeholder">Search title, Game ID, or region…</string>
     <string name="banner_illustration_desc">Optical discs, SD card, and USB drive storage illustration</string>
+    <string name="muzei_source_title">TinyWii Game Covers</string>
+    <string name="muzei_source_description">Displays cached Wii &amp; GameCube cover art from your TinyWii Backup Library in Muzei Live Wallpaper.</string>
+    <string name="credits_original_url">https://github.com/mq1/TinyWiiBackupManager</string>
 </resources>

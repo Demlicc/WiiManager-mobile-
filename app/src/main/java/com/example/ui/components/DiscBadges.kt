@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -35,19 +37,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.io.BinaryUtils
 import com.example.model.ConsoleSystem
-import com.example.model.DiscFormat
 import com.example.model.GameBackup
 import com.example.model.VerificationState
 import com.example.ui.theme.StatusGameCube
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.StatusWii
+import java.io.File
 
 @Composable
 fun MonoTagChip(
@@ -77,6 +81,7 @@ fun SystemMonogramTile(
     gameId: String,
     system: ConsoleSystem,
     isSelected: Boolean,
+    coverFilePath: String? = null,
     modifier: Modifier = Modifier
 ) {
     val accent = when (system) {
@@ -93,8 +98,8 @@ fun SystemMonogramTile(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 70.dp, height = 68.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(width = 68.dp, height = 88.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(gradient)
     ) {
         Column(
@@ -102,7 +107,7 @@ fun SystemMonogramTile(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
-                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Album,
+                imageVector = Icons.Outlined.Album,
                 contentDescription = system.label,
                 tint = accent,
                 modifier = Modifier.size(22.dp)
@@ -115,6 +120,36 @@ fun SystemMonogramTile(
                 maxLines = 1
             )
         }
+
+        if (!coverFilePath.isNullOrBlank()) {
+            AsyncImage(
+                model = File(coverFilePath),
+                contentDescription = "$gameId cover art",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp)
+            )
+        }
+
+        if (isSelected) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
@@ -122,6 +157,7 @@ fun SystemMonogramTile(
 @Composable
 fun GameBackupCard(
     backup: GameBackup,
+    coverFilePath: String?,
     isSelected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -166,7 +202,8 @@ fun GameBackupCard(
             SystemMonogramTile(
                 gameId = backup.gameId,
                 system = backup.system,
-                isSelected = isSelected
+                isSelected = isSelected,
+                coverFilePath = coverFilePath
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -191,7 +228,7 @@ fun GameBackupCard(
                 }
 
                 Text(
-                    text = "${backup.relativeFolderLabel} • ${backup.primaryFileName}",
+                    text = "${backup.gameId} • ${backup.relativeFolderLabel} • ${backup.primaryFileName}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -277,13 +314,5 @@ fun VerificationMiniIcon(state: VerificationState) {
             tint = MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(16.dp)
         )
-    }
-}
-
-fun formatLabelWithCodecSupport(format: DiscFormat): String {
-    return if (format.supportsPureKotlinConversion) {
-        "${format.displayName} • Native Kotlin Stream"
-    } else {
-        "${format.displayName} • Requires JNI libtinywii_nod.so"
     }
 }

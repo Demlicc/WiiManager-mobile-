@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.io.CoverArtManager
+import com.example.io.CoverArtType
 import com.example.io.HomebrewClient
 import com.example.io.SafTreeHelper
 import com.example.model.AppSettings
@@ -21,20 +23,23 @@ import com.example.model.LogSeverity
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.SystemFilter
+import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.repository.BackupLibraryRepository
 import com.example.repository.JobQueueManager
 import com.example.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 enum class AppTab {
     LIBRARY,
@@ -46,6 +51,7 @@ enum class AppTab {
 
 sealed interface ActiveBackupDialog {
     data class Convert(val backup: GameBackup) : ActiveBackupDialog
+    data class ImportTransfer(val backups: List<GameBackup>, val isImportFromExternalPicker: Boolean) : ActiveBackupDialog
     data class Split(val backup: GameBackup) : ActiveBackupDialog
     data class Merge(val backup: GameBackup) : ActiveBackupDialog
     data class ConfirmDelete(val backups: List<GameBackup>) : ActiveBackupDialog
@@ -63,7 +69,10 @@ data class LibraryUiState(
     val scanStatusText: String = "",
     val detailBackup: GameBackup? = null,
     val activeDialog: ActiveBackupDialog? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val coverPaths: Map<String, String> = emptyMap(),
+    val discArtPaths: Map<String, String> = emptyMap(),
+    val cachedCoversCount: Int = 0
 )
 
 data class HomebrewUiState(
@@ -91,6 +100,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _detailBackupId = MutableStateFlow<String?>(null)
     private val _activeDialog = MutableStateFlow<ActiveBackupDialog?>(null)
     private val _snackbarMessage = MutableStateFlow<String?>(null)
+    private val _coverPaths = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _discArtPaths = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _cachedCoversCount = MutableStateFlow(CoverArtManager.countCachedCovers(context))
 
     private val _homebrewCatalog = MutableStateFlow<HomebrewCatalogState>(HomebrewCatalogState.Loading)
     private val _homebrewSearch = MutableStateFlow("")
@@ -98,6 +110,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private var homebrewLoadedOnce = false
 
     private var scanJob: Job? = null
+    private var coverBatchJob: Job? = null
+    private val coverSemaphore = Semaphore(3)
 
     init {
         jobQueueManager = JobQueueManager(
@@ -117,7 +131,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 jobQueueManager.log(
                     LogSeverity.INFO,
                     "INIT",
-                    "TinyWii Manager ready. Mount a folder or USB/SD drive to begin."
+                    "TinyWii Manager ready. Mount a folder/USB drive or import files."
                 )
             }
         }
@@ -145,12 +159,21 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         ScanUiParams(scanning, status, detailId, dialog, snackbar)
     }
 
+    private val coverStateFlow = combine(
+        _coverPaths,
+        _discArtPaths,
+        _cachedCoversCount
+    ) { covers, discs, count ->
+        Triple(covers, discs, count)
+    }
+
     val uiState: StateFlow<LibraryUiState> = combine(
         settingsRepo.settingsFlow,
         _allBackups,
         filterParamsFlow,
-        scanStateFlow
-    ) { settings, backups, filterParams, scanParams ->
+        scanStateFlow,
+        coverStateFlow
+    ) { settings, backups, filterParams, scanParams, coverTriple ->
         val filtered = filterAndSort(
             backups = backups,
             query = filterParams.query,
@@ -170,7 +193,10 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             scanStatusText = scanParams.scanStatusText,
             detailBackup = detail,
             activeDialog = scanParams.activeDialog,
-            snackbarMessage = scanParams.snackbarMessage
+            snackbarMessage = scanParams.snackbarMessage,
+            coverPaths = coverTriple.first,
+            discArtPaths = coverTriple.second,
+            cachedCoversCount = coverTriple.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -223,6 +249,192 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         val activeDialog: ActiveBackupDialog?,
         val snackbarMessage: String?
     )
+
+    // --- Game Cover & Muzei Integration ---
+
+    private fun prefetchCoversForBackups(backups: List<GameBackup>, forceRefresh: Boolean = false) {
+        coverBatchJob?.cancel()
+        coverBatchJob = viewModelScope.launch(Dispatchers.IO) {
+            var anyAdded = false
+            backups.distinctBy { it.gameId }.forEach { backup ->
+                val gid = backup.gameId
+                if (!CoverArtManager.isValidGameId(gid)) return@forEach
+                launch {
+                    coverSemaphore.withPermit {
+                        val cover3d = CoverArtManager.getOrFetchCover(
+                            context = context,
+                            gameId = gid,
+                            title = backup.displayTitle,
+                            system = backup.system,
+                            region = backup.region,
+                            artType = CoverArtType.COVER_3D,
+                            forceRefresh = forceRefresh
+                        )
+                        val cover2d = if (cover3d == null) {
+                            CoverArtManager.getOrFetchCover(
+                                context = context,
+                                gameId = gid,
+                                title = backup.displayTitle,
+                                system = backup.system,
+                                region = backup.region,
+                                artType = CoverArtType.COVER_2D,
+                                forceRefresh = forceRefresh
+                            )
+                        } else null
+
+                        val bestCover = cover3d ?: cover2d
+                        if (bestCover != null) {
+                            _coverPaths.update { it + (gid to bestCover.absolutePath) }
+                            anyAdded = true
+                        }
+                    }
+                }
+            }
+            if (anyAdded) {
+                _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
+                runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }
+            }
+        }
+    }
+
+    fun fetchDetailArtwork(backup: GameBackup, forceRefresh: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val gid = backup.gameId
+            if (!CoverArtManager.isValidGameId(gid)) return@launch
+            val cover = CoverArtManager.getOrFetchCover(
+                context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.COVER_3D, forceRefresh
+            ) ?: CoverArtManager.getOrFetchCover(
+                context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.COVER_2D, forceRefresh
+            )
+            val disc = CoverArtManager.getOrFetchCover(
+                context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.DISC, forceRefresh
+            )
+            // Also try fetching full flat cover for high-res Muzei wallpapers
+            CoverArtManager.getOrFetchCover(
+                context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.COVER_FULL, forceRefresh
+            )
+            if (cover != null) _coverPaths.update { it + (gid to cover.absolutePath) }
+            if (disc != null) _discArtPaths.update { it + (gid to disc.absolutePath) }
+            _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
+            runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }
+            if (forceRefresh) {
+                _snackbarMessage.value = if (cover != null) {
+                    "Cover art updated for ${backup.displayTitle}"
+                } else {
+                    "No cover art found on GameTDB for $gid"
+                }
+            }
+        }
+    }
+
+    fun fetchAllMissingCovers() {
+        val list = uiState.value.allBackups
+        if (list.isEmpty()) {
+            _snackbarMessage.value = "Scan a backup folder first to fetch covers"
+            return
+        }
+        prefetchCoversForBackups(list, forceRefresh = true)
+        _snackbarMessage.value = "Fetching GameTDB covers for ${list.distinctBy { it.gameId }.size} game(s)…"
+    }
+
+    fun syncCoversToMuzei() {
+        viewModelScope.launch {
+            val synced = runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }.getOrDefault(0)
+            _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
+            if (synced > 0) {
+                jobQueueManager.log(LogSeverity.SUCCESS, "MUZEI", "Synced $synced cover(s) to Muzei Live Wallpaper")
+                _snackbarMessage.value = "Synced $synced game cover(s) to Muzei"
+            } else {
+                _snackbarMessage.value = "No cached covers yet — scan games or tap Fetch Covers first"
+            }
+        }
+    }
+
+    // --- SAF Import from Internal Storage -> USB / SD / Target ---
+
+    fun onImportDocumentsPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val parsedBackups = libraryRepo.parsePickedDocumentsForImport(uris)
+                if (parsedBackups.isEmpty()) {
+                    _snackbarMessage.value = "No supported Wii/GameCube backup files selected"
+                    return@launch
+                }
+                parsedBackups.forEach { b ->
+                    if (CoverArtManager.isValidGameId(b.gameId)) {
+                        CoverArtManager.getOrFetchCover(
+                            context, b.gameId, b.displayTitle, b.system, b.region, CoverArtType.COVER_3D
+                        )?.let { file ->
+                            _coverPaths.update { it + (b.gameId to file.absolutePath) }
+                        }
+                    }
+                }
+                _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+                    backups = parsedBackups,
+                    isImportFromExternalPicker = true
+                )
+            } catch (e: Exception) {
+                val msg = e.message ?: "Failed to inspect selected files"
+                _snackbarMessage.value = msg
+                jobQueueManager.log(LogSeverity.ERROR, "IMPORT", msg)
+            }
+        }
+    }
+
+    fun openTransferDialogForSelection() {
+        val selected = uiState.value.allBackups.filter { it.id in uiState.value.selectedIds }
+        if (selected.isEmpty()) return
+        _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+            backups = selected,
+            isImportFromExternalPicker = false
+        )
+    }
+
+    fun openTransferDialogForSingle(backup: GameBackup) {
+        _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+            backups = listOf(backup),
+            isImportFromExternalPicker = false
+        )
+    }
+
+    fun confirmImportOrTransfer(
+        backups: List<GameBackup>,
+        destRootUri: Uri,
+        destRootName: String,
+        convertWiiIsoToWbfs: Boolean,
+        scrubEmptyBlocks: Boolean,
+        scrubUpdatePartitions: Boolean,
+        wbfsSectorShift: Int,
+        splitPreset: SplitPreset,
+        customSplitMb: Int
+    ) {
+        val settings = uiState.value.settings
+        val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
+            (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
+        } else {
+            splitPreset.maxBytes
+        }
+        backups.forEach { backup ->
+            jobQueueManager.enqueueTransferOrganized(
+                backup = backup,
+                targetRootUri = destRootUri,
+                targetRootName = destRootName,
+                convertToWbfsForWii = convertWiiIsoToWbfs,
+                scrubEmptyBlocks = scrubEmptyBlocks,
+                scrubUpdatePartitions = scrubUpdatePartitions,
+                wbfsSectorShift = wbfsSectorShift,
+                splitBytes = splitBytes,
+                settings = settings
+            )
+        }
+        clearSelection()
+        _activeDialog.value = null
+        _detailBackupId.value = null
+        _snackbarMessage.value = "Queued ${backups.size} import/transfer job(s) -> $destRootName"
+    }
+
+    // --- Homebrew Catalog ---
 
     fun ensureHomebrewCatalogLoaded() {
         if (!homebrewLoadedOnce) {
@@ -286,6 +498,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         installHomebrewApp(customApp, destUri, destName)
     }
 
+    // --- Library & Mounts ---
+
     fun onMountFolderPicked(treeUri: Uri, alsoSetAsTarget: Boolean = false) {
         viewModelScope.launch {
             val granted = SafTreeHelper.takePersistablePermission(context, treeUri)
@@ -337,6 +551,18 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     _scanStatusText.value = status
                 }
                 _allBackups.value = scanned
+                // Populate immediately any already-cached covers from disk
+                val cachedMap = buildMap {
+                    scanned.forEach { b ->
+                        val f = CoverArtManager.getLocalCoverFile(context, b.gameId, CoverArtType.COVER_3D)
+                            ?: CoverArtManager.getLocalCoverFile(context, b.gameId, CoverArtType.COVER_2D)
+                        if (f != null) put(b.gameId, f.absolutePath)
+                    }
+                }
+                if (cachedMap.isNotEmpty()) {
+                    _coverPaths.update { it + cachedMap }
+                }
+                prefetchCoversForBackups(scanned, forceRefresh = false)
                 jobQueueManager.log(
                     LogSeverity.SUCCESS,
                     "SCAN",
@@ -383,6 +609,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     fun openDetail(backup: GameBackup?) {
         _detailBackupId.value = backup?.id
+        if (backup != null) {
+            fetchDetailArtwork(backup, forceRefresh = false)
+        }
     }
 
     fun openDialog(dialog: ActiveBackupDialog?) {
@@ -391,49 +620,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissSnackbar() {
         _snackbarMessage.value = null
-    }
-
-    fun transferSelectedToTarget(convertWiiIsoToWbfs: Boolean = true) {
-        val state = uiState.value
-        val targetUriStr = state.settings.targetDriveUri
-        if (targetUriStr == null) {
-            _snackbarMessage.value = "Select a Target Drive first"
-            return
-        }
-        val selected = state.allBackups.filter { it.id in state.selectedIds }
-        if (selected.isEmpty()) return
-
-        val targetUri = Uri.parse(targetUriStr)
-        val targetName = state.settings.targetDriveName ?: "Target Drive"
-        selected.forEach { backup ->
-            jobQueueManager.enqueueTransferOrganized(
-                backup = backup,
-                targetRootUri = targetUri,
-                targetRootName = targetName,
-                convertToWbfsForWii = convertWiiIsoToWbfs,
-                settings = state.settings
-            )
-        }
-        clearSelection()
-        _snackbarMessage.value = "Queued ${selected.size} transfer(s) to $targetName"
-    }
-
-    fun transferSingleToTarget(backup: GameBackup, convertWiiIsoToWbfs: Boolean = true) {
-        val state = uiState.value
-        val targetUriStr = state.settings.targetDriveUri
-        if (targetUriStr == null) {
-            _snackbarMessage.value = "Set a Target Drive first"
-            return
-        }
-        val targetName = state.settings.targetDriveName ?: "Target Drive"
-        jobQueueManager.enqueueTransferOrganized(
-            backup = backup,
-            targetRootUri = Uri.parse(targetUriStr),
-            targetRootName = targetName,
-            convertToWbfsForWii = convertWiiIsoToWbfs,
-            settings = state.settings
-        )
-        _snackbarMessage.value = "Queued transfer for ${backup.displayTitle}"
     }
 
     fun verifySelected(fullHash: Boolean) {

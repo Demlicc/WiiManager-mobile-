@@ -57,9 +57,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.io.SafTreeHelper
+import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.ui.dialogs.BackupDetailBottomSheet
 import com.example.ui.dialogs.ConfirmDeleteDialog
 import com.example.ui.dialogs.ConvertBackupDialog
+import com.example.ui.dialogs.ImportTransferDialog
 import com.example.ui.dialogs.MergeBackupDialog
 import com.example.ui.dialogs.SplitBackupDialog
 import com.example.ui.screens.HomebrewScreen
@@ -121,6 +123,15 @@ fun TinyWiiApp(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = true)
+    }
+
+    // SAF Multi-File Picker for importing games from Internal Storage / Downloads -> USB / SD
+    val importGamesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            viewModel.onImportDocumentsPicked(uris)
+        }
     }
 
     var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
@@ -205,6 +216,7 @@ fun TinyWiiApp(
                         AppTab.LIBRARY -> LibraryScreen(
                             state = uiState,
                             onMountFolder = { mountFolderLauncher.launch(null) },
+                            onImportGames = { importGamesLauncher.launch(arrayOf("*/*")) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
                             onRescan = { viewModel.rescanLibrary() },
                             onSearchChange = { viewModel.setSearchQuery(it) },
@@ -214,7 +226,7 @@ fun TinyWiiApp(
                             onToggleSelect = { viewModel.toggleSelection(it) },
                             onSelectAll = { viewModel.selectAllVisible() },
                             onClearSelection = { viewModel.clearSelection() },
-                            onTransferSelected = { viewModel.transferSelectedToTarget(true) },
+                            onTransferSelected = { viewModel.openTransferDialogForSelection() },
                             onVerifySelected = { viewModel.verifySelected(fullHash = true) },
                             onDeleteSelected = {
                                 val selectedList = uiState.allBackups.filter { it.id in uiState.selectedIds }
@@ -258,6 +270,7 @@ fun TinyWiiApp(
 
                         AppTab.TOOLS -> ToolsSettingsScreen(
                             settings = uiState.settings,
+                            cachedCoversCount = uiState.cachedCoversCount,
                             onMountFolder = { mountFolderLauncher.launch(null) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
                             onSetMountAsTarget = { viewModel.setExistingMountAsTarget(it) },
@@ -265,6 +278,13 @@ fun TinyWiiApp(
                             onUpdateSplitPreset = { preset, mb -> viewModel.updateSplitPreset(preset, mb) },
                             onUpdateConversionOptions = { empty, upd, shift, buf ->
                                 viewModel.updateConversionOptions(empty, upd, shift, buf)
+                            },
+                            onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
+                            onSyncMuzei = { viewModel.syncCoversToMuzei() },
+                            onOpenMuzei = {
+                                runCatching {
+                                    context.startActivity(TinyWiiCoverArtProvider.createOpenMuzeiIntent(context))
+                                }
                             }
                         )
                     }
@@ -277,12 +297,17 @@ fun TinyWiiApp(
     uiState.detailBackup?.let { backup ->
         BackupDetailBottomSheet(
             backup = backup,
-            hasTargetDrive = uiState.settings.targetDriveUri != null,
+            coverFilePath = uiState.coverPaths[backup.gameId],
+            discArtFilePath = uiState.discArtPaths[backup.gameId],
             onDismiss = { viewModel.openDetail(null) },
-            onTransferToTarget = {
-                viewModel.transferSingleToTarget(backup)
-                viewModel.openDetail(null)
+            onRefreshArtwork = { viewModel.fetchDetailArtwork(backup, forceRefresh = true) },
+            onOpenMuzei = {
+                viewModel.syncCoversToMuzei()
+                runCatching {
+                    context.startActivity(TinyWiiCoverArtProvider.createOpenMuzeiIntent(context))
+                }
             },
+            onTransferToTarget = { viewModel.openTransferDialogForSingle(backup) },
             onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
             onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },
             onOpenMerge = { viewModel.openDialog(ActiveBackupDialog.Merge(backup)) },
@@ -295,6 +320,30 @@ fun TinyWiiApp(
 
     // Operation Dialogs
     when (val dialog = uiState.activeDialog) {
+        is ActiveBackupDialog.ImportTransfer -> ImportTransferDialog(
+            backups = dialog.backups,
+            isImportFromPicker = dialog.isImportFromExternalPicker,
+            settings = uiState.settings,
+            onDismiss = { viewModel.openDialog(null) },
+            onPickTargetDest = { cb ->
+                pendingCustomDestCallback = cb
+                customDestLauncher.launch(null)
+            },
+            onConfirmTransfer = { destUri, destName, convertWbfs, scrubEmpty, scrubUpdate, shift, splitPreset, mb ->
+                viewModel.confirmImportOrTransfer(
+                    backups = dialog.backups,
+                    destRootUri = destUri,
+                    destRootName = destName,
+                    convertWiiIsoToWbfs = convertWbfs,
+                    scrubEmptyBlocks = scrubEmpty,
+                    scrubUpdatePartitions = scrubUpdate,
+                    wbfsSectorShift = shift,
+                    splitPreset = splitPreset,
+                    customSplitMb = mb
+                )
+            }
+        )
+
         is ActiveBackupDialog.Convert -> ConvertBackupDialog(
             backup = dialog.backup,
             settings = uiState.settings,

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -77,6 +77,7 @@ import com.example.viewmodel.LibraryUiState
 fun LibraryScreen(
     state: LibraryUiState,
     onMountFolder: () -> Unit,
+    onImportGames: () -> Unit,
     onPickTargetDrive: () -> Unit,
     onRescan: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -105,29 +106,41 @@ fun LibraryScreen(
     ) {
         Spacer(Modifier.height(8.dp))
 
-        // Summary + Quick SAF Mount Controls
+        // Summary + Quick SAF Mount / Import / Target Controls
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             FilledTonalButton(
                 onClick = onMountFolder,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("mount_folder_button")
             ) {
                 Icon(Icons.Filled.CreateNewFolder, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_add_folder))
+                Spacer(Modifier.width(5.dp))
+                Text("Mount")
+            }
+
+            FilledTonalButton(
+                onClick = onImportGames,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("import_games_button")
+            ) {
+                Icon(Icons.Filled.FileOpen, contentDescription = null)
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(R.string.action_import_games))
             }
 
             OutlinedButton(
                 onClick = onPickTargetDrive,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("set_target_drive_button")
             ) {
                 Icon(Icons.Filled.Usb, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     text = state.settings.targetDriveName ?: stringResource(R.string.action_set_target),
                     maxLines = 1,
@@ -165,7 +178,6 @@ fun LibraryScreen(
             }
         }
 
-        // Batch Action Bar when items selected
         AnimatedVisibility(visible = selectionMode) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -223,6 +235,7 @@ fun LibraryScreen(
         if (state.settings.mountedFolders.isEmpty()) {
             EmptyVaultState(
                 onMountFolder = onMountFolder,
+                onImportGames = onImportGames,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -281,7 +294,6 @@ fun LibraryScreen(
             }
         }
 
-        // Filter Chips + Library Totals
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 8.dp),
@@ -346,6 +358,7 @@ fun LibraryScreen(
                         items(state.visibleBackups, key = { it.id }) { backup ->
                             GameBackupCard(
                                 backup = backup,
+                                coverFilePath = state.coverPaths[backup.gameId],
                                 isSelected = backup.id in state.selectedIds,
                                 selectionMode = selectionMode,
                                 onClick = { onCardClick(backup) },
@@ -362,6 +375,7 @@ fun LibraryScreen(
                         items(state.visibleBackups, key = { it.id }) { backup ->
                             GameBackupCard(
                                 backup = backup,
+                                coverFilePath = state.coverPaths[backup.gameId],
                                 isSelected = backup.id in state.selectedIds,
                                 selectionMode = selectionMode,
                                 onClick = { onCardClick(backup) },
@@ -378,6 +392,7 @@ fun LibraryScreen(
 @Composable
 private fun EmptyVaultState(
     onMountFolder: () -> Unit,
+    onImportGames: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -393,7 +408,7 @@ private fun EmptyVaultState(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(20.dp)
             ) {
                 Image(
@@ -402,7 +417,7 @@ private fun EmptyVaultState(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(160.dp)
                         .clip(RoundedCornerShape(16.dp))
                 )
                 Text(
@@ -423,6 +438,16 @@ private fun EmptyVaultState(
                     Icon(Icons.Filled.CreateNewFolder, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Mount SD / USB / Backup Folder")
+                }
+                OutlinedButton(
+                    onClick = onImportGames,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_import_button")
+                ) {
+                    Icon(Icons.Filled.FileOpen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Import Games from Internal Storage")
                 }
             }
         }

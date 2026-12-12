@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,13 +18,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,15 +48,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.io.NativeDiscCodec
 import com.example.model.AppSettings
 import com.example.model.DiscFormat
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
+import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 
@@ -55,14 +68,20 @@ import com.example.ui.theme.StatusWarning
 @Composable
 fun ToolsSettingsScreen(
     settings: AppSettings,
+    cachedCoversCount: Int,
     onMountFolder: () -> Unit,
     onPickTargetDrive: () -> Unit,
     onSetMountAsTarget: (MountedFolder) -> Unit,
     onRemoveMount: (String) -> Unit,
     onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
+    onFetchAllCovers: () -> Unit,
+    onSyncMuzei: () -> Unit,
+    onOpenMuzei: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val originalRepoUrl = stringResource(R.string.credits_original_url)
     var customMbText by remember(settings.customSplitSizeMb) {
         mutableStateOf(settings.customSplitSizeMb.toString())
     }
@@ -74,7 +93,7 @@ fun ToolsSettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Text("Tools & Storage Settings", style = MaterialTheme.typography.titleLarge)
+        Text("Tools & Einstellungen", style = MaterialTheme.typography.titleLarge)
 
         // Mounted SAF Locations & Target Drive
         SectionCard(title = "SAF Storage Mounts & Target Drive") {
@@ -149,6 +168,55 @@ fun ToolsSettingsScreen(
                             Icon(Icons.Filled.DeleteOutline, contentDescription = "Unmount ${folder.displayName}")
                         }
                     }
+                }
+            }
+        }
+
+        // GameTDB Covers & Muzei Live Wallpaper Integration
+        SectionCard(title = "Game-Cover & Muzei Live Wallpaper") {
+            Text(
+                text = "Lokal gecachte GameTDB-Cover: $cachedCoversCount Spiel(e)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Cover werden automatisch anhand der GAMEID und Region von GameTDB geladen und stehen offline sowie über den integrierten MuzeiArtProvider (${TinyWiiCoverArtProvider.authority(context)}) als Live-Wallpaper-Quelle bereit.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onFetchAllCovers,
+                    modifier = Modifier.testTag("fetch_all_covers_button")
+                ) {
+                    Icon(Icons.Filled.ImageSearch, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cover laden")
+                }
+                OutlinedButton(
+                    onClick = onSyncMuzei,
+                    modifier = Modifier.testTag("sync_muzei_button")
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mit Muzei syncen")
+                }
+                OutlinedButton(
+                    onClick = onOpenMuzei,
+                    modifier = Modifier.testTag("open_muzei_button")
+                ) {
+                    Icon(Icons.Filled.Wallpaper, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (TinyWiiCoverArtProvider.isMuzeiInstalled(context)) {
+                            "Muzei öffnen"
+                        } else {
+                            "Muzei installieren"
+                        }
+                    )
                 }
             }
         }
@@ -304,6 +372,50 @@ fun ToolsSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (nativeReady) StatusSuccess else StatusWarning
             )
+        }
+
+        // Credits & Original-Projekt Card
+        SectionCard(title = "Credits & Original-Projekt") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Code,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Basierend auf TinyWii Backup Manager von QM1 (KiumOne / mq1)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = "Diese Android-App portiert die Kernkonzepte des ursprünglichen Desktop-Tools TinyWii Backup Manager von QM1 (KiumOne) auf Android (Storage Access Framework, automatische QM1-Ordnerstruktur, Homebrew-Download via Open Shop Channel & GameTDB-Cover).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = originalRepoUrl,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Button(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(originalRepoUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("credits_open_original_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Original-Projekt von QM1 (KiumOne) öffnen")
+            }
         }
 
         Spacer(Modifier.height(16.dp))

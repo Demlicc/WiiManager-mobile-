@@ -2,6 +2,7 @@ package com.example.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import com.example.io.DiscHeaderParser
 import com.example.io.SafFileNode
 import com.example.io.SafTreeHelper
@@ -69,6 +70,53 @@ class BackupLibraryRepository(private val context: Context) {
         discovered.sortedBy { it.displayTitle.lowercase() }
     }
 
+    /**
+     * Parses standalone SAF document URIs picked from internal storage / Downloads via OpenMultipleDocuments.
+     * Groups any selected split parts (e.g. .wbfs + .wbf1) and extracts real disc metadata.
+     */
+    suspend fun parsePickedDocumentsForImport(uris: List<Uri>): List<GameBackup> = withContext(Dispatchers.IO) {
+        val nodes = uris.mapNotNull { uri ->
+            val doc = DocumentFile.fromSingleUri(context, uri)
+            val name = doc?.name ?: uri.lastPathSegment ?: return@mapNotNull null
+            val size = doc?.length()?.takeIf { it > 0L } ?: runCatching {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+            }.getOrDefault(0L)
+            SafFileNode(
+                uri = uri,
+                name = name,
+                mimeType = doc?.type ?: "application/octet-stream",
+                sizeBytes = size,
+                lastModifiedMillis = doc?.lastModified() ?: System.currentTimeMillis(),
+                isDirectory = false,
+                parentUri = uri,
+                relativeFolder = "Internal / Picked"
+            )
+        }
+        // Group split parts sharing the same base name even across DocumentProvider single URIs
+        val normalizedForGrouping = nodes.map { it.copy(parentUri = Uri.parse("import://picked")) }
+        val grouped = groupDiscFiles(normalizedForGrouping)
+        grouped.values.map { nodesWithIndex ->
+            val sorted = nodesWithIndex.sortedBy { it.second }
+            val firstNode = sorted.first().first
+            val parts = sorted.map { (node, idx) ->
+                DiscPart(
+                    uriString = node.uri.toString(),
+                    fileName = node.name,
+                    sizeBytes = node.sizeBytes,
+                    partIndex = idx
+                )
+            }
+            DiscHeaderParser.parseBackupGroup(
+                context = context,
+                parts = parts,
+                rootMountUri = Uri.parse("import://picked"),
+                relativeFolder = "Picked File(s)",
+                parentFolderUri = firstNode.parentUri,
+                lastModifiedMillis = sorted.maxOf { it.first.lastModifiedMillis }
+            )
+        }
+    }
+
     private fun groupDiscFiles(files: List<SafFileNode>): Map<SplitGroupKey, List<Pair<SafFileNode, Int>>> {
         val map = LinkedHashMap<SplitGroupKey, MutableList<Pair<SafFileNode, Int>>>()
         for (node in files) {
@@ -119,10 +167,6 @@ class BackupLibraryRepository(private val context: Context) {
         allOk
     }
 
-    /**
-     * Automatically normalizes the file name(s) strictly to `<GAMEID>.<ext>` (and `<GAMEID>.wbf1`, ...)
-     * and normalizes the immediate game folder to `<Full Title> [<GAMEID>]` when inside a game folder.
-     */
     suspend fun renameBackupNormalized(backup: GameBackup): GameBackup? = withContext(Dispatchers.IO) {
         if (backup.gameId.length < 4 || backup.gameId.contains('?')) return@withContext null
         val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
@@ -142,7 +186,6 @@ class BackupLibraryRepository(private val context: Context) {
             updatedParts.add(part.copy(uriString = newUri.toString(), fileName = newPartName))
         }
 
-        // Also normalize parent folder name to `Title [GAMEID]` if it is not the mounted root
         if (backup.relativeFolderLabel != "/" && backup.parentFolderUriString != backup.rootMountUriString) {
             runCatching {
                 SafTreeHelper.renameDocument(context, Uri.parse(backup.parentFolderUriString), folderName)

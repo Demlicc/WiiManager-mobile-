@@ -2,9 +2,16 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.io.CachedCoverRecord
+import com.example.io.CoverArtManager
+import com.example.io.CoverArtType
 import com.example.io.HomebrewClient
 import com.example.model.HomebrewCategory
+import com.example.muzei.TinyWiiCoverArtProvider
+import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +26,10 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
         assertEquals("TinyWii Manager", appName)
+        assertEquals(
+            "https://github.com/mq1/TinyWiiBackupManager",
+            context.getString(R.string.credits_original_url)
+        )
     }
 
     @Test
@@ -51,5 +62,31 @@ class ExampleRobolectricTest {
         assertEquals("USB Loader GX", app.name)
         assertEquals(HomebrewCategory.UTILITIES, app.category)
         assertEquals("https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip", app.archiveUrl)
+    }
+
+    @Test
+    fun `cover cache index feeds Muzei artwork list`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val coverDir = CoverArtManager.getCoversDir(context)
+        val fakeCover = File(coverDir, "RMCE01_${CoverArtType.COVER_3D.apiDir}.png")
+        fakeCover.writeBytes(ByteArray(512) { 0x42 })
+
+        CoverArtManager.upsertIndexRecord(
+            context,
+            CachedCoverRecord(
+                gameId = "RMCE01",
+                title = "Mario Kart Wii",
+                system = "Wii",
+                region = "USA",
+                localPath = fakeCover.absolutePath,
+                remoteUrl = "https://art.gametdb.com/wii/cover3D/US/RMCE01.png"
+            )
+        )
+
+        val artworks = TinyWiiCoverArtProvider.buildArtworkList(context)
+        assertEquals(1, artworks.size)
+        assertEquals("Mario Kart Wii", artworks.first().title)
+        assertEquals("RMCE01", artworks.first().token)
+        assertTrue(artworks.first().byline?.contains("RMCE01") == true)
     }
 }

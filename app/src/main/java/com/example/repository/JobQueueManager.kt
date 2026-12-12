@@ -109,6 +109,10 @@ class JobQueueManager(
         targetRootUri: Uri,
         targetRootName: String,
         convertToWbfsForWii: Boolean,
+        scrubEmptyBlocks: Boolean,
+        scrubUpdatePartitions: Boolean,
+        wbfsSectorShift: Int,
+        splitBytes: Long,
         settings: AppSettings
     ) {
         val op = if (convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.ISO) {
@@ -144,7 +148,7 @@ class JobQueueManager(
                     targetDir = targetDir,
                     baseFileName = gcBase,
                     format = backup.format,
-                    maxSplitBytes = settings.resolveMaxSplitBytes(),
+                    maxSplitBytes = splitBytes,
                     ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                     progressListener = listener
                 )
@@ -157,10 +161,10 @@ class JobQueueManager(
                             sourceParts = backup.parts,
                             targetDir = targetDir,
                             baseFileName = fileBase,
-                            maxSplitBytes = settings.resolveMaxSplitBytes(),
-                            requestedSectorShift = settings.wbfsSectorShift,
-                            scrubEmptyBlocks = settings.scrubEmptyBlocksOnWbfs,
-                            scrubUpdatePartitions = settings.scrubUpdatePartitions,
+                            maxSplitBytes = splitBytes,
+                            requestedSectorShift = wbfsSectorShift,
+                            scrubEmptyBlocks = scrubEmptyBlocks,
+                            scrubUpdatePartitions = scrubUpdatePartitions,
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
@@ -172,7 +176,7 @@ class JobQueueManager(
                             sourceParts = backup.parts,
                             targetDir = targetDir,
                             baseFileName = fileBase,
-                            maxSplitBytes = settings.resolveMaxSplitBytes(),
+                            maxSplitBytes = splitBytes,
                             progressListener = listener
                         )
                         "QM1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
@@ -184,7 +188,7 @@ class JobQueueManager(
                             targetDir = targetDir,
                             baseFileName = fileBase,
                             format = backup.format,
-                            maxSplitBytes = settings.resolveMaxSplitBytes(),
+                            maxSplitBytes = splitBytes,
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
