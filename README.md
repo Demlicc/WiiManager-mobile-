@@ -22,6 +22,7 @@ Mit **TinyWiiAndroid** lassen sich Nintendo Wii- und GameCube-Sicherheitskopien 
   - [5. Cover-Art & Muzei Live Wallpaper](#5-cover-art--muzei-live-wallpaper)
   - [6. Queue- & Live-Log-System](#6-queue---live-log-system)
 - [Unterstützte Disc- & Archiv-Formate](#unterstützte-disc---archiv-formate)
+- [Download: Fertige APK (Direkt-Installation)](#download-fertige-apk-direkt-installation)
 - [Systemvoraussetzungen & Berechtigungen](#systemvoraussetzungen--berechtigungen)
 - [Bauen & Entwickeln](#bauen--entwickeln)
 - [Lizenz](#lizenz)
@@ -106,19 +107,28 @@ Der originale TinyWii Backup Manager von QM1 (KiumOne) gilt in der Wii-Homebrew-
 | **WBFS (Single / Split)** | `.wbfs`, `.wbf1`… | `WBFS` (`0x57424653`) | Ja | Ja (reines Kotlin) |
 | **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | Ja (reines Kotlin) |
 | **GameCube Compressed (GCZ)** | `.gcz` | GCZ Deflate Magic | Ja | Transcode via JNI |
-| **RVZ / WIA** | `.rvz`, `.wia` | `RVZ\1` / `WIA\1` | Ja (Header) | Transcode via JNI |
+| **RVZ / WIA (Dolphin / Wiimm)** | `.rvz`, `.wia` | `RVZ\1` / `WIA\1` | Ja | **RVZ → ISO: Ja (reines Kotlin / ZSTD / XZ / BZip2)** |
 | **NKit ISO** | `.nkit.iso` | NKit Header Tag | Ja (Header) | Standard Stream |
 | **Wii WAD Package** | `.wad` | WAD Type Header (`Is`, `ib`…) | Ja | Ja (Split / Merge) |
 
 ---
 
-## Systemvoraussetzungen & Berechtigungen
+## Download: Fertige APK (Direkt-Installation)
 
-- **Android Version:** Android 8.0 (Oreo / API Level 26) oder neuer. Empfohlen: Android 12+ für Material You Dynamic Colors.
-- **Berechtigungen:**
-  - `android.permission.INTERNET` (Herunterladen von Homebrew-Apps, GameTDB-Covern und Online-Cheats)
-  - `android.permission.ACCESS_NETWORK_STATE` (Verbindungsprüfung)
-- **Speicherzugriff:** 100 % compliant mit Android Scoped Storage über das **Storage Access Framework (SAF)** (`ACTION_OPEN_DOCUMENT_TREE` und `ACTION_OPEN_DOCUMENT`). Keine gefährlichen oder veralteten Legacy-Speicherrechte erforderlich!
+Um die App direkt auf einem Android-Gerät zu installieren, musst du **kein Quellcode-ZIP** entpacken oder manuell kompilieren:
+
+1. **GitHub Actions Artifacts (Jeder Commit/Build):**
+   - Wechsle im GitHub-Repository oben auf den Reiter **[Actions](../../actions)**.
+   - Klicke auf den obersten, erfolgreichen Workflow-Lauf (*Android CI & APK Build*).
+   - Scrolle ganz nach unten zum Bereich **Artifacts**.
+   - Klicke auf **`app-debug`** (bzw. `tinywii-manager-debug-apk`). Der Download startet sofort.
+   - Die heruntergeladene Datei enthält direkt die installierbare **`app-debug.apk`**.
+
+2. **GitHub Releases (Stabile Versionen):**
+   - Unter **[Releases](../../releases)** steht für jeden Release-Tag die fertige **`app-debug.apk`** direkt zum Einzel-Download bereit.
+
+3. **Installation auf Android:**
+   - Öffne die `.apk`-Datei auf deinem Smartphone oder Tablet und bestätige die Installation (ggf. „Aus dieser Quelle installieren“ einmalig in den Android-Einstellungen erlauben).
 
 ---
 

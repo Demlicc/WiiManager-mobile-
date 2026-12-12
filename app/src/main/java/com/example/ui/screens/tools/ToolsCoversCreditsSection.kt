@@ -117,7 +117,7 @@ fun ToolsCoversCreditsSection(
     ToolsSectionCard(title = "Format Codec Matrix & Native JNI Bridge") {
         val nativeReady = NativeDiscCodec.isAvailable
         Text(
-            text = "Pure Kotlin Stream Engine: ISO ↔ WBFS (Single/Split), ISO ↔ CISO, CISO → WBFS, WAD Header/TMD/Chunk Split & Unpack, Ocarina .gct Compiler, Byte Split/Merge, CRC32/SHA-1, OSC Homebrew & .wii Stream Downloader.",
+            text = "Pure Kotlin Stream Engine: ISO ↔ WBFS (Single/Split), ISO ↔ CISO, CISO → WBFS, RVZ / WIA → ISO (Zstandard, LZMA, LZMA2, Bzip2, Purge), WAD Header/TMD/Chunk Split & Unpack, Ocarina .gct Compiler, Byte Split/Merge, CRC32/SHA-1, OSC Homebrew & .wii Stream Downloader.",
             style = MaterialTheme.typography.bodySmall,
             color = StatusSuccess
         )
@@ -125,10 +125,10 @@ fun ToolsCoversCreditsSection(
             text = if (nativeReady) {
                 "Native JNI Codec (libtinywii_nod.so): LOADED (${NativeDiscCodec.nativeGetCodecVersion()})"
             } else {
-                "Native JNI Codec (libtinywii_nod.so): NOT BUNDLED\n${NativeDiscCodec.describeMissingNativeRequirement(DiscFormat.RVZ)}"
+                "Native JNI Codec (libtinywii_nod.so): OPTIONAL (nicht erforderlich für RVZ → ISO; RVZ/WIA Decompression läuft 100% in reinem Kotlin)"
             },
             style = MaterialTheme.typography.bodySmall,
-            color = if (nativeReady) StatusSuccess else StatusWarning
+            color = StatusSuccess
         )
     }
 

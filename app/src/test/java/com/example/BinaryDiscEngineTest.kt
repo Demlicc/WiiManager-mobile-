@@ -271,4 +271,74 @@ class BinaryDiscEngineTest {
         val dups = SelectionTransferToolkit.findDuplicateGameIds(listOf(sample, sample.copy(id = "2")))
         assertEquals(1, dups.size)
     }
+
+    @Test
+    fun discFormat_rvzAndWiaSupportPureKotlinConversion() {
+        assertTrue(DiscFormat.RVZ.supportsPureKotlinConversion)
+        assertFalse(DiscFormat.RVZ.requiresNativeBridgeForTranscode)
+        assertTrue(DiscFormat.WIA.supportsPureKotlinConversion)
+        assertFalse(DiscFormat.WIA.requiresNativeBridgeForTranscode)
+    }
+
+    @Test
+    fun laggedFibonacciGenerator_generatesDeterministicBytes() {
+        val lfg1 = com.example.io.LaggedFibonacciGenerator()
+        val buf1 = ByteArray(1024)
+        lfg1.fillBuffer(buf1, 0, 1024)
+
+        val lfg2 = com.example.io.LaggedFibonacciGenerator()
+        val buf2 = ByteArray(1024)
+        lfg2.fillBuffer(buf2, 0, 1024)
+
+        assertArrayEquals(buf1, buf2)
+        assertFalse(buf1.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun wiiSectorCrypto_generatesValidHashTreeAndEncrypts() {
+        val payload = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_DATA_SIZE)
+        for (i in payload.indices) {
+            payload[i] = (i % 256).toByte()
+        }
+
+        val header = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE)
+        com.example.io.WiiSectorCrypto.buildHashHeader(payload, 0, header, 0)
+
+        // Ensure H0 is non-zero
+        assertFalse(header.copyOfRange(0, 620).all { it == 0.toByte() })
+
+        // Full sector = header + payload
+        val sector = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_TOTAL_SIZE)
+        System.arraycopy(header, 0, sector, 0, com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE)
+        System.arraycopy(payload, 0, sector, com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE, com.example.io.WiiSectorCrypto.SECTOR_DATA_SIZE)
+
+        com.example.io.WiiSectorCrypto.encryptSectorInPlace(sector, 0, com.example.io.WiiSectorCrypto.COMMON_KEY_RETAIL)
+
+        // After encryption, bytes should not equal the plain payload
+        assertFalse(sector.copyOfRange(0x400, 0x420).contentEquals(payload.copyOfRange(0, 0x20)))
+    }
+
+    @Test
+    fun rvzDecoder_decompressBlockHandlesPurgeAndNone() {
+        val purgeBuf = ByteArray(512) { 0xFF.toByte() }
+        com.example.io.RvzDecoder.decompressBlock(
+            codec = com.example.io.RvzDecoder.COMPRESSION_PURGE,
+            compressedData = ByteArray(0),
+            compressedLen = 0,
+            outputBuffer = purgeBuf,
+            expectedLen = 512
+        )
+        assertTrue(purgeBuf.all { it == 0.toByte() })
+
+        val rawInput = byteArrayOf(1, 2, 3, 4, 5)
+        val rawOutput = ByteArray(5)
+        com.example.io.RvzDecoder.decompressBlock(
+            codec = com.example.io.RvzDecoder.COMPRESSION_NONE,
+            compressedData = rawInput,
+            compressedLen = 5,
+            outputBuffer = rawOutput,
+            expectedLen = 5
+        )
+        assertArrayEquals(rawInput, rawOutput)
+    }
 }

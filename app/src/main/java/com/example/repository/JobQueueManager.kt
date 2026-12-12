@@ -6,6 +6,7 @@ import com.example.io.BinaryUtils
 import com.example.io.DiscVerifier
 import com.example.io.HomebrewClient
 import com.example.io.NativeDiscCodec
+import com.example.io.RvzDecoder
 import com.example.io.SafTreeHelper
 import com.example.io.SplitMergeEngine
 import com.example.io.TransferProgressListener
@@ -234,6 +235,7 @@ class JobQueueManager(
             backup.format == DiscFormat.ISO && targetFormat == DiscFormat.CISO -> JobOperationType.CONVERT_ISO_TO_CISO
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_CISO_TO_ISO
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.WBFS -> JobOperationType.CONVERT_CISO_TO_WBFS
+            (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_RVZ_TO_ISO
             else -> JobOperationType.NATIVE_TRANSCODE
         }
 
@@ -315,6 +317,18 @@ class JobQueueManager(
                         progressListener = listener
                     )
                     "Created $folderName/$fileBase.wbfs (${res.outputParts.size} part(s))"
+                }
+                JobOperationType.CONVERT_RVZ_TO_ISO -> {
+                    val srcUri = Uri.parse(backup.primaryUriString)
+                    val res = RvzDecoder.convertRvzToIso(
+                        context = context,
+                        sourceUri = srcUri,
+                        targetDir = gameFolderDir,
+                        baseFileName = fileBase,
+                        maxSplitBytes = splitBytes,
+                        progressListener = listener
+                    )
+                    "Created $folderName/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)}) via pure Kotlin decoder"
                 }
                 JobOperationType.NATIVE_TRANSCODE -> {
                     if (!NativeDiscCodec.isAvailable) {

@@ -10,8 +10,8 @@ enum class DiscFormat(
     WBFS("WBFS", "wbfs", true, false),
     CISO("CISO", "ciso", true, false),
     GCZ("GCZ (Dolphin)", "gcz", false, true),
-    WIA("WIA (Wiimm)", "wia", false, true),
-    RVZ("RVZ (Dolphin)", "rvz", false, true),
+    WIA("WIA (Wiimm)", "wia", true, false),
+    RVZ("RVZ (Dolphin)", "rvz", true, false),
     NKIT("NKit ISO", "iso", false, true),
     UNKNOWN("Unknown", "", false, false);
 
