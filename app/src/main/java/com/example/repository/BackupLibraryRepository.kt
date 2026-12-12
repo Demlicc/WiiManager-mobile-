@@ -71,6 +71,9 @@ class BackupLibraryRepository(private val context: Context) {
                     relativeFolder = firstNode.relativeFolder,
                     parentFolderUri = firstNode.parentUri,
                     lastModifiedMillis = sorted.maxOf { it.first.lastModifiedMillis }
+                ).copy(
+                    sourceType = folder.sourceType,
+                    mountDisplayName = folder.displayName
                 )
                 discovered.add(backup)
             }
@@ -127,6 +130,7 @@ class BackupLibraryRepository(private val context: Context) {
         grouped.values.map { nodesWithIndex ->
             val sorted = nodesWithIndex.sortedBy { it.second }
             val firstNode = sorted.first().first
+            val detectedSource = SafTreeHelper.detectStorageSourceType(context, firstNode.uri)
             val parts = sorted.map { (node, idx) ->
                 DiscPart(
                     uriString = node.uri.toString(),
@@ -139,9 +143,12 @@ class BackupLibraryRepository(private val context: Context) {
                 context = context,
                 parts = parts,
                 rootMountUri = Uri.parse("import://picked"),
-                relativeFolder = "Picked File(s)",
+                relativeFolder = detectedSource.label,
                 parentFolderUri = firstNode.parentUri,
                 lastModifiedMillis = sorted.maxOf { it.first.lastModifiedMillis }
+            ).copy(
+                sourceType = detectedSource,
+                mountDisplayName = detectedSource.label
             )
         }
     }

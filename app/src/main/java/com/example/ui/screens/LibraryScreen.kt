@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -41,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -49,8 +52,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,16 +69,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.io.BinaryUtils
 import com.example.model.GameBackup
 import com.example.model.LibrarySortOrder
+import com.example.model.StorageSourceType
 import com.example.model.SystemFilter
 import com.example.ui.components.GameBackupCard
 import com.example.viewmodel.LibraryUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: LibraryUiState,
@@ -80,6 +90,7 @@ fun LibraryScreen(
     onImportGames: () -> Unit,
     onPickTargetDrive: () -> Unit,
     onRescan: () -> Unit,
+    onSourceTabChange: (StorageSourceType) -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (SystemFilter) -> Unit,
     onSortChange: (LibrarySortOrder) -> Unit,
@@ -106,7 +117,7 @@ fun LibraryScreen(
     ) {
         Spacer(Modifier.height(8.dp))
 
-        // Summary + Quick SAF Mount / Import / Target Controls
+        // Top Action Bar: Mount | Import | Target Drive (top-right next to Import) | Rescan
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -156,6 +167,102 @@ fun LibraryScreen(
                 Icon(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.action_rescan)
+                )
+            }
+        }
+
+        // Strict Source Separation Tabs: Interner Speicher vs. USB / SD-Karte
+        val selectedIndex = if (state.selectedSourceTab == StorageSourceType.INTERNAL) 0 else 1
+        PrimaryTabRow(
+            selectedTabIndex = selectedIndex,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+        ) {
+            Tab(
+                selected = selectedIndex == 0,
+                onClick = { onSourceTabChange(StorageSourceType.INTERNAL) },
+                modifier = Modifier.testTag("source_tab_internal"),
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Interner Speicher (${state.internalBackupCount})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            )
+            Tab(
+                selected = selectedIndex == 1,
+                onClick = { onSourceTabChange(StorageSourceType.USB_SD) },
+                modifier = Modifier.testTag("source_tab_usb_sd"),
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "USB / SD-Karte (${state.externalBackupCount})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            )
+        }
+
+        // Clear Quelle -> Ziel status strip
+        val activeSourceMounts = state.settings.mountedFolders.filter { it.sourceType == state.selectedSourceTab }
+        val mountSummary = if (activeSourceMounts.isEmpty()) {
+            "Kein Ordner verknüpft"
+        } else {
+            activeSourceMounts.joinToString(", ") { it.displayName }
+        }
+        val targetFree = state.targetStorageSpace?.let {
+            " (${BinaryUtils.formatByteSize(it.availableBytes)} frei)"
+        } ?: ""
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Quelle (${state.selectedSourceTab.shortBadge}): $mountSummary",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Ziel: ${state.settings.targetDriveName ?: "—"} $targetFree".trim(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -249,7 +356,7 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp)
+                .padding(top = 8.dp)
         ) {
             OutlinedTextField(
                 value = state.searchQuery,
@@ -321,36 +428,69 @@ fun LibraryScreen(
                 ""
             }
             Text(
-                text = "${state.visibleBackups.size} backup(s) • ${BinaryUtils.formatByteSize(totalSize)}$dupNote",
+                text = "${state.visibleBackups.size} in ${state.selectedSourceTab.shortBadge} • ${BinaryUtils.formatByteSize(totalSize)}$dupNote",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            val freeSpace = state.targetStorageSpace?.let {
-                " • ${BinaryUtils.formatByteSize(it.availableBytes)} frei"
-            } ?: ""
             Text(
-                text = "${state.settings.mountedFolders.size} mount(s)$freeSpace",
+                text = "${activeSourceMounts.size} Ordner",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
         }
 
         if (state.visibleBackups.isEmpty() && !state.isScanning) {
+            val otherSource = if (state.selectedSourceTab == StorageSourceType.INTERNAL) {
+                StorageSourceType.USB_SD
+            } else {
+                StorageSourceType.INTERNAL
+            }
+            val otherCount = if (otherSource == StorageSourceType.INTERNAL) {
+                state.internalBackupCount
+            } else {
+                state.externalBackupCount
+            }
+            val currentSourceCount = if (state.selectedSourceTab == StorageSourceType.INTERNAL) {
+                state.internalBackupCount
+            } else {
+                state.externalBackupCount
+            }
+
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                Text(
-                    text = if (state.allBackups.isEmpty()) {
-                        "No Wii/GameCube backups (.iso, .wbfs, .ciso, .rvz, .wia, .gcz) found in mounted folders."
-                    } else {
-                        "No backups match the current search or filter."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(20.dp)
+                ) {
+                    Text(
+                        text = when {
+                            currentSourceCount == 0 && activeSourceMounts.isEmpty() ->
+                                "Für „${state.selectedSourceTab.label}“ ist noch kein Ordner gemountet. Beide Quellen werden strikt getrennt angezeigt."
+                            currentSourceCount == 0 ->
+                                "Keine Wii/GameCube-Backups auf „${state.selectedSourceTab.label}“ gefunden."
+                            else ->
+                                "Keine Backups in „${state.selectedSourceTab.label}“ passen zur aktuellen Suche/Filterung."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    if (otherCount > 0) {
+                        FilledTonalButton(onClick = { onSourceTabChange(otherSource) }) {
+                            Text("Zu ${otherSource.label} wechseln ($otherCount)")
+                        }
+                    }
+                    if (activeSourceMounts.isEmpty()) {
+                        TextButton(onClick = onMountFolder) {
+                            Text("Ordner für ${state.selectedSourceTab.label} mounten")
+                        }
+                    }
+                }
             }
         } else {
             BoxWithConstraints(modifier = Modifier.weight(1f)) {

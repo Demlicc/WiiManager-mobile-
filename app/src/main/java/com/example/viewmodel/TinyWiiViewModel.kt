@@ -21,11 +21,13 @@ import com.example.model.GameCheatSet
 import com.example.model.HomebrewApp
 import com.example.model.HomebrewCatalogState
 import com.example.model.HomebrewCategory
+import com.example.model.JobOperationType
 import com.example.model.LibrarySortOrder
 import com.example.model.LogEntry
 import com.example.model.LogSeverity
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
+import com.example.model.StorageSourceType
 import com.example.model.StorageSpaceInfo
 import com.example.model.SystemFilter
 import com.example.model.WadFileInfo
@@ -72,6 +74,9 @@ data class LibraryUiState(
     val settings: AppSettings = AppSettings(),
     val allBackups: List<GameBackup> = emptyList(),
     val visibleBackups: List<GameBackup> = emptyList(),
+    val selectedSourceTab: StorageSourceType = StorageSourceType.INTERNAL,
+    val internalBackupCount: Int = 0,
+    val externalBackupCount: Int = 0,
     val searchQuery: String = "",
     val systemFilter: SystemFilter = SystemFilter.ALL,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.TITLE_ASC,
@@ -100,7 +105,8 @@ data class HomebrewUiState(
     val catalogState: HomebrewCatalogState = HomebrewCatalogState.Loading,
     val visibleApps: List<HomebrewApp> = emptyList(),
     val searchQuery: String = "",
-    val selectedCategory: HomebrewCategory = HomebrewCategory.ALL
+    val selectedCategory: HomebrewCategory = HomebrewCategory.ALL,
+    val homebrewJobsBySlug: Map<String, BackupJob> = emptyMap()
 )
 
 class TinyWiiViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,6 +118,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private lateinit var jobQueueManager: JobQueueManager
 
     private val _allBackups = MutableStateFlow<List<GameBackup>>(emptyList())
+    private val _selectedSourceTab = MutableStateFlow(StorageSourceType.INTERNAL)
     private val _searchQuery = MutableStateFlow("")
     private val _systemFilter = MutableStateFlow(SystemFilter.ALL)
     private val _sortOrder = MutableStateFlow(LibrarySortOrder.TITLE_ASC)
@@ -171,12 +178,13 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     val logs: StateFlow<List<LogEntry>> = jobQueueManager.logs
 
     private val filterParamsFlow = combine(
+        _selectedSourceTab,
         _searchQuery,
         _systemFilter,
         _sortOrder,
         _selectedIds
-    ) { query, filter, sort, selected ->
-        FilterParams(query, filter, sort, selected)
+    ) { sourceTab, query, filter, sort, selected ->
+        FilterParams(sourceTab, query, filter, sort, selected)
     }
 
     private val scanStateFlow = combine(
@@ -205,21 +213,27 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         scanStateFlow,
         coverAndSpaceFlow
     ) { settings, backups, filterParams, scanParams, coverSpace ->
+        // Strict separation: never mix Internal Storage and USB/SD-Card backups in the visible list
+        val sourceBackups = backups.filter { it.sourceType == filterParams.sourceTab }
         val filtered = filterAndSort(
-            backups = backups,
+            backups = sourceBackups,
             query = filterParams.query,
             filter = filterParams.filter,
             sortOrder = filterParams.sort
         )
         val detail = scanParams.detailId?.let { id -> backups.firstOrNull { it.id == id } }
+        val visibleIdSet = filtered.map { it.id }.toSet()
         LibraryUiState(
             settings = settings,
             allBackups = backups,
             visibleBackups = filtered,
+            selectedSourceTab = filterParams.sourceTab,
+            internalBackupCount = backups.count { it.sourceType == StorageSourceType.INTERNAL },
+            externalBackupCount = backups.count { it.sourceType == StorageSourceType.USB_SD },
             searchQuery = filterParams.query,
             systemFilter = filterParams.filter,
             sortOrder = filterParams.sort,
-            selectedIds = filterParams.selected.intersect(backups.map { it.id }.toSet()),
+            selectedIds = filterParams.selected.intersect(visibleIdSet),
             isScanning = scanParams.isScanning,
             scanStatusText = scanParams.scanStatusText,
             detailBackup = detail,
@@ -260,8 +274,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     val homebrewUiState: StateFlow<HomebrewUiState> = combine(
         _homebrewCatalog,
         _homebrewSearch,
-        _homebrewCategory
-    ) { catalog, query, category ->
+        _homebrewCategory,
+        jobQueueManager.jobs
+    ) { catalog, query, category, allJobs ->
         val visible = if (catalog is HomebrewCatalogState.Success) {
             val q = query.trim().lowercase()
             catalog.apps.filter { app ->
@@ -276,11 +291,16 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         } else {
             emptyList()
         }
+        val jobsBySlug = allJobs
+            .filter { it.operation == JobOperationType.HOMEBREW_INSTALL }
+            .distinctBy { it.gameId }
+            .associateBy { it.gameId }
         HomebrewUiState(
             catalogState = catalog,
             visibleApps = visible,
             searchQuery = query,
-            selectedCategory = category
+            selectedCategory = category,
+            homebrewJobsBySlug = jobsBySlug
         )
     }.stateIn(
         scope = viewModelScope,
@@ -289,6 +309,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     )
 
     private data class FilterParams(
+        val sourceTab: StorageSourceType,
         val query: String,
         val filter: SystemFilter,
         val sort: LibrarySortOrder,
@@ -797,6 +818,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun installHomebrewApp(app: HomebrewApp, destUri: Uri, destName: String) {
+        if (uiState.value.settings.targetDriveUri == null) {
+            viewModelScope.launch {
+                settingsRepo.setTargetDrive(destUri.toString(), destName)
+                refreshTargetStorageSpace(destUri.toString())
+            }
+        }
         jobQueueManager.enqueueHomebrewInstall(
             app = app,
             targetRootUri = destUri,
@@ -833,20 +860,40 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val granted = SafTreeHelper.takePersistablePermission(context, treeUri)
             val name = SafTreeHelper.getTreeDisplayName(context, treeUri)
+            val detectedSource = SafTreeHelper.detectStorageSourceType(context, treeUri)
             if (!granted) {
-                jobQueueManager.log(LogSeverity.WARNING, "SAF", "Limited URI permission for $name")
+                jobQueueManager.log(LogSeverity.WARNING, "SAF", "Eingeschränkte URI-Berechtigung für $name")
             }
+            // Mount with classified sourceType (INTERNAL vs USB_SD) so both sources never mix
+            settingsRepo.addMountedFolder(
+                MountedFolder(
+                    uriString = treeUri.toString(),
+                    displayName = name,
+                    sourceType = detectedSource
+                )
+            )
             if (alsoSetAsTarget) {
                 settingsRepo.setTargetDrive(treeUri.toString(), name)
                 refreshTargetStorageSpace(treeUri.toString())
-                jobQueueManager.log(LogSeverity.SUCCESS, "TARGET", "Target drive set to '$name'")
-                _snackbarMessage.value = "Target drive set: $name"
+                if (uiState.value.settings.mountedFolders.none { it.sourceType == StorageSourceType.INTERNAL }) {
+                    _selectedSourceTab.value = detectedSource
+                }
+                jobQueueManager.log(
+                    LogSeverity.SUCCESS,
+                    "TARGET",
+                    "Ziel-Laufwerk gesetzt: '$name' (${detectedSource.label})"
+                )
+                _snackbarMessage.value = "Ziel-Laufwerk (${detectedSource.shortBadge}): $name"
             } else {
-                settingsRepo.addMountedFolder(MountedFolder(treeUri.toString(), name))
-                jobQueueManager.log(LogSeverity.SUCCESS, "MOUNT", "Mounted folder '$name'")
-                _snackbarMessage.value = "Mounted: $name"
-                rescanLibrary()
+                _selectedSourceTab.value = detectedSource
+                jobQueueManager.log(
+                    LogSeverity.SUCCESS,
+                    "MOUNT",
+                    "Ordner gemountet: '$name' (${detectedSource.label})"
+                )
+                _snackbarMessage.value = "${detectedSource.shortBadge} gemountet: $name"
             }
+            rescanLibrary()
         }
     }
 
@@ -855,7 +902,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             settingsRepo.removeMountedFolder(uriString)
             _allBackups.update { list -> list.filterNot { it.rootMountUriString == uriString } }
             refreshTargetStorageSpace()
-            jobQueueManager.log(LogSeverity.INFO, "MOUNT", "Unmounted folder $uriString")
+            jobQueueManager.log(LogSeverity.INFO, "MOUNT", "Ordner getrennt: $uriString")
         }
     }
 
@@ -863,7 +910,29 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             settingsRepo.setTargetDrive(folder.uriString, folder.displayName)
             refreshTargetStorageSpace(folder.uriString)
-            _snackbarMessage.value = "Target drive set: ${folder.displayName}"
+            _snackbarMessage.value = "Ziel-Laufwerk: ${folder.displayName} (${folder.sourceType.shortBadge})"
+        }
+    }
+
+    fun toggleMountSourceType(folder: MountedFolder) {
+        val nextType = if (folder.sourceType == StorageSourceType.INTERNAL) {
+            StorageSourceType.USB_SD
+        } else {
+            StorageSourceType.INTERNAL
+        }
+        viewModelScope.launch {
+            settingsRepo.updateMountSourceType(folder.uriString, nextType)
+            _allBackups.update { list ->
+                list.map { item ->
+                    if (item.rootMountUriString == folder.uriString) {
+                        item.copy(sourceType = nextType)
+                    } else {
+                        item
+                    }
+                }
+            }
+            _selectedSourceTab.value = nextType
+            _snackbarMessage.value = "${folder.displayName} -> ${nextType.label}"
         }
     }
 
@@ -917,6 +986,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 _scanStatusText.value = ""
             }
         }
+    }
+
+    fun setSourceTab(sourceType: StorageSourceType) {
+        _selectedSourceTab.value = sourceType
+        _selectedIds.value = emptySet()
     }
 
     fun setSearchQuery(query: String) {

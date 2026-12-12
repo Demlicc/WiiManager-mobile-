@@ -57,6 +57,7 @@ fun ToolsTransferSection(
     onMountFolder: () -> Unit,
     onPickTargetDrive: () -> Unit,
     onSetMountAsTarget: (MountedFolder) -> Unit,
+    onToggleMountSourceType: (MountedFolder) -> Unit,
     onRemoveMount: (String) -> Unit,
     onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
@@ -148,9 +149,14 @@ fun ToolsTransferSection(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    FilterChip(
+                        selected = folder.sourceType == com.example.model.StorageSourceType.USB_SD,
+                        onClick = { onToggleMountSourceType(folder) },
+                        label = { Text(folder.sourceType.shortBadge) }
+                    )
                     if (settings.targetDriveUri != folder.uriString) {
                         TextButton(onClick = { onSetMountAsTarget(folder) }) {
-                            Text("Als Ziel")
+                            Text("Ziel")
                         }
                     }
                     IconButton(onClick = { onRemoveMount(folder.uriString) }) {

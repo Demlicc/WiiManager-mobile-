@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
+import com.example.model.StorageSourceType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -59,10 +60,25 @@ class SettingsRepository(private val context: Context) {
     suspend fun addMountedFolder(folder: MountedFolder) {
         context.tinyWiiDataStore.edit { prefs ->
             val current = parseMountedFolders(prefs[Keys.MOUNTED_FOLDERS].orEmpty()).toMutableList()
-            if (current.none { it.uriString == folder.uriString }) {
+            val idx = current.indexOfFirst { it.uriString == folder.uriString }
+            if (idx < 0) {
                 current.add(folder)
+            } else {
+                current[idx] = current[idx].copy(
+                    displayName = folder.displayName,
+                    sourceType = folder.sourceType
+                )
             }
             prefs[Keys.MOUNTED_FOLDERS] = serializeMountedFolders(current)
+        }
+    }
+
+    suspend fun updateMountSourceType(uriString: String, sourceType: StorageSourceType) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val updated = parseMountedFolders(prefs[Keys.MOUNTED_FOLDERS].orEmpty()).map { folder ->
+                if (folder.uriString == uriString) folder.copy(sourceType = sourceType) else folder
+            }
+            prefs[Keys.MOUNTED_FOLDERS] = serializeMountedFolders(updated)
         }
     }
 
@@ -126,7 +142,7 @@ class SettingsRepository(private val context: Context) {
     private fun serializeMountedFolders(list: List<MountedFolder>): String {
         return list.joinToString("\n") { folder ->
             val safeName = folder.displayName.replace("\t", " ").replace("\n", " ")
-            "${folder.uriString}\t$safeName\t${folder.addedAtMillis}"
+            "${folder.uriString}\t$safeName\t${folder.addedAtMillis}\t${folder.sourceType.name}"
         }
     }
 
@@ -137,10 +153,14 @@ class SettingsRepository(private val context: Context) {
             .mapNotNull { line ->
                 val parts = line.split("\t")
                 if (parts.isEmpty() || parts[0].isBlank()) return@mapNotNull null
+                val parsedSource = parts.getOrNull(3)?.let { rawType ->
+                    StorageSourceType.entries.firstOrNull { it.name == rawType }
+                } ?: StorageSourceType.INTERNAL
                 MountedFolder(
                     uriString = parts[0],
                     displayName = parts.getOrNull(1)?.ifBlank { "Folder" } ?: "Folder",
-                    addedAtMillis = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                    addedAtMillis = parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+                    sourceType = parsedSource
                 )
             }
     }

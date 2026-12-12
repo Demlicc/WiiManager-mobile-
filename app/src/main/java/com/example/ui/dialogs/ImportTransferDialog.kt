@@ -159,7 +159,7 @@ fun ImportTransferDialog(
             ) {
                 backups.take(4).forEach { b ->
                     Text(
-                        text = "• ${b.displayTitle} [${b.gameId}] (${b.format.name}, ${BinaryUtils.formatByteSize(b.totalSizeBytes)})",
+                        text = "• ${b.displayTitle} [${b.gameId}] (${b.sourceType.shortBadge}, ${b.format.name}, ${BinaryUtils.formatByteSize(b.totalSizeBytes)})",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

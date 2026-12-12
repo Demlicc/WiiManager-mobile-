@@ -251,6 +251,7 @@ fun TinyWiiApp(
                             onImportGames = { importGamesLauncher.launch(arrayOf("*/*")) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
                             onRescan = { viewModel.rescanLibrary() },
+                            onSourceTabChange = { viewModel.setSourceTab(it) },
                             onSearchChange = { viewModel.setSearchQuery(it) },
                             onFilterChange = { viewModel.setSystemFilter(it) },
                             onSortChange = { viewModel.setSortOrder(it) },
@@ -286,7 +287,8 @@ fun TinyWiiApp(
                             onPickCustomDestAndInstall = { cb ->
                                 pendingCustomDestCallback = cb
                                 customDestLauncher.launch(null)
-                            }
+                            },
+                            onCancelJob = { viewModel.cancelJob(it) }
                         )
 
                         AppTab.QUEUE -> QueueScreen(
@@ -314,6 +316,7 @@ fun TinyWiiApp(
                                 customDestLauncher.launch(null)
                             },
                             onSetMountAsTarget = { viewModel.setExistingMountAsTarget(it) },
+                            onToggleMountSourceType = { viewModel.toggleMountSourceType(it) },
                             onRemoveMount = { viewModel.removeMountedFolder(it) },
                             onUpdateSplitPreset = { preset, mb -> viewModel.updateSplitPreset(preset, mb) },
                             onUpdateConversionOptions = { empty, upd, shift, buf ->

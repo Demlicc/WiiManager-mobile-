@@ -49,7 +49,9 @@ class ExampleRobolectricTest {
                 },
                 "assets": {
                   "icon": { "url": "https://hbb1.oscwii.org/api/contents/usbloader_gx/icon.png", "size": 12000 },
-                  "archive": { "url": "https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip", "hash": "abcdef", "size": 2500000 }
+                  "binary": { "url": "https://hbb1.oscwii.org/api/contents/usbloader_gx/boot.dol", "size": 2100000 },
+                  "meta": { "url": "https://hbb1.oscwii.org/api/contents/usbloader_gx/meta.xml", "size": 1024 },
+                  "archive": { "url": "https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip", "hash": null, "size": 2500000 }
                 }
               }
             ]
@@ -62,6 +64,9 @@ class ExampleRobolectricTest {
         assertEquals("USB Loader GX", app.name)
         assertEquals(HomebrewCategory.UTILITIES, app.category)
         assertEquals("https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip", app.archiveUrl)
+        assertEquals("https://hbb1.oscwii.org/api/contents/usbloader_gx/boot.dol", app.binaryUrl)
+        assertEquals("https://hbb1.oscwii.org/api/contents/usbloader_gx/meta.xml", app.metaUrl)
+        org.junit.Assert.assertNull(app.archiveMd5Hex)
     }
 
     @Test

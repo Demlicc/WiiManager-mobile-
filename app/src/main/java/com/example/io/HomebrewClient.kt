@@ -2,7 +2,6 @@ package com.example.io
 
 import android.content.Context
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import com.example.model.HomebrewApp
 import com.example.model.HomebrewCategory
 import com.example.model.Qm1Naming
@@ -15,6 +14,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -25,6 +25,7 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class HomebrewInstallResult(
     val appSlug: String,
@@ -36,10 +37,9 @@ data class HomebrewInstallResult(
 
 object HomebrewClient {
 
-    private val OSC_CATALOG_MIRRORS = listOf(
-        "https://hbb1.oscwii.org/api/v3/contents",
-        "https://hbb2.oscwii.org/api/v3/contents"
-    )
+    private const val OSC_CATALOG_URL = "https://hbb1.oscwii.org/api/v3/contents"
+
+    private val VALID_HASH_REGEX = Regex("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{64}$")
 
     private val httpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
@@ -50,7 +50,7 @@ object HomebrewClient {
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(45, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
@@ -60,31 +60,37 @@ object HomebrewClient {
 
     suspend fun fetchCatalog(): List<HomebrewApp> = withContext(Dispatchers.IO) {
         var lastException: Exception? = null
-        for (url in OSC_CATALOG_MIRRORS) {
-            for (attempt in 1..2) {
-                currentCoroutineContext().ensureActive()
-                try {
-                    val request = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "TinyWiiManager-Android/1.1")
-                        .header("Accept", "application/json")
-                        .build()
+        for (attempt in 1..3) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val request = Request.Builder()
+                    .url(OSC_CATALOG_URL)
+                    .header("User-Agent", "TinyWiiManager-Android/1.2")
+                    .header("Accept", "application/json")
+                    .build()
 
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            throw IOException("Open Shop Channel API returned HTTP ${response.code}")
-                        }
-                        val bodyStr = response.body?.string()
-                            ?: throw IOException("Empty response from Open Shop Channel API")
-                        return@withContext parseCatalogJson(bodyStr)
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("Open Shop Channel API lieferte HTTP ${response.code}")
                     }
-                } catch (e: Exception) {
-                    lastException = e
-                    if (attempt < 2) delay(600L * attempt)
+                    val bodyStr = response.body?.string()
+                        ?: throw IOException("Leere Antwort von Open Shop Channel API")
+                    return@withContext parseCatalogJson(bodyStr)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                lastException = e
+                if (attempt < 3) delay(700L * attempt)
             }
         }
-        throw lastException ?: IOException("Unable to reach Open Shop Channel mirrors")
+        throw lastException ?: IOException("Open Shop Channel nicht erreichbar ($OSC_CATALOG_URL)")
+    }
+
+    internal fun optCleanString(obj: JSONObject?, key: String): String {
+        if (obj == null || obj.isNull(key)) return ""
+        val value = obj.optString(key, "").trim()
+        return if (value.equals("null", ignoreCase = true)) "" else value
     }
 
     internal fun parseCatalogJson(jsonText: String): List<HomebrewApp> {
@@ -92,39 +98,48 @@ object HomebrewClient {
         val list = ArrayList<HomebrewApp>(array.length())
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            val slug = obj.optString("slug").trim()
-            val name = obj.optString("name").trim()
+            val slug = optCleanString(obj, "slug")
+            val name = optCleanString(obj, "name")
             if (slug.isEmpty() || name.isEmpty()) continue
 
             val descObj = obj.optJSONObject("description")
-            val shortDesc = descObj?.optString("short")?.trim()
-                ?: obj.optString("short_description").trim()
-            val longDesc = descObj?.optString("long")?.trim()
-                ?: obj.optString("long_description").trim()
+            val shortDesc = optCleanString(descObj, "short")
+                .ifBlank { optCleanString(obj, "short_description") }
+            val longDesc = optCleanString(descObj, "long")
+                .ifBlank { optCleanString(obj, "long_description") }
 
             val assets = obj.optJSONObject("assets")
             val iconObj = assets?.optJSONObject("icon")
             val archiveObj = assets?.optJSONObject("archive")
+            val binaryObj = assets?.optJSONObject("binary")
+            val metaObj = assets?.optJSONObject("meta")
 
-            val archiveUrl = archiveObj?.optString("url")?.trim().orEmpty()
+            val archiveUrl = optCleanString(archiveObj, "url")
                 .ifBlank { "https://hbb1.oscwii.org/api/contents/$slug/$slug.zip" }
-            val iconUrl = iconObj?.optString("url")?.trim()?.takeIf { it.isNotBlank() }
-                ?: "https://hbb1.oscwii.org/api/contents/$slug/icon.png"
+            val iconUrl = optCleanString(iconObj, "url")
+                .ifBlank { "https://hbb1.oscwii.org/api/contents/$slug/icon.png" }
+            val binaryUrl = optCleanString(binaryObj, "url").takeIf { it.isNotBlank() }
+            val metaUrl = optCleanString(metaObj, "url").takeIf { it.isNotBlank() }
+
+            val rawHash = optCleanString(archiveObj, "hash")
+                .takeIf { it.matches(VALID_HASH_REGEX) }
 
             list.add(
                 HomebrewApp(
                     slug = slug,
                     name = name,
-                    author = obj.optString("author", "Unknown").ifBlank { "Unknown" },
-                    version = obj.optString("version", "").ifBlank { "—" },
-                    category = HomebrewCategory.fromApi(obj.optString("category", "utilities")),
+                    author = optCleanString(obj, "author").ifBlank { "Unbekannt" },
+                    version = optCleanString(obj, "version").ifBlank { "—" },
+                    category = HomebrewCategory.fromApi(optCleanString(obj, "category").ifBlank { "utilities" }),
                     shortDescription = shortDesc.ifBlank { longDesc.take(120) },
                     longDescription = longDesc.ifBlank { shortDesc },
                     downloadsCount = obj.optInt("downloads", 0),
                     iconUrl = iconUrl,
                     archiveUrl = archiveUrl,
                     archiveSizeBytes = archiveObj?.optLong("size", 0L) ?: 0L,
-                    archiveMd5Hex = archiveObj?.optString("hash")?.trim()?.takeIf { it.isNotBlank() }
+                    archiveMd5Hex = rawHash,
+                    binaryUrl = binaryUrl,
+                    metaUrl = metaUrl
                 )
             )
         }
@@ -132,9 +147,9 @@ object HomebrewClient {
     }
 
     /**
-     * Streams a Homebrew ZIP or `.wii` / `.wad` / `.dol` download via HTTP with automatic retries,
-     * Range resume support, Open Shop Channel mirror fallback, cached SAF directory lookup,
-     * live progress in both Download and Extraction stages, and full atomic cleanup on error/cancel.
+     * Downloads and extracts a Homebrew ZIP (or single .wii/.wad/.dol/.elf file) directly onto
+     * the SAF target via DocumentsContract (never SingleDocumentFile), with pre-flight write-permission
+     * checks, direct OSC asset fallback (`boot.dol` + `meta.xml` + `icon.png`), retries, and rollback.
      */
     suspend fun downloadAndInstallZip(
         context: Context,
@@ -144,6 +159,9 @@ object HomebrewClient {
         expectedSizeBytes: Long,
         targetRootUri: Uri,
         ioBufferBytes: Int = 262_144,
+        binaryFallbackUrl: String? = null,
+        metaFallbackUrl: String? = null,
+        iconFallbackUrl: String? = null,
         progressListener: TransferProgressListener? = null
     ): HomebrewInstallResult = withContext(Dispatchers.IO) {
         val cleanSlug = Qm1Naming.sanitizeName(appSlug).ifBlank { "homebrew_app" }
@@ -152,44 +170,74 @@ object HomebrewClient {
             throw IOException("Ungültige Download-URL (nur http/https erlaubt): $trimmedUrl")
         }
 
+        if (!SafTreeHelper.hasTreeWritePermission(context, targetRootUri)) {
+            throw IOException(
+                "Keine Schreibrechte für den gewählten Zielordner. Bitte USB-Stick / SD-Karte erneut per SAF auswählen."
+            )
+        }
+
         val tempDownload = File.createTempFile("osc_${cleanSlug}_", ".part", context.cacheDir)
-        val createdDocs = mutableListOf<DocumentFile>()
+        val createdUris = mutableListOf<Uri>()
         val bufSize = ioBufferBytes.coerceIn(65_536, 524_288)
 
         try {
-            // Stage 1: Resilient HTTP Download with Retries, Range-Resume & OSC Mirror Fallback
-            val downloadOutcome = downloadWithRetriesAndResume(
-                primaryUrl = trimmedUrl,
-                destFile = tempDownload,
-                labelName = cleanSlug,
-                expectedSizeBytes = expectedSizeBytes,
-                bufferSize = bufSize,
-                progressListener = progressListener
-            )
-
-            // Verify MD5 if supplied by OSC API
-            var verifiedMd5 = false
-            if (!expectedMd5Hex.isNullOrBlank()) {
-                val actualMd5 = computeFileMd5Hex(tempDownload, bufSize)
-                if (!actualMd5.equals(expectedMd5Hex, ignoreCase = true)) {
-                    throw IOException(
-                        "MD5-Prüfsumme stimmt nicht für $cleanSlug: erwartet $expectedMd5Hex, erhalten $actualMd5"
+            val archiveUrls = buildMirrorCandidateUrls(trimmedUrl, appSlug)
+            val downloadOutcome = try {
+                downloadWithRetriesAndResume(
+                    candidateUrls = archiveUrls,
+                    destFile = tempDownload,
+                    labelName = cleanSlug,
+                    expectedSizeBytes = expectedSizeBytes,
+                    bufferSize = bufSize,
+                    progressListener = progressListener
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (archiveError: Exception) {
+                val cleanBinaryUrl = binaryFallbackUrl?.trim()?.takeIf {
+                    it.startsWith("http://") || it.startsWith("https://")
+                }
+                if (cleanBinaryUrl != null) {
+                    return@withContext installDirectOscAssetsToSaf(
+                        context = context,
+                        cleanSlug = cleanSlug,
+                        binaryUrl = cleanBinaryUrl,
+                        metaUrl = metaFallbackUrl,
+                        iconUrl = iconFallbackUrl,
+                        targetRootUri = targetRootUri,
+                        bufSize = bufSize,
+                        createdUris = createdUris,
+                        progressListener = progressListener
                     )
                 }
-                verifiedMd5 = true
+                throw archiveError
             }
 
-            // Detect payload format via magic bytes + URL / Content-Disposition
-            val isZipPayload = isZipFileSignature(tempDownload)
-            if (isZipPayload) {
+            // Verify checksum only when API supplied a real 32-char MD5 or 64-char SHA-256 hex digest
+            var verifiedChecksum = false
+            val validExpectedHash = expectedMd5Hex?.trim()?.takeIf { it.matches(VALID_HASH_REGEX) }
+            if (validExpectedHash != null) {
+                val algorithm = if (validExpectedHash.length == 64) "SHA-256" else "MD5"
+                val actualHash = computeFileDigestHex(tempDownload, algorithm, bufSize)
+                if (!actualHash.equals(validExpectedHash, ignoreCase = true)) {
+                    throw IOException(
+                        "$algorithm-Prüfsumme stimmt nicht für $cleanSlug: erwartet $validExpectedHash, erhalten $actualHash"
+                    )
+                }
+                verifiedChecksum = true
+            }
+
+            if (isZipFileSignature(tempDownload)) {
                 extractZipFastToSaf(
                     context = context,
                     zipFile = tempDownload,
                     cleanSlug = cleanSlug,
                     targetRootUri = targetRootUri,
                     bufSize = bufSize,
-                    createdDocs = createdDocs,
-                    verifiedMd5 = verifiedMd5,
+                    createdUris = createdUris,
+                    verifiedMd5 = verifiedChecksum,
+                    metaFallbackUrl = metaFallbackUrl,
+                    iconFallbackUrl = iconFallbackUrl,
                     progressListener = progressListener
                 )
             } else {
@@ -201,14 +249,14 @@ object HomebrewClient {
                     suggestedFileName = downloadOutcome.suggestedFileName,
                     targetRootUri = targetRootUri,
                     bufSize = bufSize,
-                    createdDocs = createdDocs,
-                    verifiedMd5 = verifiedMd5,
+                    createdUris = createdUris,
+                    verifiedMd5 = verifiedChecksum,
                     progressListener = progressListener
                 )
             }
         } catch (t: Throwable) {
-            createdDocs.asReversed().forEach { doc ->
-                SafTreeHelper.deleteDocumentSafely(context, doc.uri)
+            createdUris.asReversed().forEach { uri ->
+                SafTreeHelper.deleteDocumentSafely(context, uri)
             }
             throw t
         } finally {
@@ -222,47 +270,46 @@ object HomebrewClient {
     )
 
     private suspend fun downloadWithRetriesAndResume(
-        primaryUrl: String,
+        candidateUrls: List<String>,
         destFile: File,
         labelName: String,
         expectedSizeBytes: Long,
         bufferSize: Int,
         progressListener: TransferProgressListener?
     ): HttpDownloadOutcome {
-        val urlsToTry = buildMirrorCandidateUrls(primaryUrl)
         val buf = ByteArray(bufferSize)
         var lastError: Throwable? = null
 
-        for (url in urlsToTry) {
+        for (url in candidateUrls) {
             for (attempt in 1..3) {
                 currentCoroutineContext().ensureActive()
                 val existingBytes = if (destFile.exists()) destFile.length() else 0L
+                val useRange = existingBytes >= 1024L
                 val reqBuilder = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "TinyWiiManager-Android/1.1")
+                    .header("User-Agent", "TinyWiiManager-Android/1.2")
                     .header("Accept", "*/*")
                     .header("Accept-Encoding", "identity")
-                if (existingBytes > 0L) {
+                if (useRange) {
                     reqBuilder.header("Range", "bytes=$existingBytes-")
                 }
 
                 try {
                     httpClient.newCall(reqBuilder.build()).execute().use { response ->
                         val code = response.code
-                        if (code == 416 && existingBytes > 0L) {
-                            // Requested range already beyond EOF; restart cleanly
+                        if (code == 416 && useRange) {
                             destFile.delete()
-                            throw RetryableHttpException("Range reset needed (HTTP 416)")
+                            throw RetryableHttpException("Range-Reset erforderlich (HTTP 416)")
                         }
                         if (code == 429 || code in 500..599) {
-                            throw RetryableHttpException("Server returned HTTP $code for $url")
+                            throw RetryableHttpException("Server lieferte HTTP $code für $url")
                         }
                         if (!response.isSuccessful) {
                             throw IOException("Download fehlgeschlagen (HTTP $code) für $url")
                         }
 
                         val body = response.body ?: throw IOException("Leerer HTTP-Body für $url")
-                        val isResumedPartial = (code == 206 && existingBytes > 0L)
+                        val isResumedPartial = (code == 206 && useRange)
                         val startOffset = if (isResumedPartial) existingBytes else 0L
                         val bodyLen = body.contentLength()
                         val totalExpected = when {
@@ -291,16 +338,10 @@ object HomebrewClient {
                                     if (n == 0) continue
                                     out.write(buf, 0, n)
                                     downloaded += n.toLong()
-                                    val displayTotal = maxOf(totalExpected, downloaded)
-                                    reporter.update(downloaded, "Download: $labelName")
-                                    if (totalExpected <= 0L && downloaded > 0L) {
-                                        progressListener?.onProgress(
-                                            downloaded,
-                                            displayTotal,
-                                            0.0,
-                                            null,
-                                            "Download: $labelName"
-                                        )
+                                    if (totalExpected > 0L) {
+                                        reporter.update(downloaded, "Download: $labelName")
+                                    } else {
+                                        reporter.update(downloaded, "Download: $labelName")
                                     }
                                 }
                                 out.flush()
@@ -310,10 +351,10 @@ object HomebrewClient {
                         if (downloaded <= 0L) {
                             throw IOException("0 Bytes heruntergeladen von $url")
                         }
-                        reporter.update(downloaded, "Download: $labelName", force = true)
+                        reporter.update(downloaded, "Download abgeschlossen: $labelName", force = true)
                         return HttpDownloadOutcome(downloaded, dispositionName)
                     }
-                } catch (ce: kotlinx.coroutines.CancellationException) {
+                } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: RetryableHttpException) {
                     lastError = e
@@ -321,24 +362,29 @@ object HomebrewClient {
                 } catch (e: IOException) {
                     lastError = e
                     if (attempt < 3) {
-                        delay(800L * attempt)
+                        delay(750L * attempt)
                     }
                 }
             }
-            // Before trying next mirror, reset partial file from failed mirror
             if (destFile.exists()) destFile.delete()
         }
-        throw lastError ?: IOException("Download fehlgeschlagen für $primaryUrl")
+        throw lastError ?: IOException("Download fehlgeschlagen für ${candidateUrls.firstOrNull()}")
     }
 
     private class RetryableHttpException(message: String) : IOException(message)
 
-    internal fun buildMirrorCandidateUrls(primaryUrl: String): List<String> {
-        val urls = mutableListOf(primaryUrl)
-        if (primaryUrl.contains("hbb1.oscwii.org", ignoreCase = true)) {
-            urls.add(primaryUrl.replace("hbb1.oscwii.org", "hbb2.oscwii.org", ignoreCase = true))
-        } else if (primaryUrl.contains("hbb2.oscwii.org", ignoreCase = true)) {
-            urls.add(primaryUrl.replace("hbb2.oscwii.org", "hbb1.oscwii.org", ignoreCase = true))
+    internal fun buildMirrorCandidateUrls(primaryUrl: String, appSlug: String? = null): List<String> {
+        val urls = mutableListOf<String>()
+        val trimmed = primaryUrl.trim()
+        if (trimmed.isNotEmpty()) {
+            urls.add(trimmed)
+        }
+        val cleanSlug = appSlug?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanSlug != null && trimmed.contains("oscwii.org", ignoreCase = true)) {
+            val fallbackZip = "https://hbb1.oscwii.org/api/contents/$cleanSlug/$cleanSlug.zip"
+            if (fallbackZip !in urls) {
+                urls.add(fallbackZip)
+            }
         }
         return urls.distinct()
     }
@@ -349,63 +395,66 @@ object HomebrewClient {
         cleanSlug: String,
         targetRootUri: Uri,
         bufSize: Int,
-        createdDocs: MutableList<DocumentFile>,
+        createdUris: MutableList<Uri>,
         verifiedMd5: Boolean,
+        metaFallbackUrl: String?,
+        iconFallbackUrl: String?,
         progressListener: TransferProgressListener?
     ): HomebrewInstallResult {
-        val dirCache = HashMap<String, DocumentFile>()
-        val childrenCache = HashMap<String, MutableMap<String, DocumentFile>>()
+        val resolver = context.contentResolver
+        val rootDocUri = SafTreeHelper.getRootDocumentUri(targetRootUri)
+        val dirUriCache = HashMap<String, Uri>().apply {
+            put("", rootDocUri)
+        }
+        val childrenCache = HashMap<String, MutableMap<String, SafChildNode>>()
 
-        val rootDir = DocumentFile.fromTreeUri(context, targetRootUri)
-            ?: throw IOException("Zielordner nicht über SAF zugreifbar")
-        dirCache[""] = rootDir
-
-        fun getOrCreateDirCached(segments: List<String>): DocumentFile {
+        fun getOrCreateDirUriCached(segments: List<String>): Uri {
             val key = segments.joinToString("/")
-            dirCache[key]?.let { return it }
+            dirUriCache[key]?.let { return it }
 
-            var current = rootDir
+            var currentUri = rootDocUri
             var currentKey = ""
             for (seg in segments) {
                 if (seg.isBlank()) continue
                 val nextKey = if (currentKey.isEmpty()) seg else "$currentKey/$seg"
-                val cached = dirCache[nextKey]
-                if (cached != null) {
-                    current = cached
+                val cachedUri = dirUriCache[nextKey]
+                if (cachedUri != null) {
+                    currentUri = cachedUri
                     currentKey = nextKey
                     continue
                 }
                 val children = childrenCache.getOrPut(currentKey) {
-                    SafTreeHelper.queryDirectChildrenMap(context, targetRootUri, current.uri)
+                    SafTreeHelper.queryDirectChildrenEntries(context, targetRootUri, currentUri)
                 }
                 val existing = children[seg.lowercase()]
-                val resolved = if (existing != null) {
-                    existing
-                } else {
-                    val created = current.createDirectory(seg)
-                        ?: throw IOException("Konnte Unterordner '$seg' nicht erstellen")
-                    children[seg.lowercase()] = created
-                    created
+                val resolvedNode = when {
+                    existing != null && existing.isDirectory -> existing
+                    existing != null && !existing.isDirectory -> {
+                        throw IOException("Pfadkonflikt: '$seg' existiert bereits als Datei")
+                    }
+                    else -> {
+                        val created = SafTreeHelper.createDirectoryDirect(context, currentUri, seg)
+                        children[seg.lowercase()] = created
+                        created
+                    }
                 }
-                dirCache[nextKey] = resolved
-                current = resolved
+                dirUriCache[nextKey] = resolvedNode.uri
+                currentUri = resolvedNode.uri
                 currentKey = nextKey
             }
-            return current
+            return currentUri
         }
 
-        fun createOrReplaceCached(dirKey: String, dirDoc: DocumentFile, fileName: String): DocumentFile {
+        fun createOrReplaceFileUriCached(dirKey: String, dirUri: Uri, fileName: String): Uri {
             val children = childrenCache.getOrPut(dirKey) {
-                SafTreeHelper.queryDirectChildrenMap(context, targetRootUri, dirDoc.uri)
+                SafTreeHelper.queryDirectChildrenEntries(context, targetRootUri, dirUri)
             }
-            children[fileName.lowercase()]?.let { oldDoc ->
-                SafTreeHelper.deleteDocumentSafely(context, oldDoc.uri)
-                children.remove(fileName.lowercase())
-            }
-            val newDoc = dirDoc.createFile(guessMimeType(fileName), fileName)
-                ?: throw IOException("Konnte Datei '$fileName' nicht erstellen")
-            children[fileName.lowercase()] = newDoc
-            return newDoc
+            return SafTreeHelper.createOrReplaceFileDirect(
+                context = context,
+                parentDocUri = dirUri,
+                fileName = fileName,
+                childrenCache = children
+            )
         }
 
         val buf = ByteArray(bufSize)
@@ -414,15 +463,13 @@ object HomebrewClient {
 
         ZipFile(zipFile).use { zip ->
             val fileEntries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
-            val totalUncompressed = fileEntries.sumOf { it.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
-            val reporter = ThrottledProgressReporter(totalUncompressed, progressListener, minIntervalMs = 80L)
-
             val preparedEntries = fileEntries.mapNotNull { entry ->
                 val rel = normalizeHomebrewArchivePath(entry.name, cleanSlug) ?: return@mapNotNull null
                 entry to rel
             }
+            val totalUncompressed = preparedEntries.sumOf { it.first.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
+            val reporter = ThrottledProgressReporter(totalUncompressed, progressListener, minIntervalMs = 80L)
 
-            // Detect if archive already contains top-level special Wii folders (wii/, wad/, codes/) or standard /apps/<slug>/
             for ((idx, pair) in preparedEntries.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val (entry, normalizedRel) = pair
@@ -438,13 +485,13 @@ object HomebrewClient {
                     else -> listOf("apps", cleanSlug) + segments.dropLast(1)
                 }
 
-                val parentDir = getOrCreateDirCached(baseSegments)
                 val dirKey = baseSegments.joinToString("/")
-                val outDoc = createOrReplaceCached(dirKey, parentDir, fileName)
-                createdDocs.add(outDoc)
+                val parentDirUri = getOrCreateDirUriCached(baseSegments)
+                val outUri = createOrReplaceFileUriCached(dirKey, parentDirUri, fileName)
+                createdUris.add(outUri)
 
                 zip.getInputStream(entry).use { zin ->
-                    context.contentResolver.openFileDescriptor(outDoc.uri, "w")?.use { pfd ->
+                    val writtenViaPfd = resolver.openFileDescriptor(outUri, "w")?.use { pfd ->
                         BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), bufSize).use { out ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
@@ -454,20 +501,76 @@ object HomebrewClient {
                                 extractedBytes += n.toLong()
                                 reporter.update(
                                     extractedBytes,
-                                    "Extract (${idx + 1}/${preparedEntries.size}): $fileName"
+                                    "Entpacken (${idx + 1}/${preparedEntries.size}): $fileName"
                                 )
                             }
                             out.flush()
                         }
-                    } ?: throw IOException("Konnte Datei nicht schreiben: $fileName")
+                        true
+                    } ?: false
+
+                    if (!writtenViaPfd) {
+                        resolver.openOutputStream(outUri, "w")?.buffered(bufSize)?.use { out ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = zin.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                extractedBytes += n.toLong()
+                                reporter.update(
+                                    extractedBytes,
+                                    "Entpacken (${idx + 1}/${preparedEntries.size}): $fileName"
+                                )
+                            }
+                            out.flush()
+                        } ?: throw IOException("Konnte Ausgabedatei nicht öffnen: $fileName")
+                    }
                 }
                 extractedCount++
             }
-            reporter.update(extractedBytes, "Extraction finished", force = true)
+            reporter.update(extractedBytes, "Entpacken abgeschlossen", force = true)
         }
 
         if (extractedCount == 0) {
             throw IOException("Archiv $cleanSlug enthielt keine entpackbaren Dateien")
+        }
+
+        // Supplement missing meta.xml or icon.png inside /apps/<cleanSlug>/ if OSC API provides them
+        val appDirSegments = listOf("apps", cleanSlug)
+        val appDirKey = appDirSegments.joinToString("/")
+        val appChildren = childrenCache[appDirKey]
+        val appDirUri = dirUriCache[appDirKey]
+        if (appDirUri != null && appChildren != null) {
+            if (!appChildren.containsKey("meta.xml") && !metaFallbackUrl.isNullOrBlank()) {
+                val bytes = downloadOptionalAssetToSaf(
+                    context = context,
+                    url = metaFallbackUrl,
+                    parentDirUri = appDirUri,
+                    fileName = "meta.xml",
+                    childrenCache = appChildren,
+                    createdUris = createdUris,
+                    bufSize = bufSize
+                )
+                if (bytes > 0L) {
+                    extractedCount++
+                    extractedBytes += bytes
+                }
+            }
+            if (!appChildren.containsKey("icon.png") && !iconFallbackUrl.isNullOrBlank()) {
+                val bytes = downloadOptionalAssetToSaf(
+                    context = context,
+                    url = iconFallbackUrl,
+                    parentDirUri = appDirUri,
+                    fileName = "icon.png",
+                    childrenCache = appChildren,
+                    createdUris = createdUris,
+                    bufSize = bufSize
+                )
+                if (bytes > 0L) {
+                    extractedCount++
+                    extractedBytes += bytes
+                }
+            }
         }
 
         return HomebrewInstallResult(
@@ -479,6 +582,124 @@ object HomebrewClient {
         )
     }
 
+    /**
+     * Direct OSC v3 asset fallback: downloads binary (`boot.dol`/`boot.elf`), `meta.xml`, and `icon.png`
+     * straight into `/apps/<cleanSlug>/` if the ZIP archive mirror failed.
+     */
+    private suspend fun installDirectOscAssetsToSaf(
+        context: Context,
+        cleanSlug: String,
+        binaryUrl: String,
+        metaUrl: String?,
+        iconUrl: String?,
+        targetRootUri: Uri,
+        bufSize: Int,
+        createdUris: MutableList<Uri>,
+        progressListener: TransferProgressListener?
+    ): HomebrewInstallResult {
+        val tempBinary = File.createTempFile("osc_bin_${cleanSlug}_", ".part", context.cacheDir)
+        try {
+            val binOutcome = downloadWithRetriesAndResume(
+                candidateUrls = listOf(binaryUrl),
+                destFile = tempBinary,
+                labelName = "$cleanSlug (boot.dol)",
+                expectedSizeBytes = 0L,
+                bufferSize = bufSize,
+                progressListener = progressListener
+            )
+            val ext = (binOutcome.suggestedFileName ?: Uri.parse(binaryUrl).lastPathSegment ?: "boot.dol")
+                .substringAfterLast('.', "dol")
+                .lowercase(Locale.US)
+            val targetBinaryName = if (ext == "elf") "boot.elf" else "boot.dol"
+
+            val appSegments = listOf("apps", cleanSlug)
+            val appDirUri = getOrCreateSubdirUri(context, targetRootUri, appSegments)
+            val appChildren = SafTreeHelper.queryDirectChildrenEntries(context, targetRootUri, appDirUri)
+
+            val outBinUri = SafTreeHelper.createOrReplaceFileDirect(context, appDirUri, targetBinaryName, appChildren)
+            createdUris.add(outBinUri)
+
+            var totalBytes = writeLocalFileToSafUri(
+                context = context,
+                srcFile = tempBinary,
+                destUri = outBinUri,
+                displayLabel = targetBinaryName,
+                bufSize = bufSize,
+                progressListener = progressListener
+            )
+            var fileCount = 1
+
+            if (!metaUrl.isNullOrBlank()) {
+                val metaBytes = downloadOptionalAssetToSaf(
+                    context, metaUrl, appDirUri, "meta.xml", appChildren, createdUris, bufSize
+                )
+                if (metaBytes > 0L) {
+                    totalBytes += metaBytes
+                    fileCount++
+                }
+            }
+            if (!iconUrl.isNullOrBlank()) {
+                val iconBytes = downloadOptionalAssetToSaf(
+                    context, iconUrl, appDirUri, "icon.png", appChildren, createdUris, bufSize
+                )
+                if (iconBytes > 0L) {
+                    totalBytes += iconBytes
+                    fileCount++
+                }
+            }
+
+            return HomebrewInstallResult(
+                appSlug = cleanSlug,
+                extractedFiles = fileCount,
+                totalExtractedBytes = totalBytes,
+                verifiedMd5 = false,
+                destinationSummary = "/apps/$cleanSlug/"
+            )
+        } finally {
+            tempBinary.delete()
+        }
+    }
+
+    private suspend fun downloadOptionalAssetToSaf(
+        context: Context,
+        url: String,
+        parentDirUri: Uri,
+        fileName: String,
+        childrenCache: MutableMap<String, SafChildNode>,
+        createdUris: MutableList<Uri>,
+        bufSize: Int
+    ): Long {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return 0L
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "TinyWiiManager-Android/1.2")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use 0L
+                val body = resp.body ?: return@use 0L
+                val bytes = body.bytes()
+                if (bytes.isEmpty()) return@use 0L
+                val outUri = SafTreeHelper.createOrReplaceFileDirect(context, parentDirUri, fileName, childrenCache)
+                createdUris.add(outUri)
+                val writtenPfd = context.contentResolver.openFileDescriptor(outUri, "w")?.use { pfd ->
+                    BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), bufSize).use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                    true
+                } ?: false
+                if (!writtenPfd) {
+                    context.contentResolver.openOutputStream(outUri, "w")?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                }
+                bytes.size.toLong()
+            }
+        }.getOrDefault(0L)
+    }
+
     private suspend fun installSingleBinaryPayloadToSaf(
         context: Context,
         payloadFile: File,
@@ -487,7 +708,7 @@ object HomebrewClient {
         suggestedFileName: String?,
         targetRootUri: Uri,
         bufSize: Int,
-        createdDocs: MutableList<DocumentFile>,
+        createdUris: MutableList<Uri>,
         verifiedMd5: Boolean,
         progressListener: TransferProgressListener?
     ): HomebrewInstallResult {
@@ -503,36 +724,19 @@ object HomebrewClient {
             else -> listOf("wii") to (if (rawName.contains('.')) rawName else "$cleanSlug.wii")
         }
 
-        val targetDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, targetSegments)
-        val outDoc = SafTreeHelper.createOrReplaceFile(
+        val targetDirUri = getOrCreateSubdirUri(context, targetRootUri, targetSegments)
+        val children = SafTreeHelper.queryDirectChildrenEntries(context, targetRootUri, targetDirUri)
+        val outUri = SafTreeHelper.createOrReplaceFileDirect(context, targetDirUri, outFileName, children)
+        createdUris.add(outUri)
+
+        val written = writeLocalFileToSafUri(
             context = context,
-            directory = targetDir,
-            fileName = outFileName,
-            mimeType = guessMimeType(outFileName)
+            srcFile = payloadFile,
+            destUri = outUri,
+            displayLabel = outFileName,
+            bufSize = bufSize,
+            progressListener = progressListener
         )
-        createdDocs.add(outDoc)
-
-        val totalSize = payloadFile.length().coerceAtLeast(1L)
-        val reporter = ThrottledProgressReporter(totalSize, progressListener, minIntervalMs = 80L)
-        val buf = ByteArray(bufSize)
-        var written = 0L
-
-        FileInputStream(payloadFile).buffered(bufSize).use { input ->
-            context.contentResolver.openFileDescriptor(outDoc.uri, "w")?.use { pfd ->
-                BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), bufSize).use { out ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        written += n.toLong()
-                        reporter.update(written, "Writing $outFileName")
-                    }
-                    out.flush()
-                }
-            } ?: throw IOException("Konnte $outFileName nicht auf Zielmedium schreiben")
-        }
-        reporter.update(written, outFileName, force = true)
 
         val destLabel = "/${targetSegments.joinToString("/")}/$outFileName"
         return HomebrewInstallResult(
@@ -542,6 +746,74 @@ object HomebrewClient {
             verifiedMd5 = verifiedMd5,
             destinationSummary = destLabel
         )
+    }
+
+    private fun getOrCreateSubdirUri(
+        context: Context,
+        targetRootUri: Uri,
+        segments: List<String>
+    ): Uri {
+        var currentUri = SafTreeHelper.getRootDocumentUri(targetRootUri)
+        for (seg in segments) {
+            if (seg.isBlank()) continue
+            val children = SafTreeHelper.queryDirectChildrenEntries(context, targetRootUri, currentUri)
+            val existing = children[seg.lowercase()]
+            currentUri = when {
+                existing != null && existing.isDirectory -> existing.uri
+                existing != null && !existing.isDirectory -> {
+                    throw IOException("Pfadkonflikt: '$seg' existiert bereits als Datei")
+                }
+                else -> SafTreeHelper.createDirectoryDirect(context, currentUri, seg).uri
+            }
+        }
+        return currentUri
+    }
+
+    private suspend fun writeLocalFileToSafUri(
+        context: Context,
+        srcFile: File,
+        destUri: Uri,
+        displayLabel: String,
+        bufSize: Int,
+        progressListener: TransferProgressListener?
+    ): Long {
+        val totalSize = srcFile.length().coerceAtLeast(1L)
+        val reporter = ThrottledProgressReporter(totalSize, progressListener, minIntervalMs = 80L)
+        val buf = ByteArray(bufSize)
+        var written = 0L
+
+        FileInputStream(srcFile).buffered(bufSize).use { input ->
+            val pfdDone = context.contentResolver.openFileDescriptor(destUri, "w")?.use { pfd ->
+                BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), bufSize).use { out ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        written += n.toLong()
+                        reporter.update(written, "Schreibe $displayLabel")
+                    }
+                    out.flush()
+                }
+                true
+            } ?: false
+
+            if (!pfdDone) {
+                context.contentResolver.openOutputStream(destUri, "w")?.buffered(bufSize)?.use { out ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        written += n.toLong()
+                        reporter.update(written, "Schreibe $displayLabel")
+                    }
+                    out.flush()
+                } ?: throw IOException("Konnte $displayLabel nicht auf Zielmedium schreiben")
+            }
+        }
+        reporter.update(written, displayLabel, force = true)
+        return written
     }
 
     private fun isZipFileSignature(file: File): Boolean {
@@ -558,17 +830,17 @@ object HomebrewClient {
         }.getOrDefault(false)
     }
 
-    private fun computeFileMd5Hex(file: File, bufSize: Int): String {
-        val md5 = MessageDigest.getInstance("MD5")
+    private fun computeFileDigestHex(file: File, algorithm: String, bufSize: Int): String {
+        val md = MessageDigest.getInstance(algorithm)
         val buf = ByteArray(bufSize)
         FileInputStream(file).use { fis ->
             while (true) {
                 val n = fis.read(buf)
                 if (n <= 0) break
-                md5.update(buf, 0, n)
+                md.update(buf, 0, n)
             }
         }
-        return md5.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+        return md.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
     }
 
     private fun parseContentDispositionFilename(header: String?): String? {
@@ -600,14 +872,5 @@ object HomebrewClient {
             else -> parts
         }
         return if (stripped.isEmpty()) null else stripped.joinToString("/")
-    }
-
-    private fun guessMimeType(fileName: String): String {
-        return when (fileName.substringAfterLast('.', "").lowercase()) {
-            "xml" -> "application/xml"
-            "png" -> "image/png"
-            "txt", "md" -> "text/plain"
-            else -> "application/octet-stream"
-        }
     }
 }

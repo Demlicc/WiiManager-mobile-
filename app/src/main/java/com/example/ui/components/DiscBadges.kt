@@ -46,6 +46,7 @@ import coil.compose.AsyncImage
 import com.example.io.BinaryUtils
 import com.example.model.ConsoleSystem
 import com.example.model.GameBackup
+import com.example.model.StorageSourceType
 import com.example.model.VerificationState
 import com.example.ui.theme.StatusGameCube
 import com.example.ui.theme.StatusSuccess
@@ -227,8 +228,9 @@ fun GameBackupCard(
                     VerificationMiniIcon(state = backup.verificationState)
                 }
 
+                val originLabel = backup.mountDisplayName.ifBlank { backup.relativeFolderLabel }
                 Text(
-                    text = "${backup.gameId} • ${backup.relativeFolderLabel} • ${backup.primaryFileName}",
+                    text = "${backup.gameId} • $originLabel • ${backup.primaryFileName}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -239,6 +241,19 @@ fun GameBackupCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    MonoTagChip(
+                        text = backup.sourceType.shortBadge,
+                        containerColor = if (backup.sourceType == StorageSourceType.USB_SD) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (backup.sourceType == StorageSourceType.USB_SD) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
                     MonoTagChip(
                         text = backup.system.label.uppercase(),
                         containerColor = if (backup.system == ConsoleSystem.WII) {

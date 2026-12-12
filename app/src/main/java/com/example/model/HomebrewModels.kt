@@ -28,7 +28,9 @@ data class HomebrewApp(
     val iconUrl: String?,
     val archiveUrl: String,
     val archiveSizeBytes: Long,
-    val archiveMd5Hex: String?
+    val archiveMd5Hex: String?,
+    val binaryUrl: String? = null,
+    val metaUrl: String? = null
 )
 
 sealed interface HomebrewCatalogState {

@@ -170,6 +170,7 @@ fun BackupDetailBottomSheet(
             DetailMetricRow("Container Size", BinaryUtils.formatByteSize(backup.totalSizeBytes))
             DetailMetricRow("Virtual Disc Size", BinaryUtils.formatByteSize(backup.virtualDiscSizeBytes))
             DetailMetricRow("Disc / Rev", "${backup.discLabel} • Rev ${backup.discVersion} • Maker ${backup.makerCode.ifBlank { "—" }}")
+            DetailMetricRow("Quelle", "${backup.sourceType.label} (${backup.mountDisplayName.ifBlank { backup.relativeFolderLabel }})")
             DetailMetricRow("Location", backup.relativeFolderLabel)
             if (backup.wbfsTotalBlocks > 0) {
                 DetailMetricRow(

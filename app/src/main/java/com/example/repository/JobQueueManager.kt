@@ -482,10 +482,13 @@ class JobQueueManager(
                 expectedSizeBytes = app.archiveSizeBytes,
                 targetRootUri = targetRootUri,
                 ioBufferBytes = ioBufferKb * 1024,
+                binaryFallbackUrl = app.binaryUrl,
+                metaFallbackUrl = app.metaUrl,
+                iconFallbackUrl = app.iconUrl,
                 progressListener = createProgressListener(jobId)
             )
-            val md5Note = if (res.verifiedMd5) "MD5 OK" else "Verified Stream"
-            "Installed ${res.extractedFiles} file(s) (${BinaryUtils.formatByteSize(res.totalExtractedBytes)}) -> ${res.destinationSummary} ($md5Note)"
+            val md5Note = if (res.verifiedMd5) "Prüfsumme OK" else "Stream OK"
+            "Installiert: ${res.extractedFiles} Datei(en) (${BinaryUtils.formatByteSize(res.totalExtractedBytes)}) -> ${res.destinationSummary} ($md5Note)"
         }
     }
 

@@ -3,8 +3,10 @@ package com.example.io
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import com.example.model.StorageSourceType
 import java.io.IOException
 
 data class SafFileNode(
@@ -16,6 +18,13 @@ data class SafFileNode(
     val isDirectory: Boolean,
     val parentUri: Uri,
     val relativeFolder: String
+)
+
+data class SafChildNode(
+    val uri: Uri,
+    val docId: String,
+    val name: String,
+    val isDirectory: Boolean
 )
 
 object SafTreeHelper {
@@ -38,12 +47,105 @@ object SafTreeHelper {
         }
     }
 
+    fun hasTreeWritePermission(context: Context, treeUri: Uri): Boolean {
+        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return false
+        if (!rootDoc.exists() || !rootDoc.isDirectory) return false
+        if (!rootDoc.canWrite()) return false
+
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return true
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val flags = queryDocumentFlags(context, rootDocUri)
+        if (flags != null) {
+            val canCreate = (flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0
+            val canWrite = (flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0
+            if (!canCreate && !canWrite) return false
+        }
+        return true
+    }
+
+    private fun queryDocumentFlags(context: Context, docUri: Uri): Int? {
+        return runCatching {
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getInt(0) else null
+            }
+        }.getOrNull()
+    }
+
+    fun getRootDocumentUri(treeUri: Uri): Uri {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        return DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+    }
+
     fun getTreeDisplayName(context: Context, treeUri: Uri): String {
         val doc = DocumentFile.fromTreeUri(context, treeUri)
         val rawName = doc?.name
         if (!rawName.isNullOrBlank()) return rawName
         val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
         return docId?.substringAfterLast(':')?.ifBlank { docId } ?: treeUri.lastPathSegment ?: "Storage"
+    }
+
+    fun detectStorageSourceType(context: Context, uri: Uri): StorageSourceType {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+            ?: runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            ?: uri.path
+
+        if (!docId.isNullOrBlank() && docId.contains(':')) {
+            val volumeId = docId.substringBefore(':')
+            val storageManager = runCatching {
+                context.getSystemService(StorageManager::class.java)
+            }.getOrNull()
+            val matchedVolume = storageManager?.storageVolumes?.firstOrNull { vol ->
+                val uuid = vol.uuid
+                (uuid != null && uuid.equals(volumeId, ignoreCase = true)) ||
+                    (volumeId.equals("primary", ignoreCase = true) && vol.isPrimary)
+            }
+            if (matchedVolume != null) {
+                return if (matchedVolume.isRemovable || !matchedVolume.isPrimary) {
+                    StorageSourceType.USB_SD
+                } else {
+                    StorageSourceType.INTERNAL
+                }
+            }
+        }
+        return classifySourceType(uri.authority, docId)
+    }
+
+    internal fun classifySourceType(authority: String?, documentIdOrPath: String?): StorageSourceType {
+        val auth = authority?.lowercase().orEmpty()
+        val id = documentIdOrPath?.trim().orEmpty()
+
+        if (auth == "com.android.providers.downloads.documents" ||
+            auth == "com.android.providers.media.documents"
+        ) {
+            return StorageSourceType.INTERNAL
+        }
+
+        if (auth.contains("mtp") || auth.contains("usb") || auth.contains("otg") || auth.contains("libaums")) {
+            return StorageSourceType.USB_SD
+        }
+
+        if (id.contains(':')) {
+            val volumePrefix = id.substringBefore(':').lowercase()
+            return when {
+                volumePrefix == "primary" || volumePrefix == "home" -> StorageSourceType.INTERNAL
+                else -> StorageSourceType.USB_SD
+            }
+        }
+
+        val lowerPath = id.lowercase()
+        return when {
+            lowerPath.startsWith("/storage/emulated") ||
+                lowerPath.startsWith("/sdcard") ||
+                lowerPath.contains("primary") -> StorageSourceType.INTERNAL
+            lowerPath.startsWith("/storage/") || lowerPath.startsWith("/mnt/media_rw") -> StorageSourceType.USB_SD
+            else -> StorageSourceType.INTERNAL
+        }
     }
 
     fun scanTreeRecursively(
@@ -159,6 +261,118 @@ object SafTreeHelper {
             ?: throw IOException("Failed to create output file '$fileName' in '${directory.name}'")
     }
 
+    /**
+     * Queries direct children via DocumentsContract without wrapping them in SingleDocumentFile,
+     * which throws UnsupportedOperationException on createDirectory()/createFile().
+     */
+    fun queryDirectChildrenEntries(
+        context: Context,
+        rootTreeUri: Uri,
+        directoryDocUri: Uri
+    ): MutableMap<String, SafChildNode> {
+        val map = HashMap<String, SafChildNode>()
+        val parentDocId = runCatching { DocumentsContract.getDocumentId(directoryDocUri) }.getOrNull()
+            ?: runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
+            ?: return map
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idxId = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val idxName = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val idxMime = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val docId = if (idxId >= 0) cursor.getString(idxId) else continue
+                    val name = if (idxName >= 0) cursor.getString(idxName) ?: "" else ""
+                    if (name.isBlank()) continue
+                    val mime = if (idxMime >= 0) cursor.getString(idxMime) ?: "" else ""
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                    map[name.lowercase()] = SafChildNode(
+                        uri = childUri,
+                        docId = docId,
+                        name = name,
+                        isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                    )
+                }
+            }
+        }
+        return map
+    }
+
+    fun createDirectoryDirect(
+        context: Context,
+        parentDocUri: Uri,
+        directoryName: String
+    ): SafChildNode {
+        val createdUri = try {
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                directoryName
+            )
+        } catch (e: Exception) {
+            throw IOException(
+                "SAF-Ordner '$directoryName' konnte nicht angelegt werden (${e.message ?: "Zugriff verweigert"})",
+                e
+            )
+        } ?: throw IOException(
+            "SAF-Ordner '$directoryName' konnte nicht angelegt werden (keine Schreibrechte am Ziel)"
+        )
+
+        val createdId = runCatching { DocumentsContract.getDocumentId(createdUri) }
+            .getOrDefault(directoryName)
+        return SafChildNode(
+            uri = createdUri,
+            docId = createdId,
+            name = directoryName,
+            isDirectory = true
+        )
+    }
+
+    fun createOrReplaceFileDirect(
+        context: Context,
+        parentDocUri: Uri,
+        fileName: String,
+        childrenCache: MutableMap<String, SafChildNode>? = null
+    ): Uri {
+        val resolver = context.contentResolver
+        childrenCache?.get(fileName.lowercase())?.let { existing ->
+            if (!existing.isDirectory) {
+                deleteDocumentSafely(context, existing.uri)
+                childrenCache.remove(fileName.lowercase())
+            } else {
+                throw IOException("Pfadkonflikt: '$fileName' existiert bereits als Ordner")
+            }
+        }
+
+        val createdUri = try {
+            DocumentsContract.createDocument(resolver, parentDocUri, "*/*", fileName)
+        } catch (_: Exception) {
+            null
+        } ?: try {
+            DocumentsContract.createDocument(resolver, parentDocUri, "application/octet-stream", fileName)
+        } catch (e: Exception) {
+            throw IOException(
+                "SAF-Datei '$fileName' konnte nicht erstellt werden (${e.message ?: "Zugriff verweigert"})",
+                e
+            )
+        } ?: throw IOException(
+            "SAF-Datei '$fileName' konnte nicht erstellt werden (Zielmedium schreibgeschützt?)"
+        )
+
+        val createdId = runCatching { DocumentsContract.getDocumentId(createdUri) }.getOrDefault(fileName)
+        childrenCache?.put(
+            fileName.lowercase(),
+            SafChildNode(uri = createdUri, docId = createdId, name = fileName, isDirectory = false)
+        )
+        return createdUri
+    }
+
     fun deleteDocumentSafely(context: Context, uri: Uri): Boolean {
         return try {
             DocumentsContract.deleteDocument(context.contentResolver, uri)
@@ -202,40 +416,5 @@ object SafTreeHelper {
         } catch (_: Throwable) {
             null
         }
-    }
-
-    /**
-     * Lists immediate child DocumentFiles in a single ContentResolver query keyed by lowercase name,
-     * avoiding O(N^2) findFile() round-trips during bulk extraction (e.g. Homebrew ZIPs).
-     */
-    fun queryDirectChildrenMap(
-        context: Context,
-        rootTreeUri: Uri,
-        directoryUri: Uri
-    ): MutableMap<String, DocumentFile> {
-        val map = HashMap<String, DocumentFile>()
-        val parentDocId = runCatching { DocumentsContract.getDocumentId(directoryUri) }.getOrNull()
-            ?: runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
-            ?: return map
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        )
-        runCatching {
-            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idxId = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val idxName = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                while (cursor.moveToNext()) {
-                    val docId = if (idxId >= 0) cursor.getString(idxId) else continue
-                    val name = if (idxName >= 0) cursor.getString(idxName) ?: "" else ""
-                    if (name.isBlank()) continue
-                    val childUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
-                    val doc = DocumentFile.fromSingleUri(context, childUri) ?: continue
-                    map[name.lowercase()] = doc
-                }
-            }
-        }
-        return map
     }
 }

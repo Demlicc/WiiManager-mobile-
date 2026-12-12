@@ -5,12 +5,14 @@ import com.example.io.CoverArtManager
 import com.example.io.CoverArtType
 import com.example.io.DiscHeaderParser
 import com.example.io.HomebrewClient
+import com.example.io.SafTreeHelper
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
 import com.example.model.DiscRegion
 import com.example.model.GameBackup
 import com.example.model.Qm1Naming
 import com.example.model.SplitPreset
+import com.example.model.StorageSourceType
 import com.example.model.WadTitleCategory
 import com.example.model.WadType
 import com.example.tools.CheatCodeManager
@@ -101,10 +103,33 @@ class BinaryDiscEngineTest {
         assertNull(HomebrewClient.normalizeHomebrewArchivePath("apps/usbloader_gx/", "usbloader_gx"))
         assertEquals(
             listOf(
-                "https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip",
-                "https://hbb2.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip"
+                "https://hbb1.oscwii.org/api/v3/contents/usbloader_gx/archive",
+                "https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip"
             ),
-            HomebrewClient.buildMirrorCandidateUrls("https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip")
+            HomebrewClient.buildMirrorCandidateUrls(
+                "https://hbb1.oscwii.org/api/v3/contents/usbloader_gx/archive",
+                "usbloader_gx"
+            )
+        )
+    }
+
+    @Test
+    fun safSourceClassifier_distinguishesInternalVsUsbAndSdCard() {
+        assertEquals(
+            StorageSourceType.INTERNAL,
+            SafTreeHelper.classifySourceType("com.android.externalstorage.documents", "primary:Download/Wii")
+        )
+        assertEquals(
+            StorageSourceType.INTERNAL,
+            SafTreeHelper.classifySourceType("com.android.providers.downloads.documents", "msf:42")
+        )
+        assertEquals(
+            StorageSourceType.USB_SD,
+            SafTreeHelper.classifySourceType("com.android.externalstorage.documents", "1A2B-3C4D:wbfs")
+        )
+        assertEquals(
+            StorageSourceType.USB_SD,
+            SafTreeHelper.classifySourceType("com.android.externalstorage.documents", "USB_DRIVE:games")
         )
     }
 

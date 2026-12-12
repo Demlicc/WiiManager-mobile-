@@ -54,7 +54,9 @@ data class GameBackup(
     val lastCrc32Hex: String? = null,
     val lastSha1Hex: String? = null,
     val lastModifiedMillis: Long = 0L,
-    val issues: List<String> = emptyList()
+    val issues: List<String> = emptyList(),
+    val sourceType: StorageSourceType = StorageSourceType.INTERNAL,
+    val mountDisplayName: String = ""
 ) {
     val isSplit: Boolean get() = parts.size > 1
     val primaryFileName: String get() = parts.firstOrNull()?.fileName ?: ""

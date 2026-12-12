@@ -1,9 +1,15 @@
 package com.example.model
 
+enum class StorageSourceType(val label: String, val shortBadge: String) {
+    INTERNAL("Interner Speicher", "INTERN"),
+    USB_SD("USB / SD-Karte", "USB / SD")
+}
+
 data class MountedFolder(
     val uriString: String,
     val displayName: String,
-    val addedAtMillis: Long = System.currentTimeMillis()
+    val addedAtMillis: Long = System.currentTimeMillis(),
+    val sourceType: StorageSourceType = StorageSourceType.INTERNAL
 )
 
 data class AppSettings(
