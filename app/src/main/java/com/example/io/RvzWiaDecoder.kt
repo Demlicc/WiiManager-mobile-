@@ -98,14 +98,12 @@ object RvzWiaDecoder {
         val payloadOffset = offset + SECTOR_HEADER_SIZE
         val headerOffset = offset
 
-        // 1. Build H0 hashes (31 blocks * 20 bytes = 620 bytes -> 0x000..0x26B)
         for (i in 0 until NUM_DATA_BLOCKS) {
             md.update(sectorBuffer, payloadOffset + (i * DATA_BLOCK_SIZE), DATA_BLOCK_SIZE)
             val digest = md.digest()
             System.arraycopy(digest, 0, sectorBuffer, headerOffset + (i * 20), 20)
         }
 
-        // 2. Build H1 hashes (8 groups * 20 bytes = 160 bytes -> 0x280..0x31F)
         val h1Offset = headerOffset + 0x280
         for (i in 0 until 8) {
             val chunkLen = if (i == 7) (31 - 7 * 4) * 20 else 4 * 20
@@ -116,7 +114,6 @@ object RvzWiaDecoder {
             }
         }
 
-        // 3. Build H2 hashes (8 groups * 20 bytes = 160 bytes -> 0x340..0x3DF)
         val h2Offset = headerOffset + 0x340
         for (i in 0 until 8) {
             md.update(sectorBuffer, h1Offset + (i * 20), 20)
@@ -124,7 +121,6 @@ object RvzWiaDecoder {
             System.arraycopy(digest, 0, sectorBuffer, h2Offset + (i * 20), 20)
         }
 
-        // 4. AES-128-CBC Encryption (Header with Null IV, Payload with IV from header 0x3D0..0x3DF)
         val keySpec = SecretKeySpec(partitionKey, "AES")
         val cipher = Cipher.getInstance("AES/CBC/NoPadding")
 
@@ -146,7 +142,7 @@ object RvzWiaDecoder {
         progressListener: TransferProgressListener? = null
     ): SplitMergeResult {
         val pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
-            ?: throw IOException("Could not open RVZ/WIA file: $sourceUri")
+            ?: throw IOException("Could not open source RVZ/WIA file: $sourceUri")
 
         pfd.use { descriptor ->
             FileInputStream(descriptor.fileDescriptor).use { fis ->
@@ -159,6 +155,15 @@ object RvzWiaDecoder {
                 val headerInfo = WiiDiscHeaderParser.parseRvzWiaHeader(headerBuf, channel.size())
                 if (!headerInfo.isValid) {
                     throw IOException("Invalid RVZ/WIA header: ${headerInfo.internalTitle}")
+                }
+
+                // Ensure isoFileSize reflects proper Wii SL (~4.69 GB) or DL (~8.5 GB) if header was zero/small
+                val targetIsoSize = if (headerInfo.isoFileSize >= BinaryUtils.WII_SL_SIZE) {
+                    headerInfo.isoFileSize
+                } else if (headerInfo.discType == 1) {
+                    BinaryUtils.GC_DISC_SIZE
+                } else {
+                    BinaryUtils.WII_SL_SIZE
                 }
 
                 val namingStyle = if (maxSplitBytes == Long.MAX_VALUE) {
@@ -177,7 +182,7 @@ object RvzWiaDecoder {
                 )
 
                 try {
-                    processStream(channel, headerInfo, writer, progressListener)
+                    processStreamFullSize(channel, headerInfo, targetIsoSize, writer, progressListener)
                     writer.close()
 
                     val parts = writer.snapshotParts()
@@ -194,15 +199,15 @@ object RvzWiaDecoder {
         }
     }
 
-    private fun processStream(
+    private fun processStreamFullSize(
         channel: FileChannel,
         header: WiiDiscHeaderInfo,
+        targetIsoSize: Long,
         writer: SplitOutputWriter,
         progressListener: TransferProgressListener?
     ) {
-        val totalIsoBytes = header.isoFileSize
-        val chunkSize = header.chunkSize
-        val numChunks = ((totalIsoBytes + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
+        val chunkSize = header.chunkSize.coerceAtLeast(0x20000) // At least 128 KB per chunk block
+        val numChunks = ((targetIsoSize + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
 
         val chunkBuffer = ByteArray(chunkSize)
         val compressedBuffer = ByteArray(chunkSize * 2)
@@ -215,8 +220,10 @@ object RvzWiaDecoder {
         var lastReportTime = 0L
 
         for (chunkIdx in 0 until numChunks) {
-            val uncompressedChunkLen = minOf(chunkSize.toLong(), totalIsoBytes - totalWritten).toInt()
+            val uncompressedChunkLen = minOf(chunkSize.toLong(), targetIsoSize - totalWritten).toInt()
             if (uncompressedChunkLen <= 0) break
+
+            Arrays.fill(chunkBuffer, 0, uncompressedChunkLen, 0.toByte())
 
             if (currentOffset + 8 <= channel.size()) {
                 channel.position(currentOffset)
@@ -230,19 +237,23 @@ object RvzWiaDecoder {
 
                 when {
                     dataSize == 0 -> {
-                        Arrays.fill(chunkBuffer, 0, uncompressedChunkLen, 0.toByte())
+                        // Purge / Zero fill already set
                     }
-                    dataSize == chunkSize || dataSize == uncompressedChunkLen -> {
-                        channel.position(currentOffset)
-                        val readBuf = ByteBuffer.wrap(chunkBuffer, 0, uncompressedChunkLen)
-                        channel.read(readBuf)
+                    dataSize == uncompressedChunkLen || dataSize == chunkSize -> {
+                        if (currentOffset + uncompressedChunkLen <= channel.size()) {
+                            channel.position(currentOffset)
+                            val readBuf = ByteBuffer.wrap(chunkBuffer, 0, uncompressedChunkLen)
+                            channel.read(readBuf)
+                        }
                         currentOffset += dataSize
                     }
                     dataSize > 0 -> {
                         val readLen = minOf(dataSize, compressedBuffer.size)
-                        channel.position(currentOffset)
-                        val cBuf = ByteBuffer.wrap(compressedBuffer, 0, readLen)
-                        channel.read(cBuf)
+                        if (currentOffset + readLen <= channel.size()) {
+                            channel.position(currentOffset)
+                            val cBuf = ByteBuffer.wrap(compressedBuffer, 0, readLen)
+                            channel.read(cBuf)
+                        }
                         currentOffset += dataSize
 
                         decompressBlock(
@@ -257,14 +268,10 @@ object RvzWiaDecoder {
                             unpackRvzChunk(chunkBuffer, rvzPackedSize, uncompressedChunkLen, lfg)
                         }
                     }
-                    else -> {
-                        Arrays.fill(chunkBuffer, 0, uncompressedChunkLen, 0.toByte())
-                    }
                 }
-            } else {
-                Arrays.fill(chunkBuffer, 0, uncompressedChunkLen, 0.toByte())
             }
 
+            // Inject raw disc header at offset 0
             if (chunkIdx == 0 && header.discHeadBytes.isNotEmpty()) {
                 val copyLen = minOf(header.discHeadBytes.size, uncompressedChunkLen)
                 System.arraycopy(header.discHeadBytes, 0, chunkBuffer, 0, copyLen)
@@ -274,19 +281,27 @@ object RvzWiaDecoder {
             totalWritten += uncompressedChunkLen
 
             val now = System.currentTimeMillis()
-            if (progressListener != null && (now - lastReportTime >= 250 || totalWritten == totalIsoBytes)) {
+            if (progressListener != null && (now - lastReportTime >= 250 || totalWritten == targetIsoSize)) {
                 lastReportTime = now
                 val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
                 val speed = totalWritten / elapsedSec
-                val eta = if (speed > 0) ((totalIsoBytes - totalWritten) / speed).toLong() else null
+                val eta = if (speed > 0) ((targetIsoSize - totalWritten) / speed).toLong() else null
                 progressListener.onProgress(
                     bytesProcessed = totalWritten,
-                    totalBytes = totalIsoBytes,
+                    totalBytes = targetIsoSize,
                     speedBytesPerSec = speed,
                     etaSeconds = eta,
                     currentFile = writer.currentFileName
                 )
             }
+        }
+
+        // Pad remainder up to exact targetIsoSize if needed
+        while (totalWritten < targetIsoSize) {
+            val rem = minOf(chunkSize.toLong(), targetIsoSize - totalWritten).toInt()
+            Arrays.fill(chunkBuffer, 0, rem, 0.toByte())
+            writer.write(chunkBuffer, 0, rem)
+            totalWritten += rem
         }
     }
 
