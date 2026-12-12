@@ -1,0 +1,289 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.io.BinaryUtils
+import com.example.model.ConsoleSystem
+import com.example.model.DiscFormat
+import com.example.model.GameBackup
+import com.example.model.VerificationState
+import com.example.ui.theme.StatusGameCube
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWii
+
+@Composable
+fun MonoTagChip(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(6.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+fun SystemMonogramTile(
+    gameId: String,
+    system: ConsoleSystem,
+    isSelected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val accent = when (system) {
+        ConsoleSystem.WII -> StatusWii
+        ConsoleSystem.GAMECUBE -> StatusGameCube
+        ConsoleSystem.UNKNOWN -> MaterialTheme.colorScheme.outline
+    }
+    val gradient = Brush.linearGradient(
+        colors = listOf(
+            accent.copy(alpha = if (isSelected) 0.35f else 0.18f),
+            accent.copy(alpha = if (isSelected) 0.16f else 0.06f)
+        )
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 70.dp, height = 68.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(gradient)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Album,
+                contentDescription = system.label,
+                tint = accent,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = gameId.take(6),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+fun GameBackupCard(
+    backup: GameBackup,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else if (backup.issues.isNotEmpty()) {
+        StatusWarning.copy(alpha = 0.5f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("game_backup_card_${backup.gameId}")
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode) onLongClick() else onClick()
+                },
+                onLongClick = onLongClick
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        ) {
+            SystemMonogramTile(
+                gameId = backup.gameId,
+                system = backup.system,
+                isSelected = isSelected
+            )
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = backup.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerificationMiniIcon(state = backup.verificationState)
+                }
+
+                Text(
+                    text = "${backup.relativeFolderLabel} • ${backup.primaryFileName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MonoTagChip(
+                        text = backup.system.label.uppercase(),
+                        containerColor = if (backup.system == ConsoleSystem.WII) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (backup.system == ConsoleSystem.WII) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                    MonoTagChip(
+                        text = backup.format.name,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MonoTagChip(
+                        text = BinaryUtils.formatByteSize(backup.totalSizeBytes),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (backup.isSplit) {
+                        MonoTagChip(
+                            text = "${backup.parts.size} PARTS",
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    if (backup.isDualLayer) {
+                        MonoTagChip(
+                            text = "DL",
+                            containerColor = StatusWarning.copy(alpha = 0.2f),
+                            contentColor = StatusWarning
+                        )
+                    }
+                    MonoTagChip(
+                        text = backup.region.shortCode,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VerificationMiniIcon(state: VerificationState) {
+    when (state) {
+        VerificationState.VERIFIED_FULL -> Icon(
+            imageVector = Icons.Filled.VerifiedUser,
+            contentDescription = "Verified hash and structure",
+            tint = StatusSuccess,
+            modifier = Modifier.size(18.dp)
+        )
+        VerificationState.HEADER_OK -> Icon(
+            imageVector = Icons.Outlined.Shield,
+            contentDescription = "Header valid",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        VerificationState.WARNING, VerificationState.CORRUPT -> Icon(
+            imageVector = Icons.Filled.ErrorOutline,
+            contentDescription = "Warning or corrupt",
+            tint = StatusWarning,
+            modifier = Modifier.size(18.dp)
+        )
+        VerificationState.UNVERIFIED -> Icon(
+            imageVector = Icons.Filled.Layers,
+            contentDescription = "Unverified",
+            tint = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+fun formatLabelWithCodecSupport(format: DiscFormat): String {
+    return if (format.supportsPureKotlinConversion) {
+        "${format.displayName} • Native Kotlin Stream"
+    } else {
+        "${format.displayName} • Requires JNI libtinywii_nod.so"
+    }
+}

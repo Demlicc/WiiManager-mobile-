@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">TinyWii Manager</string>
+    <string name="app_subtitle">Wii &amp; GameCube Backup Suite</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_homebrew">Homebrew</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_logs">Logs</string>
+    <string name="action_add_folder">Mount Folder</string>
+    <string name="action_set_target">Target Drive</string>
+    <string name="action_rescan">Rescan</string>
+    <string name="action_transfer_selected">Transfer</string>
+    <string name="action_verify">Verify</string>
+    <string name="action_convert">Create / Convert</string>
+    <string name="action_split">Split</string>
+    <string name="action_merge">Merge</string>
+    <string name="action_rename">Normalize Name</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="empty_library_title">No Backup Folders Mounted</string>
+    <string name="empty_library_body">Mount an SD card, USB OTG drive, or local folder via Android Storage Access Framework to scan ISO, WBFS, CISO, GCZ, WIA, and RVZ backups.</string>
+    <string name="search_placeholder">Search title, Game ID, or region…</string>
+    <string name="banner_illustration_desc">Optical discs, SD card, and USB drive storage illustration</string>
+</resources>

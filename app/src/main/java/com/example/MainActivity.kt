@@ -1,0 +1,382 @@
+package com.example
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.io.SafTreeHelper
+import com.example.ui.dialogs.BackupDetailBottomSheet
+import com.example.ui.dialogs.ConfirmDeleteDialog
+import com.example.ui.dialogs.ConvertBackupDialog
+import com.example.ui.dialogs.MergeBackupDialog
+import com.example.ui.dialogs.SplitBackupDialog
+import com.example.ui.screens.HomebrewScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LogsScreen
+import com.example.ui.screens.QueueScreen
+import com.example.ui.screens.ToolsSettingsScreen
+import com.example.ui.theme.TinyWiiTheme
+import com.example.viewmodel.ActiveBackupDialog
+import com.example.viewmodel.AppTab
+import com.example.viewmodel.TinyWiiViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            TinyWiiTheme {
+                TinyWiiApp()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TinyWiiApp(
+    viewModel: TinyWiiViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val homebrewState by viewModel.homebrewUiState.collectAsStateWithLifecycle()
+    val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+    val logs by viewModel.logs.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    if (currentTab != AppTab.LIBRARY) {
+        BackHandler { currentTab = AppTab.LIBRARY }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.dismissSnackbar()
+        }
+    }
+
+    // SAF Directory Launchers
+    val mountFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = false)
+    }
+
+    val targetDriveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = true)
+    }
+
+    var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
+    val customDestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            SafTreeHelper.takePersistablePermission(context, uri)
+            val name = SafTreeHelper.getTreeDisplayName(context, uri)
+            pendingCustomDestCallback?.invoke(uri, name)
+        }
+        pendingCustomDestCallback = null
+    }
+
+    val activeJobsCount = jobs.count { !it.status.isTerminal }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 720.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = stringResource(R.string.app_subtitle),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        AppTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                                icon = { TabIcon(tab = tab, selected = selected, activeJobsCount = activeJobsCount) },
+                                label = { Text(tabLabel(tab), maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail {
+                        AppTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}"),
+                                icon = { TabIcon(tab = tab, selected = selected, activeJobsCount = activeJobsCount) },
+                                label = { Text(tabLabel(tab), maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    when (currentTab) {
+                        AppTab.LIBRARY -> LibraryScreen(
+                            state = uiState,
+                            onMountFolder = { mountFolderLauncher.launch(null) },
+                            onPickTargetDrive = { targetDriveLauncher.launch(null) },
+                            onRescan = { viewModel.rescanLibrary() },
+                            onSearchChange = { viewModel.setSearchQuery(it) },
+                            onFilterChange = { viewModel.setSystemFilter(it) },
+                            onSortChange = { viewModel.setSortOrder(it) },
+                            onCardClick = { viewModel.openDetail(it) },
+                            onToggleSelect = { viewModel.toggleSelection(it) },
+                            onSelectAll = { viewModel.selectAllVisible() },
+                            onClearSelection = { viewModel.clearSelection() },
+                            onTransferSelected = { viewModel.transferSelectedToTarget(true) },
+                            onVerifySelected = { viewModel.verifySelected(fullHash = true) },
+                            onDeleteSelected = {
+                                val selectedList = uiState.allBackups.filter { it.id in uiState.selectedIds }
+                                if (selectedList.isNotEmpty()) {
+                                    viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(selectedList))
+                                }
+                            }
+                        )
+
+                        AppTab.HOMEBREW -> HomebrewScreen(
+                            uiState = homebrewState,
+                            targetDriveUri = uiState.settings.targetDriveUri,
+                            targetDriveName = uiState.settings.targetDriveName,
+                            onEnsureLoaded = { viewModel.ensureHomebrewCatalogLoaded() },
+                            onRefresh = { viewModel.refreshHomebrewCatalog() },
+                            onSearchChange = { viewModel.setHomebrewSearch(it) },
+                            onCategoryChange = { viewModel.setHomebrewCategory(it) },
+                            onPickTargetDrive = { targetDriveLauncher.launch(null) },
+                            onInstallApp = { app, uri, name ->
+                                viewModel.installHomebrewApp(app, uri, name)
+                            },
+                            onInstallCustomZip = { slug, url, uri, name ->
+                                viewModel.installCustomHomebrewZip(slug, url, uri, name)
+                            },
+                            onPickCustomDestAndInstall = { cb ->
+                                pendingCustomDestCallback = cb
+                                customDestLauncher.launch(null)
+                            }
+                        )
+
+                        AppTab.QUEUE -> QueueScreen(
+                            jobs = jobs,
+                            onCancelJob = { viewModel.cancelJob(it) },
+                            onClearFinished = { viewModel.clearFinishedJobs() }
+                        )
+
+                        AppTab.LOGS -> LogsScreen(
+                            logs = logs,
+                            onClearLogs = { viewModel.clearLogs() }
+                        )
+
+                        AppTab.TOOLS -> ToolsSettingsScreen(
+                            settings = uiState.settings,
+                            onMountFolder = { mountFolderLauncher.launch(null) },
+                            onPickTargetDrive = { targetDriveLauncher.launch(null) },
+                            onSetMountAsTarget = { viewModel.setExistingMountAsTarget(it) },
+                            onRemoveMount = { viewModel.removeMountedFolder(it) },
+                            onUpdateSplitPreset = { preset, mb -> viewModel.updateSplitPreset(preset, mb) },
+                            onUpdateConversionOptions = { empty, upd, shift, buf ->
+                                viewModel.updateConversionOptions(empty, upd, shift, buf)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Detail Sheet
+    uiState.detailBackup?.let { backup ->
+        BackupDetailBottomSheet(
+            backup = backup,
+            hasTargetDrive = uiState.settings.targetDriveUri != null,
+            onDismiss = { viewModel.openDetail(null) },
+            onTransferToTarget = {
+                viewModel.transferSingleToTarget(backup)
+                viewModel.openDetail(null)
+            },
+            onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
+            onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },
+            onOpenMerge = { viewModel.openDialog(ActiveBackupDialog.Merge(backup)) },
+            onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
+            onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
+            onNormalizeRename = { viewModel.normalizeRename(backup) },
+            onRequestDelete = { viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(listOf(backup))) }
+        )
+    }
+
+    // Operation Dialogs
+    when (val dialog = uiState.activeDialog) {
+        is ActiveBackupDialog.Convert -> ConvertBackupDialog(
+            backup = dialog.backup,
+            settings = uiState.settings,
+            onDismiss = { viewModel.openDialog(null) },
+            onPickCustomDest = { cb ->
+                pendingCustomDestCallback = cb
+                customDestLauncher.launch(null)
+            },
+            onConfirmConvert = { format, uri, name, preset, mb, scrubEmpty, scrubUpdate, wbfsShift ->
+                viewModel.startConversion(
+                    backup = dialog.backup,
+                    targetFormat = format,
+                    destDirUri = uri,
+                    destDirName = name,
+                    splitPreset = preset,
+                    customSplitMb = mb,
+                    scrubEmptyBlocks = scrubEmpty,
+                    scrubUpdatePartitions = scrubUpdate,
+                    wbfsSectorShift = wbfsShift
+                )
+            }
+        )
+
+        is ActiveBackupDialog.Split -> SplitBackupDialog(
+            backup = dialog.backup,
+            settings = uiState.settings,
+            onDismiss = { viewModel.openDialog(null) },
+            onPickCustomDest = { cb ->
+                pendingCustomDestCallback = cb
+                customDestLauncher.launch(null)
+            },
+            onConfirmSplit = { uri, name, preset, mb ->
+                viewModel.startSplit(dialog.backup, uri, name, preset, mb)
+            }
+        )
+
+        is ActiveBackupDialog.Merge -> MergeBackupDialog(
+            backup = dialog.backup,
+            settings = uiState.settings,
+            onDismiss = { viewModel.openDialog(null) },
+            onPickCustomDest = { cb ->
+                pendingCustomDestCallback = cb
+                customDestLauncher.launch(null)
+            },
+            onConfirmMerge = { uri, name ->
+                viewModel.startMerge(dialog.backup, uri, name)
+            }
+        )
+
+        is ActiveBackupDialog.ConfirmDelete -> ConfirmDeleteDialog(
+            backups = dialog.backups,
+            onDismiss = { viewModel.openDialog(null) },
+            onConfirmDelete = { viewModel.confirmDeleteBackups(dialog.backups) }
+        )
+
+        null -> Unit
+    }
+}
+
+@Composable
+private fun TabIcon(tab: AppTab, selected: Boolean, activeJobsCount: Int) {
+    val icon = when (tab) {
+        AppTab.LIBRARY -> if (selected) Icons.Filled.Album else Icons.Outlined.Album
+        AppTab.HOMEBREW -> if (selected) Icons.Filled.CloudDownload else Icons.Outlined.CloudDownload
+        AppTab.QUEUE -> if (selected) Icons.Filled.SwapVert else Icons.Outlined.SwapVert
+        AppTab.LOGS -> if (selected) Icons.Filled.ReceiptLong else Icons.Outlined.ReceiptLong
+        AppTab.TOOLS -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
+    }
+    if (tab == AppTab.QUEUE && activeJobsCount > 0) {
+        BadgedBox(badge = { Badge { Text(activeJobsCount.toString()) } }) {
+            Icon(imageVector = icon, contentDescription = tabLabel(tab))
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = tabLabel(tab))
+    }
+}
+
+@Composable
+private fun tabLabel(tab: AppTab): String = when (tab) {
+    AppTab.LIBRARY -> stringResource(R.string.nav_library)
+    AppTab.HOMEBREW -> stringResource(R.string.nav_homebrew)
+    AppTab.QUEUE -> stringResource(R.string.nav_queue)
+    AppTab.LOGS -> stringResource(R.string.nav_logs)
+    AppTab.TOOLS -> stringResource(R.string.nav_tools)
+}

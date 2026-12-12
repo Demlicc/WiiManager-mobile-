@@ -1,0 +1,172 @@
+package com.example.repository
+
+import android.content.Context
+import android.net.Uri
+import com.example.io.DiscHeaderParser
+import com.example.io.SafFileNode
+import com.example.io.SafTreeHelper
+import com.example.model.DiscFormat
+import com.example.model.DiscPart
+import com.example.model.DiscVerificationReport
+import com.example.model.GameBackup
+import com.example.model.MountedFolder
+import com.example.model.Qm1Naming
+import com.example.model.VerificationState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+class BackupLibraryRepository(private val context: Context) {
+
+    private data class SplitGroupKey(
+        val parentUri: String,
+        val baseKey: String,
+        val groupKind: String
+    )
+
+    private val wbfsPartRegex = Regex("^(.+)\\.(wbfs|wbf(\\d+))$", RegexOption.IGNORE_CASE)
+    private val dotIndexPartRegex = Regex("^(.+\\.(?:iso|ciso|gcz|wia|rvz))\\.(\\d+)$", RegexOption.IGNORE_CASE)
+    private val partTagRegex = Regex("^(.+)\\.part(\\d+)\\.(iso|wbfs|ciso|gcz|wia|rvz)$", RegexOption.IGNORE_CASE)
+    private val supportedSingleExt = setOf("iso", "wbfs", "ciso", "gcz", "wia", "rvz")
+
+    suspend fun scanMountedFolders(
+        folders: List<MountedFolder>,
+        onStatusUpdate: (String) -> Unit
+    ): List<GameBackup> = withContext(Dispatchers.IO) {
+        val discovered = mutableListOf<GameBackup>()
+        for (folder in folders) {
+            ensureActive()
+            onStatusUpdate("Scanning ${folder.displayName}…")
+            val rootUri = Uri.parse(folder.uriString)
+            val allFiles = SafTreeHelper.scanTreeRecursively(context, rootUri) { rel ->
+                onStatusUpdate("${folder.displayName}: $rel")
+            }
+
+            val grouped = groupDiscFiles(allFiles)
+            for ((_, nodesWithIndex) in grouped) {
+                ensureActive()
+                val sorted = nodesWithIndex.sortedBy { it.second }
+                val firstNode = sorted.first().first
+                val parts = sorted.map { (node, idx) ->
+                    DiscPart(
+                        uriString = node.uri.toString(),
+                        fileName = node.name,
+                        sizeBytes = node.sizeBytes,
+                        partIndex = idx
+                    )
+                }
+                val backup = DiscHeaderParser.parseBackupGroup(
+                    context = context,
+                    parts = parts,
+                    rootMountUri = rootUri,
+                    relativeFolder = firstNode.relativeFolder,
+                    parentFolderUri = firstNode.parentUri,
+                    lastModifiedMillis = sorted.maxOf { it.first.lastModifiedMillis }
+                )
+                discovered.add(backup)
+            }
+        }
+        discovered.sortedBy { it.displayTitle.lowercase() }
+    }
+
+    private fun groupDiscFiles(files: List<SafFileNode>): Map<SplitGroupKey, List<Pair<SafFileNode, Int>>> {
+        val map = LinkedHashMap<SplitGroupKey, MutableList<Pair<SafFileNode, Int>>>()
+        for (node in files) {
+            val name = node.name
+            val wbfsMatch = wbfsPartRegex.matchEntire(name)
+            if (wbfsMatch != null) {
+                val base = wbfsMatch.groupValues[1]
+                val indexStr = wbfsMatch.groupValues[3]
+                val idx = if (indexStr.isEmpty()) 0 else indexStr.toIntOrNull() ?: 0
+                val key = SplitGroupKey(node.parentUri.toString(), base.lowercase(), "WBFS")
+                map.getOrPut(key) { mutableListOf() }.add(node to idx)
+                continue
+            }
+
+            val dotMatch = dotIndexPartRegex.matchEntire(name)
+            if (dotMatch != null) {
+                val base = dotMatch.groupValues[1]
+                val idx = dotMatch.groupValues[2].toIntOrNull() ?: 0
+                val key = SplitGroupKey(node.parentUri.toString(), base.lowercase(), "DOT")
+                map.getOrPut(key) { mutableListOf() }.add(node to idx)
+                continue
+            }
+
+            val partMatch = partTagRegex.matchEntire(name)
+            if (partMatch != null) {
+                val base = "${partMatch.groupValues[1]}.${partMatch.groupValues[3]}"
+                val idx = partMatch.groupValues[2].toIntOrNull() ?: 0
+                val key = SplitGroupKey(node.parentUri.toString(), base.lowercase(), "PART")
+                map.getOrPut(key) { mutableListOf() }.add(node to idx)
+                continue
+            }
+
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext in supportedSingleExt) {
+                val key = SplitGroupKey(node.parentUri.toString(), name.lowercase(), "SINGLE")
+                map.getOrPut(key) { mutableListOf() }.add(node to 0)
+            }
+        }
+        return map
+    }
+
+    suspend fun deleteBackup(backup: GameBackup): Boolean = withContext(Dispatchers.IO) {
+        var allOk = true
+        for (part in backup.parts) {
+            val deleted = SafTreeHelper.deleteDocumentSafely(context, Uri.parse(part.uriString))
+            if (!deleted) allOk = false
+        }
+        allOk
+    }
+
+    /**
+     * Automatically normalizes the file name(s) strictly to `<GAMEID>.<ext>` (and `<GAMEID>.wbf1`, ...)
+     * and normalizes the immediate game folder to `<Full Title> [<GAMEID>]` when inside a game folder.
+     */
+    suspend fun renameBackupNormalized(backup: GameBackup): GameBackup? = withContext(Dispatchers.IO) {
+        if (backup.gameId.length < 4 || backup.gameId.contains('?')) return@withContext null
+        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+        val ext = backup.format.extension.ifBlank { "iso" }
+        val updatedParts = mutableListOf<DiscPart>()
+
+        for (part in backup.parts) {
+            val newPartName = when {
+                backup.format == DiscFormat.WBFS && part.partIndex == 0 -> "$fileBase.wbfs"
+                backup.format == DiscFormat.WBFS -> "$fileBase.wbf${part.partIndex}"
+                backup.parts.size > 1 -> "$fileBase.$ext.${part.partIndex}"
+                else -> "$fileBase.$ext"
+            }
+            val newUri = SafTreeHelper.renameDocument(context, Uri.parse(part.uriString), newPartName)
+                ?: return@withContext null
+            updatedParts.add(part.copy(uriString = newUri.toString(), fileName = newPartName))
+        }
+
+        // Also normalize parent folder name to `Title [GAMEID]` if it is not the mounted root
+        if (backup.relativeFolderLabel != "/" && backup.parentFolderUriString != backup.rootMountUriString) {
+            runCatching {
+                SafTreeHelper.renameDocument(context, Uri.parse(backup.parentFolderUriString), folderName)
+            }
+        }
+
+        val first = updatedParts.first()
+        backup.copy(
+            parts = updatedParts,
+            primaryUriString = first.uriString
+        )
+    }
+
+    fun applyVerificationReport(backup: GameBackup, report: DiscVerificationReport): GameBackup {
+        val state = when {
+            !report.isValid -> VerificationState.CORRUPT
+            report.sha1Hex != null -> VerificationState.VERIFIED_FULL
+            else -> VerificationState.HEADER_OK
+        }
+        return backup.copy(
+            verificationState = state,
+            lastCrc32Hex = report.crc32Hex ?: backup.lastCrc32Hex,
+            lastSha1Hex = report.sha1Hex ?: backup.lastSha1Hex,
+            issues = if (report.isValid) emptyList() else report.diagnostics
+        )
+    }
+}

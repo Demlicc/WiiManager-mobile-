@@ -1,0 +1,30 @@
+package com.example.model
+
+data class MountedFolder(
+    val uriString: String,
+    val displayName: String,
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class AppSettings(
+    val mountedFolders: List<MountedFolder> = emptyList(),
+    val targetDriveUri: String? = null,
+    val targetDriveName: String? = null,
+    val defaultSplitPreset: SplitPreset = SplitPreset.FAT32_4GB,
+    val customSplitSizeMb: Int = 2048,
+    val scrubEmptyBlocksOnWbfs: Boolean = true,
+    val scrubUpdatePartitions: Boolean = false,
+    val wbfsSectorShift: Int = 21, // 1 << 21 = 2 MiB (Single Layer standard)
+    val ioBufferSizeKb: Int = 512
+) {
+    fun resolveMaxSplitBytes(): Long {
+        return when (defaultSplitPreset) {
+            SplitPreset.CUSTOM -> {
+                val raw = customSplitSizeMb.coerceAtLeast(64).toLong() * 1024L * 1024L
+                // Align to 32 KiB boundary for FAT32/WBFS cluster friendliness
+                (raw / 32768L) * 32768L
+            }
+            else -> defaultSplitPreset.maxBytes
+        }
+    }
+}
