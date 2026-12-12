@@ -118,7 +118,7 @@ fun HomebrewScreen(
             ) {
                 Icon(Icons.Filled.Link, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(".ZIP URL")
+                Text(".ZIP / .WII")
             }
 
             IconButton(
@@ -375,28 +375,36 @@ private fun CustomHomebrewZipDialog(
     var destUri by remember { mutableStateOf(targetDriveUri?.let { Uri.parse(it) }) }
     var destName by remember { mutableStateOf(targetDriveName ?: "No folder selected") }
 
-    val canSubmit = slugText.isNotBlank() && urlText.startsWith("http") && destUri != null
+    val canSubmit = urlText.trim().let { it.startsWith("http://") || it.startsWith("https://") } && destUri != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Install Homebrew from .zip URL") },
+        title = { Text("Homebrew / .wii / .wad Download") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Unterstützt direkte .zip-, .wii-, .wad- und .dol-Links inklusive Retry, Range-Resume & atomarem Schreiben.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
                     value = slugText,
                     onValueChange = { slugText = it },
-                    label = { Text("App Folder Name (e.g. usbloader_gx)") },
+                    label = { Text("App- / Paketname (z. B. usbloader_gx)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    label = { Text("Direct HTTPS .zip URL") },
+                    label = { Text("Direkte HTTPS/HTTP-URL (.zip / .wii / .wad)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Target Root: $destName/apps/${slugText.ifBlank { "<app>" }}/", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "Ziel: $destName (${slugText.ifBlank { "Dateiname aus URL" }})",
+                    style = MaterialTheme.typography.bodySmall
+                )
                 OutlinedButton(
                     onClick = {
                         onPickDest { uri, name ->
@@ -408,7 +416,7 @@ private fun CustomHomebrewZipDialog(
                 ) {
                     Icon(Icons.Filled.CloudDownload, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Choose SD / USB Root (SAF)")
+                    Text("Ziel-Laufwerk wählen (SAF)")
                 }
             }
         },
@@ -417,11 +425,11 @@ private fun CustomHomebrewZipDialog(
                 onClick = { onConfirm(slugText, urlText, destUri!!, destName) },
                 enabled = canSubmit
             ) {
-                Text("Download & Extract")
+                Text("Herunterladen")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
         }
     )
 }

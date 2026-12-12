@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.io.CoverArtManager
@@ -10,10 +11,13 @@ import com.example.io.HomebrewClient
 import com.example.io.SafTreeHelper
 import com.example.model.AppSettings
 import com.example.model.BackupJob
+import com.example.model.CheatEntry
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
+import com.example.model.DiscPart
 import com.example.model.DiscVerificationReport
 import com.example.model.GameBackup
+import com.example.model.GameCheatSet
 import com.example.model.HomebrewApp
 import com.example.model.HomebrewCatalogState
 import com.example.model.HomebrewCategory
@@ -22,11 +26,17 @@ import com.example.model.LogEntry
 import com.example.model.LogSeverity
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
+import com.example.model.StorageSpaceInfo
 import com.example.model.SystemFilter
+import com.example.model.WadFileInfo
 import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.repository.BackupLibraryRepository
 import com.example.repository.JobQueueManager
 import com.example.repository.SettingsRepository
+import com.example.tools.CheatCodeManager
+import com.example.tools.SelectionTransferToolkit
+import com.example.tools.WadProcessor
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +65,7 @@ sealed interface ActiveBackupDialog {
     data class Split(val backup: GameBackup) : ActiveBackupDialog
     data class Merge(val backup: GameBackup) : ActiveBackupDialog
     data class ConfirmDelete(val backups: List<GameBackup>) : ActiveBackupDialog
+    data class CheatManager(val gameId: String, val gameTitle: String) : ActiveBackupDialog
 }
 
 data class LibraryUiState(
@@ -72,7 +83,17 @@ data class LibraryUiState(
     val snackbarMessage: String? = null,
     val coverPaths: Map<String, String> = emptyMap(),
     val discArtPaths: Map<String, String> = emptyMap(),
-    val cachedCoversCount: Int = 0
+    val cachedCoversCount: Int = 0,
+    val targetStorageSpace: StorageSpaceInfo? = null,
+    val duplicateGameIds: Map<String, List<GameBackup>> = emptyMap()
+)
+
+data class ToolsUiState(
+    val scannedWads: List<WadFileInfo> = emptyList(),
+    val activeWad: WadFileInfo? = null,
+    val activeCheatSet: GameCheatSet? = null,
+    val savedCheatSets: List<GameCheatSet> = emptyList(),
+    val isFetchingCheats: Boolean = false
 )
 
 data class HomebrewUiState(
@@ -103,6 +124,13 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _coverPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _discArtPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _cachedCoversCount = MutableStateFlow(CoverArtManager.countCachedCovers(context))
+    private val _targetStorageSpace = MutableStateFlow<StorageSpaceInfo?>(null)
+
+    private val _scannedWads = MutableStateFlow<List<WadFileInfo>>(emptyList())
+    private val _activeWad = MutableStateFlow<WadFileInfo?>(null)
+    private val _activeCheatSet = MutableStateFlow<GameCheatSet?>(null)
+    private val _savedCheatSets = MutableStateFlow<List<GameCheatSet>>(CheatCodeManager.listSavedCheatGameIds(context))
+    private val _isFetchingCheats = MutableStateFlow(false)
 
     private val _homebrewCatalog = MutableStateFlow<HomebrewCatalogState>(HomebrewCatalogState.Loading)
     private val _homebrewSearch = MutableStateFlow("")
@@ -121,10 +149,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             },
             onLibraryMutated = {
                 rescanLibrary()
+                refreshTargetStorageSpace()
             }
         )
         viewModelScope.launch {
             val initialSettings = settingsRepo.settingsFlow.first()
+            refreshTargetStorageSpace(initialSettings.targetDriveUri)
             if (initialSettings.mountedFolders.isNotEmpty()) {
                 rescanLibrary()
             } else {
@@ -159,12 +189,13 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         ScanUiParams(scanning, status, detailId, dialog, snackbar)
     }
 
-    private val coverStateFlow = combine(
+    private val coverAndSpaceFlow = combine(
         _coverPaths,
         _discArtPaths,
-        _cachedCoversCount
-    ) { covers, discs, count ->
-        Triple(covers, discs, count)
+        _cachedCoversCount,
+        _targetStorageSpace
+    ) { covers, discs, count, space ->
+        CoverAndSpace(covers, discs, count, space)
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
@@ -172,8 +203,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _allBackups,
         filterParamsFlow,
         scanStateFlow,
-        coverStateFlow
-    ) { settings, backups, filterParams, scanParams, coverTriple ->
+        coverAndSpaceFlow
+    ) { settings, backups, filterParams, scanParams, coverSpace ->
         val filtered = filterAndSort(
             backups = backups,
             query = filterParams.query,
@@ -194,14 +225,36 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             detailBackup = detail,
             activeDialog = scanParams.activeDialog,
             snackbarMessage = scanParams.snackbarMessage,
-            coverPaths = coverTriple.first,
-            discArtPaths = coverTriple.second,
-            cachedCoversCount = coverTriple.third
+            coverPaths = coverSpace.coverPaths,
+            discArtPaths = coverSpace.discArtPaths,
+            cachedCoversCount = coverSpace.cachedCoversCount,
+            targetStorageSpace = coverSpace.targetStorageSpace,
+            duplicateGameIds = SelectionTransferToolkit.findDuplicateGameIds(backups)
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = LibraryUiState()
+    )
+
+    val toolsUiState: StateFlow<ToolsUiState> = combine(
+        _scannedWads,
+        _activeWad,
+        _activeCheatSet,
+        _savedCheatSets,
+        _isFetchingCheats
+    ) { wads, activeWad, activeCheat, savedCheats, fetching ->
+        ToolsUiState(
+            scannedWads = wads,
+            activeWad = activeWad,
+            activeCheatSet = activeCheat,
+            savedCheatSets = savedCheats,
+            isFetchingCheats = fetching
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = ToolsUiState()
     )
 
     val homebrewUiState: StateFlow<HomebrewUiState> = combine(
@@ -249,6 +302,20 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         val activeDialog: ActiveBackupDialog?,
         val snackbarMessage: String?
     )
+
+    private data class CoverAndSpace(
+        val coverPaths: Map<String, String>,
+        val discArtPaths: Map<String, String>,
+        val cachedCoversCount: Int,
+        val targetStorageSpace: StorageSpaceInfo?
+    )
+
+    private fun refreshTargetStorageSpace(explicitUri: String? = uiState.value.settings.targetDriveUri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uriStr = explicitUri ?: settingsRepo.settingsFlow.first().targetDriveUri
+            _targetStorageSpace.value = uriStr?.let { SafTreeHelper.queryStorageSpace(context, Uri.parse(it)) }
+        }
+    }
 
     // --- Game Cover & Muzei Integration ---
 
@@ -309,7 +376,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             val disc = CoverArtManager.getOrFetchCover(
                 context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.DISC, forceRefresh
             )
-            // Also try fetching full flat cover for high-res Muzei wallpapers
             CoverArtManager.getOrFetchCover(
                 context, gid, backup.displayTitle, backup.system, backup.region, CoverArtType.COVER_FULL, forceRefresh
             )
@@ -356,6 +422,19 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         if (uris.isEmpty()) return
         viewModelScope.launch {
             try {
+                // Separate picked .wad files if user chose WAD via Import button!
+                val docsWithNames = uris.map { uri ->
+                    val name = DocumentFile.fromSingleUri(context, uri)?.name ?: uri.lastPathSegment ?: ""
+                    uri to name
+                }
+                val wadOnlyUris = docsWithNames.filter { it.second.endsWith(".wad", ignoreCase = true) }
+                if (wadOnlyUris.isNotEmpty() && wadOnlyUris.size == docsWithNames.size) {
+                    val info = WadProcessor.inspectWad(context, wadOnlyUris.first().first, wadOnlyUris.first().second)
+                    _activeWad.value = info
+                    _snackbarMessage.value = "WAD erkannt (${info.fileName}) — unter Tools → WAD-Manager verfügbar"
+                    return@launch
+                }
+
                 val parsedBackups = libraryRepo.parsePickedDocumentsForImport(uris)
                 if (parsedBackups.isEmpty()) {
                     _snackbarMessage.value = "No supported Wii/GameCube backup files selected"
@@ -407,7 +486,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         scrubUpdatePartitions: Boolean,
         wbfsSectorShift: Int,
         splitPreset: SplitPreset,
-        customSplitMb: Int
+        customSplitMb: Int,
+        customFolderName: String? = null,
+        customFileBaseName: String? = null
     ) {
         val settings = uiState.value.settings
         val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
@@ -425,13 +506,258 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 scrubUpdatePartitions = scrubUpdatePartitions,
                 wbfsSectorShift = wbfsSectorShift,
                 splitBytes = splitBytes,
-                settings = settings
+                settings = settings,
+                customFolderName = if (backups.size == 1) customFolderName else null,
+                customFileBaseName = if (backups.size == 1) customFileBaseName else null
             )
         }
         clearSelection()
         _activeDialog.value = null
         _detailBackupId.value = null
         _snackbarMessage.value = "Queued ${backups.size} import/transfer job(s) -> $destRootName"
+    }
+
+    // --- WAD Manager & WAD Splitting (Tools) ---
+
+    fun selectActiveWad(wad: WadFileInfo?) {
+        _activeWad.value = wad
+    }
+
+    fun inspectWadFromUri(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val info = WadProcessor.inspectWad(context, uri)
+                _activeWad.value = info
+                _scannedWads.update { list ->
+                    (listOf(info) + list.filterNot { it.uriString == info.uriString })
+                }
+                jobQueueManager.log(
+                    if (info.isValid) LogSeverity.SUCCESS else LogSeverity.WARNING,
+                    "WAD",
+                    "Inspected ${info.fileName} (${info.titleIdHex}, IOS${info.requiredIosNumber})"
+                )
+            } catch (e: Exception) {
+                val msg = e.message ?: "WAD inspection failed"
+                _snackbarMessage.value = msg
+                jobQueueManager.log(LogSeverity.ERROR, "WAD", msg)
+            }
+        }
+    }
+
+    fun splitWadChunks(wadInfo: WadFileInfo, destRootUri: Uri, destRootName: String, chunkSizeMb: Int) {
+        val chunkBytes = chunkSizeMb.coerceAtLeast(1).toLong() * 1024L * 1024L
+        jobQueueManager.enqueueWadSplit(
+            wadInfo = wadInfo,
+            targetRootUri = destRootUri,
+            targetRootName = destRootName,
+            chunkBytes = chunkBytes,
+            ioBufferKb = uiState.value.settings.ioBufferSizeKb
+        )
+        _snackbarMessage.value = "WAD Split gestartet (${chunkSizeMb} MiB Chunks) -> $destRootName"
+    }
+
+    fun unpackWadToComponents(wadInfo: WadFileInfo, destRootUri: Uri, destRootName: String) {
+        jobQueueManager.enqueueWadUnpack(
+            wadInfo = wadInfo,
+            targetRootUri = destRootUri,
+            targetRootName = destRootName,
+            ioBufferKb = uiState.value.settings.ioBufferSizeKb
+        )
+        _snackbarMessage.value = "WAD Entpacken/Aufspalten in Komponenten gestartet -> $destRootName"
+    }
+
+    fun mergeWadChunkUris(uris: List<Uri>, destRootUri: Uri, destRootName: String) {
+        viewModelScope.launch {
+            if (uris.size < 2) {
+                _snackbarMessage.value = "Bitte mindestens 2 WAD-Teildateien (.wad.0, .wad.1) auswählen"
+                return@launch
+            }
+            val partRegex = Regex("^(.+\\.wad)\\.(\\d+)$", RegexOption.IGNORE_CASE)
+            val parsedParts = uris.mapNotNull { uri ->
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                val name = doc?.name ?: uri.lastPathSegment ?: return@mapNotNull null
+                val match = partRegex.matchEntire(name)
+                val idx = match?.groupValues?.getOrNull(2)?.toIntOrNull()
+                    ?: name.substringAfterLast('.').toIntOrNull()
+                    ?: 0
+                val size = doc?.length()?.takeIf { it > 0L } ?: runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+                }.getOrDefault(0L)
+                DiscPart(uri.toString(), name, size, idx)
+            }.sortedBy { it.partIndex }
+
+            val base = parsedParts.first().fileName.substringBeforeLast(".wad", "merged_title")
+            jobQueueManager.enqueueWadMerge(
+                chunkParts = parsedParts,
+                mergedBaseName = base,
+                targetRootUri = destRootUri,
+                targetRootName = destRootName,
+                ioBufferKb = uiState.value.settings.ioBufferSizeKb
+            )
+            _snackbarMessage.value = "WAD Merge (${parsedParts.size} Teile) gestartet"
+        }
+    }
+
+    // --- Ocarina / Gecko Cheat Codes (.gct / .txt) ---
+
+    fun openCheatManager(gameId: String, gameTitle: String) {
+        val cleanId = gameId.trim().uppercase()
+        val loaded = CheatCodeManager.loadSavedCheatSet(context, cleanId, gameTitle)
+        _activeCheatSet.value = loaded
+        _activeDialog.value = ActiveBackupDialog.CheatManager(cleanId, loaded.gameTitle)
+    }
+
+    fun closeCheatManager() {
+        _activeCheatSet.value = null
+        if (_activeDialog.value is ActiveBackupDialog.CheatManager) {
+            _activeDialog.value = null
+        }
+    }
+
+    fun toggleCheatEntry(entryId: String) {
+        val current = _activeCheatSet.value ?: return
+        val updated = current.copy(
+            entries = current.entries.map { if (it.id == entryId) it.copy(enabled = !it.enabled) else it }
+        )
+        _activeCheatSet.value = updated
+        CheatCodeManager.saveCheatSetLocally(context, updated)
+        _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+    }
+
+    fun addCustomCheatEntry(name: String, rawHexBlock: String, note: String) {
+        val current = _activeCheatSet.value ?: return
+        val lines = CheatCodeManager.normalizeCodeLines(rawHexBlock)
+        if (lines.isEmpty()) {
+            _snackbarMessage.value = "Ungültiges Gecko-Hex-Format (erwartet z. B. 04123456 00000063)"
+            return
+        }
+        val entry = CheatEntry(
+            id = UUID.randomUUID().toString().take(8),
+            name = name.trim().ifBlank { "Custom Cheat" },
+            codeLines = lines,
+            note = note.trim(),
+            enabled = true
+        )
+        val updated = current.copy(entries = current.entries + entry)
+        _activeCheatSet.value = updated
+        CheatCodeManager.saveCheatSetLocally(context, updated)
+        _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+    }
+
+    fun deleteCheatEntry(entryId: String) {
+        val current = _activeCheatSet.value ?: return
+        val updated = current.copy(entries = current.entries.filterNot { it.id == entryId })
+        _activeCheatSet.value = updated
+        CheatCodeManager.saveCheatSetLocally(context, updated)
+        _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+    }
+
+    fun importCheatsFromUri(uri: Uri) {
+        val current = _activeCheatSet.value ?: return
+        viewModelScope.launch {
+            try {
+                val imported = CheatCodeManager.importCheatsFromUri(
+                    context = context,
+                    uri = uri,
+                    targetGameId = current.gameId,
+                    targetTitle = current.gameTitle
+                )
+                val merged = current.copy(entries = current.entries + imported.entries)
+                _activeCheatSet.value = merged
+                CheatCodeManager.saveCheatSetLocally(context, merged)
+                _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+                _snackbarMessage.value = "${imported.entries.size} Cheat(s) importiert für ${current.gameId}"
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "Cheat-Import fehlgeschlagen"
+            }
+        }
+    }
+
+    fun fetchOnlineCheats() {
+        val current = _activeCheatSet.value ?: return
+        viewModelScope.launch {
+            _isFetchingCheats.value = true
+            try {
+                val fetched = CheatCodeManager.fetchOnlineGeckoTxt(current.gameId, current.gameTitle)
+                val existingNames = current.entries.map { it.name }.toSet()
+                val newEntries = fetched.entries.filterNot { it.name in existingNames }
+                val updated = current.copy(entries = current.entries + newEntries)
+                _activeCheatSet.value = updated
+                CheatCodeManager.saveCheatSetLocally(context, updated)
+                _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+                _snackbarMessage.value = "${newEntries.size} Online-Cheat(s) für ${current.gameId} geladen"
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "Online-Cheat-Abruf fehlgeschlagen"
+            } finally {
+                _isFetchingCheats.value = false
+            }
+        }
+    }
+
+    fun exportActiveCheatsToTarget(destRootUri: Uri, destRootName: String) {
+        val current = _activeCheatSet.value ?: return
+        if (current.enabledCount == 0) {
+            _snackbarMessage.value = "Bitte mindestens einen Cheat aktivieren"
+            return
+        }
+        jobQueueManager.enqueueCheatExport(current, destRootUri, destRootName)
+        _snackbarMessage.value = "Exportiere ${current.gameId}.gct nach $destRootName/codes/"
+    }
+
+    // --- Selection & Toolkit Utilities ---
+
+    fun exportGameListToTarget(asCsv: Boolean) {
+        val state = uiState.value
+        val targetUriStr = state.settings.targetDriveUri
+        if (targetUriStr == null) {
+            _snackbarMessage.value = "Bitte zuerst ein Ziel-Laufwerk festlegen"
+            return
+        }
+        if (state.allBackups.isEmpty()) {
+            _snackbarMessage.value = "Keine gescannten Backups für Export vorhanden"
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val fileName = SelectionTransferToolkit.exportGameListToSaf(
+                    context = context,
+                    targetRootUri = Uri.parse(targetUriStr),
+                    backups = state.allBackups,
+                    asCsv = asCsv
+                )
+                jobQueueManager.log(
+                    LogSeverity.SUCCESS,
+                    "EXPORT",
+                    "Exported ${state.allBackups.size} titles -> ${state.settings.targetDriveName}/$fileName"
+                )
+                _snackbarMessage.value = "Spieleliste exportiert: $fileName"
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "Export fehlgeschlagen"
+            }
+        }
+    }
+
+    fun normalizeAllBackupsToQm1() {
+        val list = uiState.value.allBackups
+        if (list.isEmpty()) {
+            _snackbarMessage.value = "Keine Backups in der Bibliothek"
+            return
+        }
+        viewModelScope.launch {
+            var updatedCount = 0
+            val updatedList = list.map { b ->
+                val renamed = libraryRepo.renameBackupNormalized(b)
+                if (renamed != null) {
+                    updatedCount++
+                    renamed
+                } else {
+                    b
+                }
+            }
+            _allBackups.value = updatedList
+            jobQueueManager.log(LogSeverity.SUCCESS, "QM1", "Normalized $updatedCount/${list.size} backup(s)")
+            _snackbarMessage.value = "$updatedCount Backup(s) auf QM1-Standard umbenannt"
+        }
     }
 
     // --- Homebrew Catalog ---
@@ -477,15 +803,18 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             targetRootName = destName,
             ioBufferKb = uiState.value.settings.ioBufferSizeKb
         )
-        _snackbarMessage.value = "Queued Homebrew install: ${app.name} -> $destName/apps/${app.slug}/"
+        _snackbarMessage.value = "Download gestartet: ${app.name} -> $destName"
     }
 
     fun installCustomHomebrewZip(slug: String, zipUrl: String, destUri: Uri, destName: String) {
+        val cleanSlug = slug.trim().ifBlank {
+            Uri.parse(zipUrl).lastPathSegment?.substringBeforeLast('.')?.ifBlank { "custom_wii" } ?: "custom_wii"
+        }
         val customApp = HomebrewApp(
-            slug = slug.trim(),
-            name = slug.trim(),
-            author = "Custom URL",
-            version = "Direct ZIP",
+            slug = cleanSlug,
+            name = cleanSlug,
+            author = "Direct URL",
+            version = "Stream",
             category = HomebrewCategory.UTILITIES,
             shortDescription = zipUrl,
             longDescription = zipUrl,
@@ -509,6 +838,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             }
             if (alsoSetAsTarget) {
                 settingsRepo.setTargetDrive(treeUri.toString(), name)
+                refreshTargetStorageSpace(treeUri.toString())
                 jobQueueManager.log(LogSeverity.SUCCESS, "TARGET", "Target drive set to '$name'")
                 _snackbarMessage.value = "Target drive set: $name"
             } else {
@@ -524,6 +854,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             settingsRepo.removeMountedFolder(uriString)
             _allBackups.update { list -> list.filterNot { it.rootMountUriString == uriString } }
+            refreshTargetStorageSpace()
             jobQueueManager.log(LogSeverity.INFO, "MOUNT", "Unmounted folder $uriString")
         }
     }
@@ -531,6 +862,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun setExistingMountAsTarget(folder: MountedFolder) {
         viewModelScope.launch {
             settingsRepo.setTargetDrive(folder.uriString, folder.displayName)
+            refreshTargetStorageSpace(folder.uriString)
             _snackbarMessage.value = "Target drive set: ${folder.displayName}"
         }
     }
@@ -541,19 +873,24 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             val folders = settingsRepo.settingsFlow.first().mountedFolders
             if (folders.isEmpty()) {
                 _allBackups.value = emptyList()
+                _scannedWads.value = emptyList()
                 _isScanning.value = false
                 return@launch
             }
             _isScanning.value = true
             _scanStatusText.value = "Initializing SAF scan…"
             try {
-                val scanned = libraryRepo.scanMountedFolders(folders) { status ->
+                val result = libraryRepo.scanMountedFolders(folders) { status ->
                     _scanStatusText.value = status
                 }
-                _allBackups.value = scanned
-                // Populate immediately any already-cached covers from disk
+                _allBackups.value = result.backups
+                _scannedWads.value = result.wads
+                if (_activeWad.value == null && result.wads.isNotEmpty()) {
+                    _activeWad.value = result.wads.first()
+                }
+
                 val cachedMap = buildMap {
-                    scanned.forEach { b ->
+                    result.backups.forEach { b ->
                         val f = CoverArtManager.getLocalCoverFile(context, b.gameId, CoverArtType.COVER_3D)
                             ?: CoverArtManager.getLocalCoverFile(context, b.gameId, CoverArtType.COVER_2D)
                         if (f != null) put(b.gameId, f.absolutePath)
@@ -562,11 +899,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 if (cachedMap.isNotEmpty()) {
                     _coverPaths.update { it + cachedMap }
                 }
-                prefetchCoversForBackups(scanned, forceRefresh = false)
+                prefetchCoversForBackups(result.backups, forceRefresh = false)
+                refreshTargetStorageSpace()
                 jobQueueManager.log(
                     LogSeverity.SUCCESS,
                     "SCAN",
-                    "Scan finished: ${scanned.size} backup(s) found across ${folders.size} mount(s)"
+                    "Scan finished: ${result.backups.size} disc(s), ${result.wads.size} WAD(s) across ${folders.size} mount(s)"
                 )
             } catch (_: CancellationException) {
                 // Superseded by newer scan
@@ -754,6 +1092,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun updateConversionOptions(scrubEmpty: Boolean, scrubUpdate: Boolean, wbfsShift: Int, bufferKb: Int) {
         viewModelScope.launch {
             settingsRepo.updateConversionOptions(scrubEmpty, scrubUpdate, wbfsShift, bufferKb)
+        }
+    }
+
+    fun updateTransferDefaults(convertWiiIsoToWbfs: Boolean, verifyAfterTransfer: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateTransferDefaults(convertWiiIsoToWbfs, verifyAfterTransfer)
         }
     }
 

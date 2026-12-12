@@ -6,9 +6,17 @@ import com.example.io.CoverArtType
 import com.example.io.DiscHeaderParser
 import com.example.io.HomebrewClient
 import com.example.model.ConsoleSystem
+import com.example.model.DiscFormat
 import com.example.model.DiscRegion
+import com.example.model.GameBackup
 import com.example.model.Qm1Naming
 import com.example.model.SplitPreset
+import com.example.model.WadTitleCategory
+import com.example.model.WadType
+import com.example.tools.CheatCodeManager
+import com.example.tools.SelectionTransferToolkit
+import com.example.tools.WadProcessor
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,6 +99,13 @@ class BinaryDiscEngineTest {
             HomebrewClient.normalizeHomebrewArchivePath("meta.xml", "usbloader_gx")
         )
         assertNull(HomebrewClient.normalizeHomebrewArchivePath("apps/usbloader_gx/", "usbloader_gx"))
+        assertEquals(
+            listOf(
+                "https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip",
+                "https://hbb2.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip"
+            ),
+            HomebrewClient.buildMirrorCandidateUrls("https://hbb1.oscwii.org/api/contents/usbloader_gx/usbloader_gx.zip")
+        )
     }
 
     @Test
@@ -122,5 +137,113 @@ class BinaryDiscEngineTest {
             urls
         )
         assertTrue(CoverArtManager.buildCandidateUrls("INVALID!", DiscRegion.PAL, CoverArtType.DISC).isEmpty())
+    }
+
+    @Test
+    fun wadParser_extractsHeaderTmdTitleIdAndContents() {
+        val header = ByteArray(64)
+        BinaryUtils.writeU32BE(header, 0x00, 0x20L)
+        BinaryUtils.writeU32BE(header, 0x04, WadType.INSTALLABLE.magicValue.toLong())
+        BinaryUtils.writeU32BE(header, 0x08, 0x0A00L) // cert
+        BinaryUtils.writeU32BE(header, 0x10, 0x02A4L) // ticket
+        BinaryUtils.writeU32BE(header, 0x14, 0x0208L) // tmd (0x1E4 + 36)
+        BinaryUtils.writeU32BE(header, 0x18, 0x0040L) // data
+
+        val tmd = ByteArray(0x208)
+        BinaryUtils.writeU32BE(tmd, 0x188, 58L) // IOS58
+        BinaryUtils.writeU32BE(tmd, 0x18C, 0x00010001L) // Downloadable channel
+        "UNEO".toByteArray(Charsets.US_ASCII).copyInto(tmd, 0x190)
+        BinaryUtils.writeU16BE(tmd, 0x1DC, 5) // version 5
+        BinaryUtils.writeU16BE(tmd, 0x1DE, 1) // 1 content
+        BinaryUtils.writeU32BE(tmd, 0x1E4, 0x00000001L) // contentId
+        BinaryUtils.writeU32BE(tmd, 0x1EC + 4, 0x00000040L) // low 32 bits of 64-bit size = 64 bytes
+
+        val minSize = 64L + WadProcessor.align64(0x0A00L) + WadProcessor.align64(0x02A4L) +
+            WadProcessor.align64(0x0208L) + WadProcessor.align64(0x0040L)
+        val info = WadProcessor.parseWadMetadata(header, tmd, minSize, "content://wad", "USBLoaderGX_UNEO.wad")
+
+        assertTrue(info.isValid)
+        assertEquals(WadType.INSTALLABLE, info.wadType)
+        assertEquals("00010001554E454F", info.titleIdHex)
+        assertEquals("UNEO", info.shortTitleCode)
+        assertEquals(WadTitleCategory.DOWNLOADABLE_CHANNEL, info.category)
+        assertEquals(58, info.requiredIosNumber)
+        assertEquals(5, info.titleVersion)
+        assertEquals(1, info.contents.size)
+        assertEquals("00000001", info.contents.first().contentIdHex)
+        assertEquals(64L, info.contents.first().sizeBytes)
+    }
+
+    @Test
+    fun cheatCodeManager_parsesGeckoTxtAndCompilesValidGctBinary() {
+        val txt = """
+            RMCE01
+            Mario Kart Wii
+
+            Unlock Everything
+            0442D0C8 38000001
+            0442D0CC 98030000
+            * Sets save flags
+
+            Disabled Code
+            04000000 FFFFFFFF
+        """.trimIndent()
+
+        val parsed = CheatCodeManager.parseGeckoTxt(txt, "RMCE01", "Mario Kart Wii")
+        assertEquals("RMCE01", parsed.gameId)
+        assertEquals(2, parsed.entries.size)
+        assertEquals(2, parsed.entries[0].codeLines.size)
+
+        val enabledEntries = listOf(parsed.entries[0].copy(enabled = true), parsed.entries[1])
+        val gct = CheatCodeManager.compileToGctBytes(enabledEntries)
+
+        // Header(8) + 2 code words(16) + Footer(8) = 32 bytes
+        assertEquals(32, gct.size)
+        assertArrayEquals(
+            byteArrayOf(0x00, 0xD0.toByte(), 0xC0.toByte(), 0xDE.toByte(), 0x00, 0xD0.toByte(), 0xC0.toByte(), 0xDE.toByte()),
+            gct.copyOfRange(0, 8)
+        )
+        assertArrayEquals(
+            byteArrayOf(0xF0.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+            gct.copyOfRange(24, 32)
+        )
+
+        val decompiled = CheatCodeManager.decompileGctBytes(gct)
+        assertEquals(1, decompiled.size)
+        assertEquals(listOf("0442D0C8 38000001", "0442D0CC 98030000"), decompiled.first().codeLines)
+    }
+
+    @Test
+    fun selectionToolkit_buildsPreviewPathAndDetectsDuplicates() {
+        val sample = GameBackup(
+            id = "1",
+            gameId = "RMCE01",
+            internalTitle = "Mario Kart Wii",
+            displayTitle = "Mario Kart Wii",
+            makerCode = "01",
+            region = DiscRegion.USA,
+            system = ConsoleSystem.WII,
+            discNumber = 0,
+            discVersion = 0,
+            format = DiscFormat.ISO,
+            totalSizeBytes = 4_699_979_776L,
+            virtualDiscSizeBytes = 4_699_979_776L,
+            isDualLayer = false,
+            parts = emptyList(),
+            primaryUriString = "content://a",
+            parentFolderUriString = "content://p",
+            rootMountUriString = "content://r",
+            relativeFolderLabel = "/"
+        )
+        assertEquals(
+            "USB/wbfs/Mario Kart Wii [RMCE01]/RMCE01.wbfs",
+            SelectionTransferToolkit.buildQm1TargetPathPreview(sample, "USB", true)
+        )
+        assertEquals(
+            "USB/wbfs/MKW Custom/MKW.wbfs",
+            SelectionTransferToolkit.buildQm1TargetPathPreview(sample, "USB", true, "MKW Custom", "MKW")
+        )
+        val dups = SelectionTransferToolkit.findDuplicateGameIds(listOf(sample, sample.copy(id = "2")))
+        assertEquals(1, dups.size)
     }
 }

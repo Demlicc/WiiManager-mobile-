@@ -22,6 +22,9 @@ import com.example.model.JobStatus
 import com.example.model.LogEntry
 import com.example.model.LogSeverity
 import com.example.model.Qm1Naming
+import com.example.model.WadFileInfo
+import com.example.tools.CheatCodeManager
+import com.example.tools.WadProcessor
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -113,15 +116,19 @@ class JobQueueManager(
         scrubUpdatePartitions: Boolean,
         wbfsSectorShift: Int,
         splitBytes: Long,
-        settings: AppSettings
+        settings: AppSettings,
+        customFolderName: String? = null,
+        customFileBaseName: String? = null
     ) {
         val op = if (convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.ISO) {
             JobOperationType.CONVERT_ISO_TO_WBFS
         } else {
             JobOperationType.TRANSFER_ORGANIZED
         }
-        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        val folderName = Qm1Naming.sanitizeName(customFolderName ?: "")
+            .ifBlank { Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
+        val fileBase = Qm1Naming.sanitizeName(customFileBaseName ?: "")
+            .ifBlank { Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
         val subPath = if (backup.system == ConsoleSystem.GAMECUBE) {
             "games/$folderName"
         } else {
@@ -141,7 +148,13 @@ class JobQueueManager(
             val listener = createProgressListener(jobId)
 
             if (backup.system == ConsoleSystem.GAMECUBE) {
-                val gcBase = if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+                val gcBase = if (!customFileBaseName.isNullOrBlank()) {
+                    fileBase
+                } else if (backup.discNumber == 0) {
+                    "game"
+                } else {
+                    "disc${backup.discNumber + 1}"
+                }
                 val result = SplitMergeEngine.splitOrCopy(
                     context = context,
                     sourceParts = backup.parts,
@@ -471,8 +484,120 @@ class JobQueueManager(
                 ioBufferBytes = ioBufferKb * 1024,
                 progressListener = createProgressListener(jobId)
             )
-            val md5Note = if (res.verifiedMd5) "MD5 OK" else "Extracted"
-            "Installed ${res.extractedFiles} file(s) (${BinaryUtils.formatByteSize(res.totalExtractedBytes)}) -> /apps/${res.appSlug}/ ($md5Note)"
+            val md5Note = if (res.verifiedMd5) "MD5 OK" else "Verified Stream"
+            "Installed ${res.extractedFiles} file(s) (${BinaryUtils.formatByteSize(res.totalExtractedBytes)}) -> ${res.destinationSummary} ($md5Note)"
+        }
+    }
+
+    fun enqueueWadSplit(
+        wadInfo: WadFileInfo,
+        targetRootUri: Uri,
+        targetRootName: String,
+        chunkBytes: Long,
+        ioBufferKb: Int
+    ) {
+        val base = Qm1Naming.sanitizeName(wadInfo.fileName.substringBeforeLast('.')).ifBlank { wadInfo.titleIdHex }
+        enqueueInternal(
+            title = "Split WAD: ${wadInfo.fileName}",
+            gameId = wadInfo.shortTitleCode,
+            operation = JobOperationType.WAD_SPLIT,
+            sourceSummary = BinaryUtils.formatByteSize(wadInfo.fileSizeBytes),
+            targetSummary = "$targetRootName/wad/split/$base.wad.*",
+            totalBytes = wadInfo.fileSizeBytes.coerceAtLeast(1L)
+        ) { jobId ->
+            val destDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, listOf("wad", "split", base))
+            val res = WadProcessor.splitWadIntoChunks(
+                context = context,
+                sourceUri = Uri.parse(wadInfo.uriString),
+                sourceFileName = wadInfo.fileName,
+                sourceSizeBytes = wadInfo.fileSizeBytes,
+                targetDir = destDir,
+                maxChunkBytes = chunkBytes,
+                ioBufferSizeBytes = ioBufferKb * 1024,
+                progressListener = createProgressListener(jobId)
+            )
+            "WAD split into ${res.outputParts.size} part(s) (${BinaryUtils.formatByteSize(res.totalBytes)}) -> wad/split/$base/"
+        }
+    }
+
+    fun enqueueWadMerge(
+        chunkParts: List<com.example.model.DiscPart>,
+        mergedBaseName: String,
+        targetRootUri: Uri,
+        targetRootName: String,
+        ioBufferKb: Int
+    ) {
+        val total = chunkParts.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+        enqueueInternal(
+            title = "Merge WAD: $mergedBaseName.wad",
+            gameId = "WAD",
+            operation = JobOperationType.WAD_MERGE,
+            sourceSummary = "${chunkParts.size} WAD parts",
+            targetSummary = "$targetRootName/wad/$mergedBaseName.wad",
+            totalBytes = total
+        ) { jobId ->
+            val destDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, listOf("wad"))
+            val res = WadProcessor.mergeWadChunks(
+                context = context,
+                chunkParts = chunkParts,
+                targetDir = destDir,
+                mergedBaseName = mergedBaseName,
+                ioBufferSizeBytes = ioBufferKb * 1024,
+                progressListener = createProgressListener(jobId)
+            )
+            "Merged WAD -> wad/${res.outputParts.firstOrNull()?.fileName} (${BinaryUtils.formatByteSize(res.totalBytes)})"
+        }
+    }
+
+    fun enqueueWadUnpack(
+        wadInfo: WadFileInfo,
+        targetRootUri: Uri,
+        targetRootName: String,
+        ioBufferKb: Int
+    ) {
+        enqueueInternal(
+            title = "Unpack WAD: ${wadInfo.fileName}",
+            gameId = wadInfo.shortTitleCode,
+            operation = JobOperationType.WAD_UNPACK,
+            sourceSummary = "${wadInfo.contents.size} content(s), ${BinaryUtils.formatByteSize(wadInfo.fileSizeBytes)}",
+            targetSummary = "$targetRootName/wad/${wadInfo.titleIdHex}/",
+            totalBytes = wadInfo.fileSizeBytes.coerceAtLeast(1L)
+        ) { jobId ->
+            val destDir = SafTreeHelper.getOrCreateSubdirectory(
+                context,
+                targetRootUri,
+                listOf("wad", wadInfo.titleIdHex)
+            )
+            val res = WadProcessor.unpackWadToComponents(
+                context = context,
+                wadInfo = wadInfo,
+                targetSubDir = destDir,
+                ioBufferSizeBytes = ioBufferKb * 1024,
+                progressListener = createProgressListener(jobId)
+            )
+            "Unpacked ${res.createdFiles.size} WAD component(s) -> wad/${res.titleIdHex}/"
+        }
+    }
+
+    fun enqueueCheatExport(
+        cheatSet: com.example.model.GameCheatSet,
+        targetRootUri: Uri,
+        targetRootName: String
+    ) {
+        enqueueInternal(
+            title = "Cheats: ${cheatSet.gameTitle}",
+            gameId = cheatSet.gameId,
+            operation = JobOperationType.CHEAT_EXPORT,
+            sourceSummary = "${cheatSet.enabledCount} enabled cheat(s)",
+            targetSummary = "$targetRootName/codes/${cheatSet.gameId}.gct",
+            totalBytes = 1024L
+        ) { _ ->
+            val (relPath, count) = CheatCodeManager.exportCheatsToTargetDrive(
+                context = context,
+                targetRootUri = targetRootUri,
+                cheatSet = cheatSet
+            )
+            "Exported $count active Ocarina cheat(s) -> $relPath & txtcodes/${cheatSet.gameId}.txt"
         }
     }
 

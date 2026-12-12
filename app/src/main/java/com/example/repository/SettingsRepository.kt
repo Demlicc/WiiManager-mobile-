@@ -30,6 +30,8 @@ class SettingsRepository(private val context: Context) {
         val SCRUB_UPDATE = booleanPreferencesKey("scrub_update_partitions")
         val WBFS_SHIFT = intPreferencesKey("wbfs_sector_shift")
         val BUFFER_KB = intPreferencesKey("io_buffer_kb")
+        val DEFAULT_CONVERT_WBFS = booleanPreferencesKey("default_convert_wbfs")
+        val DEFAULT_VERIFY_TRANSFER = booleanPreferencesKey("default_verify_transfer")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -48,7 +50,9 @@ class SettingsRepository(private val context: Context) {
             scrubEmptyBlocksOnWbfs = prefs[Keys.SCRUB_EMPTY] ?: true,
             scrubUpdatePartitions = prefs[Keys.SCRUB_UPDATE] ?: false,
             wbfsSectorShift = prefs[Keys.WBFS_SHIFT] ?: 21,
-            ioBufferSizeKb = prefs[Keys.BUFFER_KB] ?: 512
+            ioBufferSizeKb = prefs[Keys.BUFFER_KB] ?: 512,
+            defaultConvertWiiIsoToWbfs = prefs[Keys.DEFAULT_CONVERT_WBFS] ?: true,
+            defaultVerifyAfterTransfer = prefs[Keys.DEFAULT_VERIFY_TRANSFER] ?: false
         )
     }
 
@@ -106,6 +110,16 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SCRUB_UPDATE] = scrubUpdate
             prefs[Keys.WBFS_SHIFT] = wbfsShift.coerceIn(21, 23)
             prefs[Keys.BUFFER_KB] = bufferKb.coerceIn(64, 1024)
+        }
+    }
+
+    suspend fun updateTransferDefaults(
+        convertWiiIsoToWbfs: Boolean,
+        verifyAfterTransfer: Boolean
+    ) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_CONVERT_WBFS] = convertWiiIsoToWbfs
+            prefs[Keys.DEFAULT_VERIFY_TRANSFER] = verifyAfterTransfer
         }
     }
 

@@ -179,4 +179,63 @@ object SafTreeHelper {
             if (doc != null && doc.renameTo(newName)) doc.uri else null
         }
     }
+
+    /**
+     * Queries available and total bytes on an SAF tree root using Os.fstatvfs via an open descriptor.
+     * Falls back cleanly to null if the document provider does not support fstatvfs.
+     */
+    fun queryStorageSpace(context: Context, treeUri: Uri): com.example.model.StorageSpaceInfo? {
+        return try {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val stat = context.contentResolver.openFileDescriptor(docUri, "r")?.use { pfd ->
+                android.system.Os.fstatvfs(pfd.fileDescriptor)
+            }
+            if (stat != null && stat.f_blocks > 0L) {
+                val blockSize = if (stat.f_frsize > 0L) stat.f_frsize else stat.f_bsize
+                val total = stat.f_blocks * blockSize
+                val avail = stat.f_bavail * blockSize
+                com.example.model.StorageSpaceInfo(totalBytes = total, availableBytes = avail)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Lists immediate child DocumentFiles in a single ContentResolver query keyed by lowercase name,
+     * avoiding O(N^2) findFile() round-trips during bulk extraction (e.g. Homebrew ZIPs).
+     */
+    fun queryDirectChildrenMap(
+        context: Context,
+        rootTreeUri: Uri,
+        directoryUri: Uri
+    ): MutableMap<String, DocumentFile> {
+        val map = HashMap<String, DocumentFile>()
+        val parentDocId = runCatching { DocumentsContract.getDocumentId(directoryUri) }.getOrNull()
+            ?: runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
+            ?: return map
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idxId = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val idxName = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val docId = if (idxId >= 0) cursor.getString(idxId) else continue
+                    val name = if (idxName >= 0) cursor.getString(idxName) ?: "" else ""
+                    if (name.isBlank()) continue
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId)
+                    val doc = DocumentFile.fromSingleUri(context, childUri) ?: continue
+                    map[name.lowercase()] = doc
+                }
+            }
+        }
+        return map
+    }
 }

@@ -315,13 +315,21 @@ fun LibraryScreen(
                 .padding(bottom = 6.dp)
         ) {
             val totalSize = state.visibleBackups.sumOf { it.totalSizeBytes }
+            val dupNote = if (state.duplicateGameIds.isNotEmpty()) {
+                " • ${state.duplicateGameIds.size} Dup."
+            } else {
+                ""
+            }
             Text(
-                text = "${state.visibleBackups.size} backup(s) • ${BinaryUtils.formatByteSize(totalSize)}",
+                text = "${state.visibleBackups.size} backup(s) • ${BinaryUtils.formatByteSize(totalSize)}$dupNote",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            val freeSpace = state.targetStorageSpace?.let {
+                " • ${BinaryUtils.formatByteSize(it.availableBytes)} frei"
+            } ?: ""
             Text(
-                text = "${state.settings.mountedFolders.size} mount(s)",
+                text = "${state.settings.mountedFolders.size} mount(s)$freeSpace",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )

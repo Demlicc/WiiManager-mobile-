@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BuildCircle
 import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -83,6 +84,7 @@ fun BackupDetailBottomSheet(
     onOpenConvert: () -> Unit,
     onOpenSplit: () -> Unit,
     onOpenMerge: () -> Unit,
+    onOpenCheats: () -> Unit,
     onVerifyHeader: () -> Unit,
     onVerifyFullHash: () -> Unit,
     onNormalizeRename: () -> Unit,
@@ -255,6 +257,14 @@ fun BackupDetailBottomSheet(
                 OutlinedButton(onClick = onVerifyHeader) {
                     Text("Quick Header Check")
                 }
+                OutlinedButton(
+                    onClick = onOpenCheats,
+                    modifier = Modifier.testTag("detail_cheats_button")
+                ) {
+                    Icon(Icons.Filled.Code, contentDescription = null)
+                    Spacer(Modifier.padding(4.dp))
+                    Text("Cheats (.gct)")
+                }
                 OutlinedButton(onClick = onNormalizeRename) {
                     Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
@@ -291,202 +301,6 @@ private fun DetailMetricRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurface
         )
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ImportTransferDialog(
-    backups: List<GameBackup>,
-    isImportFromPicker: Boolean,
-    settings: AppSettings,
-    onDismiss: () -> Unit,
-    onPickTargetDest: ((Uri, String) -> Unit) -> Unit,
-    onConfirmTransfer: (
-        destRootUri: Uri,
-        destRootName: String,
-        convertWiiIsoToWbfs: Boolean,
-        scrubEmpty: Boolean,
-        scrubUpdate: Boolean,
-        wbfsShift: Int,
-        splitPreset: SplitPreset,
-        customMb: Int
-    ) -> Unit
-) {
-    var destUri by remember { mutableStateOf(settings.targetDriveUri?.let { Uri.parse(it) }) }
-    var destName by remember { mutableStateOf(settings.targetDriveName ?: "No USB / SD Drive selected") }
-    var convertToWbfs by remember { mutableStateOf(true) }
-    var scrubEmpty by remember { mutableStateOf(settings.scrubEmptyBlocksOnWbfs) }
-    var scrubUpdate by remember { mutableStateOf(settings.scrubUpdatePartitions) }
-    var wbfsShift by remember { mutableIntStateOf(settings.wbfsSectorShift) }
-    var splitPreset by remember { mutableStateOf(settings.defaultSplitPreset) }
-    var customMbText by remember { mutableStateOf(settings.customSplitSizeMb.toString()) }
-
-    val totalBytes = backups.sumOf { it.totalSizeBytes }
-    val hasWiiIso = backups.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.ISO }
-    val first = backups.firstOrNull()
-    val previewPath = if (first != null) {
-        val folder = Qm1Naming.formatGameFolderName(first.displayTitle, first.gameId)
-        val fileBase = Qm1Naming.formatGameFileBaseName(first.gameId, first.displayTitle)
-        if (first.system == ConsoleSystem.GAMECUBE) {
-            "$destName/games/$folder/game.${first.format.extension}"
-        } else {
-            val outExt = if (convertToWbfs && first.format == DiscFormat.ISO) "wbfs" else first.format.extension
-            "$destName/wbfs/$folder/$fileBase.$outExt"
-        }
-    } else ""
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (isImportFromPicker) {
-                    "Import ${backups.size} Game(s) to Drive"
-                } else {
-                    "Transfer ${backups.size} Game(s) to Drive"
-                }
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState())
-            ) {
-                backups.take(4).forEach { b ->
-                    Text(
-                        text = "• ${b.displayTitle} [${b.gameId}] (${b.format.name}, ${BinaryUtils.formatByteSize(b.totalSizeBytes)})",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (backups.size > 4) {
-                    Text(
-                        text = "+ ${backups.size - 4} more (${BinaryUtils.formatByteSize(totalBytes)} total)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (previewPath.isNotBlank()) {
-                    Text(
-                        text = "QM1 Target: $previewPath",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onPickTargetDest { uri, name ->
-                            destUri = uri
-                            destName = name
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("import_pick_target_button")
-                ) {
-                    Text("Target USB / SD / Folder: $destName")
-                }
-
-                HorizontalDivider()
-                Text("Scrubbing & Format Options", style = MaterialTheme.typography.titleSmall)
-
-                if (hasWiiIso) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Convert Wii ISO → WBFS", style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                "Recommended for USB Loader GX / WiiFlow",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = convertToWbfs,
-                            onCheckedChange = { convertToWbfs = it }
-                        )
-                    }
-                }
-
-                if (convertToWbfs && hasWiiIso) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Scrub Empty Sectors", style = MaterialTheme.typography.bodySmall)
-                        Switch(checked = scrubEmpty, onCheckedChange = { scrubEmpty = it })
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Remove Update Partition", style = MaterialTheme.typography.bodySmall)
-                        Switch(checked = scrubUpdate, onCheckedChange = { scrubUpdate = it })
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(21 to "2 MiB", 22 to "4 MiB", 23 to "8 MiB").forEach { (shift, lbl) ->
-                            FilterChip(
-                                selected = wbfsShift == shift,
-                                onClick = { wbfsShift = shift },
-                                label = { Text(lbl) }
-                            )
-                        }
-                    }
-                }
-
-                Text("FAT32 / Split Limit", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(SplitPreset.FAT32_4GB, SplitPreset.TWO_GB, SplitPreset.NONE, SplitPreset.CUSTOM).forEach { preset ->
-                        FilterChip(
-                            selected = splitPreset == preset,
-                            onClick = { splitPreset = preset },
-                            label = { Text(preset.label.substringBefore(" (")) }
-                        )
-                    }
-                }
-                if (splitPreset == SplitPreset.CUSTOM) {
-                    OutlinedTextField(
-                        value = customMbText,
-                        onValueChange = { customMbText = it.filter(Char::isDigit) },
-                        label = { Text("Split Size (MiB)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val uri = destUri ?: return@Button
-                    val mb = customMbText.toIntOrNull() ?: 2048
-                    onConfirmTransfer(
-                        uri,
-                        destName,
-                        convertToWbfs,
-                        scrubEmpty,
-                        scrubUpdate,
-                        wbfsShift,
-                        splitPreset,
-                        mb
-                    )
-                },
-                enabled = destUri != null,
-                modifier = Modifier.testTag("confirm_import_transfer_button")
-            ) {
-                Text(if (isImportFromPicker) "Start Import" else "Start Transfer")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

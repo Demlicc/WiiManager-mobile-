@@ -59,6 +59,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.io.SafTreeHelper
 import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.ui.dialogs.BackupDetailBottomSheet
+import com.example.ui.dialogs.CheatManagerDialog
 import com.example.ui.dialogs.ConfirmDeleteDialog
 import com.example.ui.dialogs.ConvertBackupDialog
 import com.example.ui.dialogs.ImportTransferDialog
@@ -93,6 +94,7 @@ fun TinyWiiApp(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val toolsState by viewModel.toolsUiState.collectAsStateWithLifecycle()
     val homebrewState by viewModel.homebrewUiState.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
@@ -132,6 +134,36 @@ fun TinyWiiApp(
         if (uris.isNotEmpty()) {
             viewModel.onImportDocumentsPicked(uris)
         }
+    }
+
+    // SAF Single File Picker for inspecting / splitting a WAD file
+    val pickWadLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.inspectWadFromUri(uri)
+    }
+
+    // SAF Multi-File Picker for merging .wad.0, .wad.1 chunks
+    val mergeWadPartsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            val targetUri = uiState.settings.targetDriveUri?.let { Uri.parse(it) }
+            if (targetUri != null) {
+                viewModel.mergeWadChunkUris(
+                    uris = uris,
+                    destRootUri = targetUri,
+                    destRootName = uiState.settings.targetDriveName ?: "Target"
+                )
+            }
+        }
+    }
+
+    // SAF Single File Picker for importing Gecko .txt / .gct cheats
+    val importCheatFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.importCheatsFromUri(uri)
     }
 
     var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
@@ -270,14 +302,45 @@ fun TinyWiiApp(
 
                         AppTab.TOOLS -> ToolsSettingsScreen(
                             settings = uiState.settings,
+                            toolsState = toolsState,
+                            backups = uiState.allBackups,
                             cachedCoversCount = uiState.cachedCoversCount,
+                            targetStorageSpace = uiState.targetStorageSpace,
+                            duplicateGameIds = uiState.duplicateGameIds,
                             onMountFolder = { mountFolderLauncher.launch(null) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
+                            onPickTargetDest = { cb ->
+                                pendingCustomDestCallback = cb
+                                customDestLauncher.launch(null)
+                            },
                             onSetMountAsTarget = { viewModel.setExistingMountAsTarget(it) },
                             onRemoveMount = { viewModel.removeMountedFolder(it) },
                             onUpdateSplitPreset = { preset, mb -> viewModel.updateSplitPreset(preset, mb) },
                             onUpdateConversionOptions = { empty, upd, shift, buf ->
                                 viewModel.updateConversionOptions(empty, upd, shift, buf)
+                            },
+                            onUpdateTransferDefaults = { convertWbfs, verifyAfter ->
+                                viewModel.updateTransferDefaults(convertWbfs, verifyAfter)
+                            },
+                            onExportGameList = { asCsv -> viewModel.exportGameListToTarget(asCsv) },
+                            onNormalizeAllQm1 = { viewModel.normalizeAllBackupsToQm1() },
+                            onPickWadFile = { pickWadLauncher.launch(arrayOf("*/*")) },
+                            onPickWadPartsForMerge = {
+                                if (uiState.settings.targetDriveUri == null) {
+                                    targetDriveLauncher.launch(null)
+                                } else {
+                                    mergeWadPartsLauncher.launch(arrayOf("*/*"))
+                                }
+                            },
+                            onSelectWad = { viewModel.selectActiveWad(it) },
+                            onSplitWadChunks = { wad, uri, name, mb ->
+                                viewModel.splitWadChunks(wad, uri, name, mb)
+                            },
+                            onUnpackWad = { wad, uri, name ->
+                                viewModel.unpackWadToComponents(wad, uri, name)
+                            },
+                            onOpenCheatManager = { gid, title ->
+                                viewModel.openCheatManager(gid, title)
                             },
                             onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
                             onSyncMuzei = { viewModel.syncCoversToMuzei() },
@@ -311,6 +374,7 @@ fun TinyWiiApp(
             onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
             onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },
             onOpenMerge = { viewModel.openDialog(ActiveBackupDialog.Merge(backup)) },
+            onOpenCheats = { viewModel.openCheatManager(backup.gameId, backup.displayTitle) },
             onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
             onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
             onNormalizeRename = { viewModel.normalizeRename(backup) },
@@ -329,7 +393,7 @@ fun TinyWiiApp(
                 pendingCustomDestCallback = cb
                 customDestLauncher.launch(null)
             },
-            onConfirmTransfer = { destUri, destName, convertWbfs, scrubEmpty, scrubUpdate, shift, splitPreset, mb ->
+            onConfirmTransfer = { destUri, destName, convertWbfs, scrubEmpty, scrubUpdate, shift, splitPreset, mb, customFolder, customFile ->
                 viewModel.confirmImportOrTransfer(
                     backups = dialog.backups,
                     destRootUri = destUri,
@@ -339,10 +403,38 @@ fun TinyWiiApp(
                     scrubUpdatePartitions = scrubUpdate,
                     wbfsSectorShift = shift,
                     splitPreset = splitPreset,
-                    customSplitMb = mb
+                    customSplitMb = mb,
+                    customFolderName = customFolder,
+                    customFileBaseName = customFile
                 )
             }
         )
+
+        is ActiveBackupDialog.CheatManager -> {
+            val cheatSet = toolsState.activeCheatSet
+            if (cheatSet != null) {
+                CheatManagerDialog(
+                    cheatSet = cheatSet,
+                    isFetchingOnline = toolsState.isFetchingCheats,
+                    settings = uiState.settings,
+                    onDismiss = { viewModel.closeCheatManager() },
+                    onToggleEntry = { viewModel.toggleCheatEntry(it) },
+                    onAddCustomEntry = { name, hex, note ->
+                        viewModel.addCustomCheatEntry(name, hex, note)
+                    },
+                    onDeleteEntry = { viewModel.deleteCheatEntry(it) },
+                    onImportCheatFile = { importCheatFileLauncher.launch(arrayOf("*/*")) },
+                    onFetchOnline = { viewModel.fetchOnlineCheats() },
+                    onPickTargetDest = { cb ->
+                        pendingCustomDestCallback = cb
+                        customDestLauncher.launch(null)
+                    },
+                    onExportGct = { uri, name ->
+                        viewModel.exportActiveCheatsToTarget(uri, name)
+                    }
+                )
+            }
+        }
 
         is ActiveBackupDialog.Convert -> ConvertBackupDialog(
             backup = dialog.backup,

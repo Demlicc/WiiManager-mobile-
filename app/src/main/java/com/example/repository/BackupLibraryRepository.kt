@@ -13,9 +13,16 @@ import com.example.model.GameBackup
 import com.example.model.MountedFolder
 import com.example.model.Qm1Naming
 import com.example.model.VerificationState
+import com.example.model.WadFileInfo
+import com.example.tools.WadProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+data class FolderScanResult(
+    val backups: List<GameBackup>,
+    val wads: List<WadFileInfo>
+)
 
 class BackupLibraryRepository(private val context: Context) {
 
@@ -33,14 +40,15 @@ class BackupLibraryRepository(private val context: Context) {
     suspend fun scanMountedFolders(
         folders: List<MountedFolder>,
         onStatusUpdate: (String) -> Unit
-    ): List<GameBackup> = withContext(Dispatchers.IO) {
+    ): FolderScanResult = withContext(Dispatchers.IO) {
         val discovered = mutableListOf<GameBackup>()
+        val discoveredWads = mutableListOf<WadFileInfo>()
         for (folder in folders) {
             ensureActive()
             onStatusUpdate("Scanning ${folder.displayName}…")
             val rootUri = Uri.parse(folder.uriString)
             val allFiles = SafTreeHelper.scanTreeRecursively(context, rootUri) { rel ->
-                onStatusUpdate("${folder.displayName}: $rel")
+                onProgressFolderStatus(onStatusUpdate, folder.displayName, rel)
             }
 
             val grouped = groupDiscFiles(allFiles)
@@ -66,8 +74,29 @@ class BackupLibraryRepository(private val context: Context) {
                 )
                 discovered.add(backup)
             }
+
+            // Detect .wad files automatically for the WAD Manager & Splitter
+            allFiles
+                .filter { !it.isDirectory && it.name.endsWith(".wad", ignoreCase = true) }
+                .forEach { wadNode ->
+                    ensureActive()
+                    runCatching {
+                        WadProcessor.inspectWad(context, wadNode.uri, wadNode.name)
+                    }.getOrNull()?.let { discoveredWads.add(it) }
+                }
         }
-        discovered.sortedBy { it.displayTitle.lowercase() }
+        FolderScanResult(
+            backups = discovered.sortedBy { it.displayTitle.lowercase() },
+            wads = discoveredWads.sortedBy { it.fileName.lowercase() }
+        )
+    }
+
+    private fun onProgressFolderStatus(
+        onStatusUpdate: (String) -> Unit,
+        displayName: String,
+        rel: String
+    ) {
+        onStatusUpdate("$displayName: $rel")
     }
 
     /**

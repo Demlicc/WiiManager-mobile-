@@ -12,7 +12,12 @@ enum class JobOperationType(val label: String) {
     VERIFY_INTEGRITY("Verify & Hash"),
     RENAME_NORMALIZE("Normalize Name"),
     NATIVE_TRANSCODE("RVZ / WIA / GCZ (Native)"),
-    HOMEBREW_INSTALL("Homebrew Install")
+    HOMEBREW_INSTALL("Homebrew / .wii Download"),
+    WAD_SPLIT("WAD Split"),
+    WAD_MERGE("WAD Merge"),
+    WAD_UNPACK("WAD Unpack Contents"),
+    WAD_PACK("WAD Pack Contents"),
+    CHEAT_EXPORT("Cheat .gct Export")
 }
 
 enum class JobStatus(val label: String, val isTerminal: Boolean) {
