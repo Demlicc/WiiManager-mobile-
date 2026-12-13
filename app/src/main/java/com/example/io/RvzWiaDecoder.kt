@@ -262,7 +262,13 @@ object RvzWiaDecoder {
                     requestedSectorShift = requestedSectorShift,
                     scrubEmptyBlocks = scrubEmptyBlocks,
                     progressListener = progressListener,
-                    h3StatsProvider = { h3Stats.checkedSubgroups to h3Stats.mismatchedSubgroups }
+                    h3StatsProvider = {
+                        Triple(
+                            h3Stats.checkedSubgroups,
+                            h3Stats.mismatchedSubgroups,
+                            h3Stats.firstMismatchDetail
+                        )
+                    }
                 ) { emitChunk ->
                     streamDiscAsIso(
                         source = source,
@@ -382,11 +388,10 @@ object RvzWiaDecoder {
                 val base = i * 24
                 val rawOff = BinaryUtils.readU64BE(rawTable, base)
                 val rawSize = BinaryUtils.readU64BE(rawTable, base + 8)
-                // Dolphin WiaAndRvz.md spec: the first wia_raw_data_t entry has raw_data_off = 0x80
-                // and raw_data_size = 0x4FF80 (or isoSize - 0x80 on GC), while its groups actually
-                // span from 0x00000 for 0x50000 bytes. Align raw_data_off down to 0x8000 and add
-                // the alignment delta to raw_data_size.
-                val alignedOff = rawOff and (WiiClusterCrypto.CLUSTER_SIZE.toLong() - 1L).inv()
+                // Dolphin WiaAndRvz.md spec: ONLY the first wia_raw_data_t entry (raw_data_off = 0x80,
+                // raw_data_size = 0x4FF80 or isoSize - 0x80) has the legacy WIA 0x80 offset quirk
+                // while its groups span from 0x00000. Do not shift arbitrary non-0x80 raw offsets.
+                val alignedOff = if (rawOff in 1L until WiiClusterCrypto.CLUSTER_SIZE.toLong()) 0L else rawOff
                 val alignedSize = rawSize + (rawOff - alignedOff)
                 rawDataEntries.add(
                     RawDataEntry(
@@ -873,7 +878,7 @@ object RvzWiaDecoder {
                 )
 
                 // Map wia_except_list_t entries cleanly for both small RVZ chunks (< 64 clusters)
-                // and full/multi-subgroup chunks (>= 64 clusters) without double-offsetting.
+                // and full/multi-subgroup chunks (>= 64 clusters) without double-offsetting or drops.
                 if (decoded.exceptionLists.isNotEmpty()) {
                     val exceptListIdx = if (decoded.exceptionLists.size == 1) {
                         0
@@ -890,8 +895,18 @@ object RvzWiaDecoder {
                     for (exc in decoded.exceptionLists[exceptListIdx]) {
                         val excClusterInList = exc.offset / WiiClusterCrypto.HASH_BLOCK_SIZE
                         val inHeaderOff = exc.offset % WiiClusterCrypto.HASH_BLOCK_SIZE
-                        if (excClusterInList in baseClusterInList until sliceEndClusterInList) {
-                            val targetSubCluster = subIdx + (excClusterInList - baseClusterInList)
+                        val targetSubCluster = when {
+                            excClusterInList in baseClusterInList until sliceEndClusterInList -> {
+                                subIdx + (excClusterInList - baseClusterInList)
+                            }
+                            sectorsPerGroup < WiiClusterCrypto.SUBGROUP_CLUSTERS &&
+                                excClusterInList >= sectorsPerGroup &&
+                                excClusterInList in subIdx until (subIdx + takeSectors) -> {
+                                excClusterInList
+                            }
+                            else -> -1
+                        }
+                        if (targetSubCluster in 0 until subCount) {
                             subgroupExceptions.add(
                                 WiaHashException(
                                     offset = targetSubCluster * WiiClusterCrypto.HASH_BLOCK_SIZE + inHeaderOff,

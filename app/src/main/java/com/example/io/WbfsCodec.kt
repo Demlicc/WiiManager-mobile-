@@ -19,11 +19,20 @@ data class WbfsBootVerification(
     val wlbaTableBoundsOk: Boolean,
     val discMagicInBlockZeroOk: Boolean,
     val partitionTableOk: Boolean,
+    val regionHeaderPresent: Boolean = false,
     val dataPartitionOffset: Long?,
     val firstClusterCryptoOk: Boolean,
     val firstClusterH3Ok: Boolean,
+    val mainDolOffset: Long? = null,
+    val mainDolCryptoOk: Boolean = true,
+    val mainDolH3Ok: Boolean = true,
+    val mainDolHeaderValid: Boolean = true,
+    val fstOffset: Long? = null,
+    val fstCryptoOk: Boolean = true,
+    val fstH3Ok: Boolean = true,
     val rvzH3CheckedSubgroups: Int = 0,
     val rvzH3Mismatches: Int = 0,
+    val rvzH3FirstMismatchDetail: String? = null,
     val diagnosticDetail: String
 ) {
     val allChecksPassed: Boolean
@@ -35,6 +44,11 @@ data class WbfsBootVerification(
             partitionTableOk &&
             firstClusterCryptoOk &&
             firstClusterH3Ok &&
+            mainDolCryptoOk &&
+            mainDolH3Ok &&
+            mainDolHeaderValid &&
+            fstCryptoOk &&
+            fstH3Ok &&
             rvzH3Mismatches == 0
 }
 
@@ -197,7 +211,7 @@ object WbfsCodec {
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
         progressListener: TransferProgressListener? = null,
-        h3StatsProvider: (() -> Pair<Int, Int>)? = null,
+        h3StatsProvider: (() -> Triple<Int, Int, String?>)? = null,
         streamDisc: suspend (emitChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long
     ): ConversionResult {
         val isDualLayer = expectedDiscSize > BinaryUtils.WII_SL_SIZE
@@ -210,6 +224,9 @@ object WbfsCodec {
         val wbfsSecSize = 1 shl wbfsSecShift
         val blockZero = ByteArray(wbfsSecSize)
         val alignedSplitBytes = alignWbfsSplitBytes(maxSplitBytes)
+
+        // Remove any stale split parts (.wbf1..9) from an older conversion in the same game folder
+        cleanupStaleWbfsSplitParts(context, targetDir, baseFileName)
 
         val writer = SplitOutputWriter(
             context = context,
@@ -265,19 +282,25 @@ object WbfsCodec {
 
             val firstDoc = writer.firstPartDocument()
                 ?: throw IOException("No WBFS output file was created")
-            val patchLen = hdSecSize + 256 + summary.wlbaTable.size * 2
+            // Patch at least the full libwbfs wbfs_disc_info_t range (0x000..0x27FF) so trailing
+            // DL wlba_table slots are guaranteed zeroed on disk.
+            val patchLen = minOf(
+                blockZero.size,
+                maxOf(hdSecSize + 256 + summary.wlbaTable.size * 2, hdSecSize + 0x2600)
+            )
             val patched = tryPatchWbfsHeaderInPlace(context, firstDoc.uri, blockZero, patchLen)
             if (!patched) {
                 throw IOException("Storage provider rejected random-write header patching on ${firstDoc.name}")
             }
 
             val writtenParts = writer.snapshotParts()
-            val (h3Checked, h3Mismatches) = h3StatsProvider?.invoke() ?: (0 to 0)
+            val (h3Checked, h3Mismatches, h3FirstMismatch) = h3StatsProvider?.invoke() ?: Triple(0, 0, null)
             val bootCheck = verifyWrittenWbfsBootability(
                 context = context,
                 writtenParts = writtenParts,
                 rvzH3CheckedSubgroups = h3Checked,
-                rvzH3Mismatches = h3Mismatches
+                rvzH3Mismatches = h3Mismatches,
+                rvzH3FirstMismatchDetail = h3FirstMismatch
             )
 
             reporter.update(virtualDiscSize, firstDoc.name ?: "$baseFileName.wbfs", force = true)
@@ -656,6 +679,7 @@ object WbfsCodec {
         progressListener: TransferProgressListener? = null
     ): ConversionResult {
         val alignedSplitBytes = alignWbfsSplitBytes(maxSplitBytes)
+        cleanupStaleWbfsSplitParts(context, targetDir, baseFileName)
         val writer = SplitOutputWriter(
             context = context,
             targetDir = targetDir,
@@ -757,7 +781,8 @@ object WbfsCodec {
                 )
                 val firstDoc = writer.firstPartDocument()
                     ?: throw IOException("No WBFS output created")
-                if (!tryPatchWbfsHeaderInPlace(context, firstDoc.uri, blockZero, hdSecSize + 256 + wlbaTable.size * 2)) {
+                val patchLen = minOf(blockZero.size, maxOf(hdSecSize + 256 + wlbaTable.size * 2, hdSecSize + 0x2600))
+                if (!tryPatchWbfsHeaderInPlace(context, firstDoc.uri, blockZero, patchLen)) {
                     throw IOException("Storage provider rejected random-write header patching")
                 }
 
@@ -989,17 +1014,36 @@ object WbfsCodec {
         return WiiPartitionLayout(updatePartitions = updates, keptPartitions = kept)
     }
 
+    private fun cleanupStaleWbfsSplitParts(
+        context: Context,
+        targetDir: DocumentFile,
+        baseFileName: String
+    ) {
+        for (idx in 1..9) {
+            runCatching {
+                targetDir.findFile("$baseFileName.wbf$idx")?.let { stale ->
+                    if (stale.isFile) {
+                        SafTreeHelper.deleteDocumentSafely(context, stale.uri)
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Reopens written WBFS output part(s) from storage and performs a full Wii-bootability self-check:
      * WBFS magic/header, `wlba_table[0] >= 1` & bounds, Wii disc magic at `+0x18`, partition table
-     * at `0x40000`, Game Data Partition Ticket Title Key decryption, first cluster AES-128-CBC +
-     * H0/H1/H2 hash tree, and `SHA-1(H2) == H3[0]`.
+     * at `0x40000`, region header at `0x4E000`, Data Partition Ticket Title Key decryption,
+     * Cluster `#0` (`boot.bin`) AES-128-CBC + H0/H1/H2 + `H3[0]`, **`main.dol`** cluster(s) AES +
+     * H0/H1/H2 + `H3[dolSubgroup]` + PowerPC DOL header validation, and **`fst.bin`** cluster AES +
+     * H0/H1/H2 + `H3[fstSubgroup]`.
      */
     fun verifyWrittenWbfsBootability(
         context: Context,
         writtenParts: List<SplitOutputWriter.WrittenPart>,
         rvzH3CheckedSubgroups: Int = 0,
-        rvzH3Mismatches: Int = 0
+        rvzH3Mismatches: Int = 0,
+        rvzH3FirstMismatchDetail: String? = null
     ): WbfsBootVerification {
         if (writtenParts.isEmpty()) {
             return WbfsBootVerification(
@@ -1014,6 +1058,7 @@ object WbfsCodec {
                 firstClusterH3Ok = false,
                 rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
                 rvzH3Mismatches = rvzH3Mismatches,
+                rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
                 diagnosticDetail = "WBFS-Check FEHLER: Keine Ausgabedateien vorhanden"
             )
         }
@@ -1030,7 +1075,8 @@ object WbfsCodec {
                 verifyWbfsBootability(
                     totalLength = reader.totalLength,
                     rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
-                    rvzH3Mismatches = rvzH3Mismatches
+                    rvzH3Mismatches = rvzH3Mismatches,
+                    rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail
                 ) { offset, dest, destOff, len ->
                     reader.readFully(offset, dest, destOff, len)
                 }
@@ -1048,6 +1094,7 @@ object WbfsCodec {
                 firstClusterH3Ok = false,
                 rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
                 rvzH3Mismatches = rvzH3Mismatches,
+                rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
                 diagnosticDetail = "WBFS-Check Ausnahme: ${t.message ?: t::class.java.simpleName}"
             )
         }
@@ -1055,11 +1102,14 @@ object WbfsCodec {
 
     /**
      * Pure-JVM WBFS bootability self-check operating over any random-access reader callback.
+     * Verifies WBFS header, `wlba_table`, `0x00..0x50000`, Data partition Ticket/H3, Cluster #0
+     * (`boot.bin`), `main.dol` cluster(s) + PowerPC DOL header + H3, and `fst.bin` cluster + H3.
      */
     internal fun verifyWbfsBootability(
         totalLength: Long,
         rvzH3CheckedSubgroups: Int = 0,
         rvzH3Mismatches: Int = 0,
+        rvzH3FirstMismatchDetail: String? = null,
         readAt: (offset: Long, dest: ByteArray, destOffset: Int, length: Int) -> Unit
     ): WbfsBootVerification {
         fun fail(
@@ -1069,6 +1119,7 @@ object WbfsCodec {
             wlbaTableBoundsOk: Boolean = false,
             discMagicOk: Boolean = false,
             partTableOk: Boolean = false,
+            regionOk: Boolean = false,
             dataPartOff: Long? = null,
             firstClusterOk: Boolean = false,
             firstH3Ok: Boolean = false,
@@ -1080,11 +1131,13 @@ object WbfsCodec {
             wlbaTableBoundsOk = wlbaTableBoundsOk,
             discMagicInBlockZeroOk = discMagicOk,
             partitionTableOk = partTableOk,
+            regionHeaderPresent = regionOk,
             dataPartitionOffset = dataPartOff,
             firstClusterCryptoOk = firstClusterOk,
             firstClusterH3Ok = firstH3Ok,
             rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
             rvzH3Mismatches = rvzH3Mismatches,
+            rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
             diagnosticDetail = msg
         )
 
@@ -1177,9 +1230,13 @@ object WbfsCodec {
         readVirtualDisc(0L, discHead, 256)
         val discMagicOk = BinaryUtils.readI32BE(discHead, 0x18) == BinaryUtils.WII_MAGIC
 
-        // Parse partition table at 0x40000..0x4FFFF
+        // Parse partition table at 0x40000..0x4FFFF and inspect region header at 0x4E000 / 0x4FFFC
         val partRegion = ByteArray(0x10000)
         readVirtualDisc(0x40000L, partRegion, partRegion.size)
+        val regionCode = BinaryUtils.readU32BE(partRegion, 0xE000)
+        val regionEndMagic = BinaryUtils.readI32BE(partRegion, 0xFFFC)
+        val regionHeaderPresent = (regionEndMagic == 0xC3F81A8E.toInt()) || (regionCode in 0L..4L && !BinaryUtils.isBufferAllZero(partRegion.copyOfRange(0xE000, 0xE020)))
+
         var dataPartOff: Long? = null
         var fallbackPartOff: Long? = null
         var totalPartitions = 0
@@ -1210,15 +1267,65 @@ object WbfsCodec {
                 wlbaTableBoundsOk = wlbaTableBoundsOk,
                 discMagicOk = discMagicOk,
                 partTableOk = false,
+                regionOk = regionHeaderPresent,
                 msg = "WBFS-Check WARNUNG: Keine gültige Wii-Partitionstabelle an 0x40000 gefunden " +
                     "(wlba[0]=${wlba[0]}, Magic=${if (discMagicOk) "OK" else "FEHLER"})"
             )
         }
 
-        // Read Data Partition header (Ticket + h3Off + dataOff + dataSize) and verify first encrypted cluster + H3[0]
+        val sha1 = MessageDigest.getInstance("SHA-1")
+
+        fun verifyClusterAndH3(
+            clusterIndex: Long,
+            dataStartAbsOff: Long,
+            h3StartAbsOff: Long,
+            titleKey: ByteArray,
+            outDecPayload: ByteArray
+        ): Pair<Boolean, Boolean> {
+            val subgroupIdx = (clusterIndex / WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()).toInt()
+            val indexInSubgroup = (clusterIndex % WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()).toInt()
+            val encCluster = ByteArray(WiiClusterCrypto.CLUSTER_SIZE)
+            readVirtualDisc(
+                dataStartAbsOff + clusterIndex * WiiClusterCrypto.CLUSTER_SIZE.toLong(),
+                encCluster,
+                encCluster.size
+            )
+            val decHeader = ByteArray(WiiClusterCrypto.HASH_BLOCK_SIZE)
+            val cryptoOk = WiiClusterCrypto.decryptAndVerifyCluster(
+                encryptedCluster = encCluster,
+                clusterOffset = 0,
+                clusterIndexInSubgroup = indexInSubgroup,
+                partKey = titleKey,
+                outDecryptedHeader = decHeader,
+                outDecryptedPayload = outDecPayload
+            )
+            if (!cryptoOk) return false to false
+
+            val expectedH3 = ByteArray(20)
+            readVirtualDisc(h3StartAbsOff + subgroupIdx.toLong() * 20L, expectedH3, 20)
+            sha1.reset()
+            sha1.update(decHeader, WiiClusterCrypto.H2_OFFSET, WiiClusterCrypto.H2_REGION_SIZE)
+            val actualH3 = sha1.digest()
+            return true to actualH3.contentEquals(expectedH3)
+        }
+
+        // Read Data Partition header (Ticket + h3Off + dataOff + dataSize) and verify:
+        // 1) Cluster #0 (`boot.bin`) AES-128-CBC + H0/H1/H2 + H3[0]
+        // 2) `main.dol` cluster(s) (from boot.bin +0x420 << 2) AES + H0/H1/H2 + H3 + PowerPC DOL header
+        // 3) `fst.bin` cluster (from boot.bin +0x424 << 2) AES + H0/H1/H2 + H3
         var firstClusterCryptoOk = false
         var firstClusterH3Ok = false
-        var cryptoErrorNote: String? = null
+        var mainDolOffset: Long? = null
+        var mainDolClusterIdx: Long? = null
+        var mainDolCryptoOk = true
+        var mainDolH3Ok = true
+        var mainDolHeaderValid = true
+        var fstOffset: Long? = null
+        var fstClusterIdx: Long? = null
+        var fstCryptoOk = true
+        var fstH3Ok = true
+        val notes = ArrayList<String>()
+
         try {
             val partHdr = ByteArray(0x2C0)
             readVirtualDisc(targetPartOff, partHdr, partHdr.size)
@@ -1227,63 +1334,158 @@ object WbfsCodec {
             val h3Off = if (rawH3Off in 0x2C0L..0x200000L) rawH3Off else 0x8000L
             val rawDataOff = BinaryUtils.readU32BE(partHdr, 0x2B8) shl 2
             val dataOff = if (rawDataOff in 0x2C0L..0x200000L) rawDataOff else 0x20000L
+            val dataStartAbs = targetPartOff + dataOff
+            val h3StartAbs = targetPartOff + h3Off
 
-            val expectedH3_0 = ByteArray(20)
-            readVirtualDisc(targetPartOff + h3Off, expectedH3_0, 20)
+            val cluster0Payload = ByteArray(WiiClusterCrypto.PAYLOAD_SIZE)
+            val (c0Crypto, c0H3) = verifyClusterAndH3(0L, dataStartAbs, h3StartAbs, titleKey, cluster0Payload)
+            firstClusterCryptoOk = c0Crypto
+            firstClusterH3Ok = c0H3
+            if (!c0Crypto) {
+                notes.add("Cluster#0 AES/H0/H1/H2 FEHLER")
+            } else if (!c0H3) {
+                notes.add("SHA-1(H2) != H3[0]")
+            }
 
-            val firstCluster = ByteArray(WiiClusterCrypto.CLUSTER_SIZE)
-            readVirtualDisc(targetPartOff + dataOff, firstCluster, firstCluster.size)
+            if (c0Crypto) {
+                val parsedDolOff = BinaryUtils.readU32BE(cluster0Payload, 0x420) shl 2
+                val parsedFstOff = BinaryUtils.readU32BE(cluster0Payload, 0x424) shl 2
 
-            val decHeader = ByteArray(WiiClusterCrypto.HASH_BLOCK_SIZE)
-            val decPayload = ByteArray(WiiClusterCrypto.PAYLOAD_SIZE)
-            firstClusterCryptoOk = WiiClusterCrypto.decryptAndVerifyCluster(
-                encryptedCluster = firstCluster,
-                clusterOffset = 0,
-                clusterIndexInSubgroup = 0,
-                partKey = titleKey,
-                outDecryptedHeader = decHeader,
-                outDecryptedPayload = decPayload
-            )
-            if (firstClusterCryptoOk) {
-                val actualH3_0 = MessageDigest.getInstance("SHA-1").digest(
-                    decHeader.copyOfRange(
-                        WiiClusterCrypto.H2_OFFSET,
-                        WiiClusterCrypto.H2_OFFSET + WiiClusterCrypto.H2_REGION_SIZE
+                if (parsedDolOff >= 0x440L) {
+                    mainDolOffset = parsedDolOff
+                    val dolCluster = parsedDolOff / WiiClusterCrypto.PAYLOAD_SIZE.toLong()
+                    val dolInCluster = (parsedDolOff % WiiClusterCrypto.PAYLOAD_SIZE.toLong()).toInt()
+                    mainDolClusterIdx = dolCluster
+
+                    val dolPayload0 = ByteArray(WiiClusterCrypto.PAYLOAD_SIZE)
+                    val (dolCrypto0, dolH3_0) = verifyClusterAndH3(
+                        dolCluster,
+                        dataStartAbs,
+                        h3StartAbs,
+                        titleKey,
+                        dolPayload0
                     )
-                )
-                firstClusterH3Ok = actualH3_0.contentEquals(expectedH3_0)
-                if (!firstClusterH3Ok) {
-                    cryptoErrorNote = "SHA-1(H2) != H3[0]"
+                    var dolCryptoAll = dolCrypto0
+                    var dolH3All = dolH3_0
+
+                    val dolHeader = ByteArray(0x100)
+                    val firstSlice = minOf(0x100, WiiClusterCrypto.PAYLOAD_SIZE - dolInCluster)
+                    if (dolCrypto0) {
+                        System.arraycopy(dolPayload0, dolInCluster, dolHeader, 0, firstSlice)
+                        if (firstSlice < 0x100) {
+                            val dolPayload1 = ByteArray(WiiClusterCrypto.PAYLOAD_SIZE)
+                            val (dolCrypto1, dolH3_1) = verifyClusterAndH3(
+                                dolCluster + 1L,
+                                dataStartAbs,
+                                h3StartAbs,
+                                titleKey,
+                                dolPayload1
+                            )
+                            dolCryptoAll = dolCryptoAll && dolCrypto1
+                            dolH3All = dolH3All && dolH3_1
+                            if (dolCrypto1) {
+                                System.arraycopy(dolPayload1, 0, dolHeader, firstSlice, 0x100 - firstSlice)
+                            }
+                        }
+                    }
+
+                    mainDolCryptoOk = dolCryptoAll
+                    mainDolH3Ok = dolH3All
+                    if (!dolCryptoAll) {
+                        mainDolHeaderValid = false
+                        notes.add("main.dol Cluster#$dolCluster AES/H0/H1/H2 FEHLER")
+                    } else {
+                        if (!dolH3All) {
+                            notes.add("main.dol Cluster#$dolCluster H3 FEHLER")
+                        }
+                        // Validate PowerPC DOL header: at least one valid section + MEM1 entry point
+                        val entryPoint = BinaryUtils.readU32BE(dolHeader, 0xE0)
+                        var hasValidSection = false
+                        for (sec in 0 until 18) {
+                            val secOff = BinaryUtils.readU32BE(dolHeader, sec * 4)
+                            val secAddr = BinaryUtils.readU32BE(dolHeader, 0x48 + sec * 4)
+                            val secSize = BinaryUtils.readU32BE(dolHeader, 0x90 + sec * 4)
+                            if (secSize > 0L && secOff >= 0x100L && secAddr in 0x8000_0000L..0x817F_FFFFL) {
+                                hasValidSection = true
+                                break
+                            }
+                        }
+                        mainDolHeaderValid = hasValidSection && entryPoint in 0x8000_0000L..0x817F_FFFFL
+                        if (!mainDolHeaderValid) {
+                            notes.add("main.dol Header unplausibel (entry=0x${entryPoint.toString(16)})")
+                        }
+                    }
                 }
-            } else {
-                cryptoErrorNote = "Cluster#0 AES/H0/H1/H2-Verifizierung fehlgeschlagen"
+
+                if (parsedFstOff >= 0x440L) {
+                    fstOffset = parsedFstOff
+                    val fCluster = parsedFstOff / WiiClusterCrypto.PAYLOAD_SIZE.toLong()
+                    fstClusterIdx = fCluster
+                    val fstPayload = ByteArray(WiiClusterCrypto.PAYLOAD_SIZE)
+                    val (fCrypto, fH3) = verifyClusterAndH3(fCluster, dataStartAbs, h3StartAbs, titleKey, fstPayload)
+                    fstCryptoOk = fCrypto
+                    fstH3Ok = fH3
+                    if (!fCrypto) {
+                        notes.add("FST Cluster#$fCluster AES/H0/H1/H2 FEHLER")
+                    } else if (!fH3) {
+                        notes.add("FST Cluster#$fCluster H3 FEHLER")
+                    }
+                }
             }
         } catch (t: Throwable) {
-            cryptoErrorNote = t.message ?: t::class.java.simpleName
+            notes.add(t.message ?: t::class.java.simpleName)
         }
 
         val rvzH3Summary = if (rvzH3CheckedSubgroups > 0) {
-            ", RVZ-H3=${rvzH3CheckedSubgroups - rvzH3Mismatches}/$rvzH3CheckedSubgroups Subgroups OK" +
-                if (rvzH3Mismatches > 0) " ($rvzH3Mismatches Abweichungen!)" else ""
+            val mismatchNote = if (rvzH3Mismatches > 0) {
+                val where = rvzH3FirstMismatchDetail?.let { " @ $it" }.orEmpty()
+                " ($rvzH3Mismatches Abweichungen$where!)"
+            } else {
+                ""
+            }
+            ", RVZ-H3=${rvzH3CheckedSubgroups - rvzH3Mismatches}/$rvzH3CheckedSubgroups Subgroups OK$mismatchNote"
         } else {
             ""
         }
-        val statusPrefix = if (
-            wbfsMagicOk && headerFieldsOk && wlbaZeroValid && wlbaTableBoundsOk &&
-            discMagicOk && partitionTableOk && firstClusterCryptoOk && firstClusterH3Ok &&
-            rvzH3Mismatches == 0
-        ) {
-            "WBFS-Check OK"
+        val dolSummary = if (mainDolOffset != null && mainDolClusterIdx != null) {
+            ", main.dol@0x${mainDolOffset.toString(16)} (Cl#$mainDolClusterIdx: " +
+                "AES/H0-2=${if (mainDolCryptoOk) "OK" else "ERR"}, " +
+                "H3=${if (mainDolH3Ok) "OK" else "ERR"}, " +
+                "DOL=${if (mainDolHeaderValid) "OK" else "ERR"})"
         } else {
-            "WBFS-Check WARNUNG"
+            ""
         }
-        val detail = "$statusPrefix: Magic=WBFS, Header=${if (headerFieldsOk) "OK" else "ERR"}, " +
+        val fstSummary = if (fstOffset != null && fstClusterIdx != null) {
+            ", FST@0x${fstOffset.toString(16)} (Cl#$fstClusterIdx: " +
+                "AES/H0-2=${if (fstCryptoOk) "OK" else "ERR"}, " +
+                "H3=${if (fstH3Ok) "OK" else "ERR"})"
+        } else {
+            ""
+        }
+        val allOk = wbfsMagicOk &&
+            headerFieldsOk &&
+            wlbaZeroValid &&
+            wlbaTableBoundsOk &&
+            discMagicOk &&
+            partitionTableOk &&
+            firstClusterCryptoOk &&
+            firstClusterH3Ok &&
+            mainDolCryptoOk &&
+            mainDolH3Ok &&
+            mainDolHeaderValid &&
+            fstCryptoOk &&
+            fstH3Ok &&
+            rvzH3Mismatches == 0
+        val statusPrefix = if (allOk) "WBFS-Check OK" else "WBFS-Check WARNUNG"
+        val secMiB = wbfsSecSize / (1024 * 1024)
+        val detail = "$statusPrefix: Magic=WBFS (${secMiB}MiB), Header=${if (headerFieldsOk) "OK" else "ERR"}, " +
             "wlba[0]=${wlba[0]} (${if (wlbaTableBoundsOk) "Bounds OK" else "Bounds ERR"}), " +
             "DiscMagic=${if (discMagicOk) "OK" else "ERR"}, " +
+            "Region@0x4E000=${if (regionHeaderPresent) "OK" else "n/a"}, " +
             "PartTable@0x40000 OK (DataPart@0x${targetPartOff.toString(16)}), " +
-            "Cluster#0 AES+H0/H1/H2=${if (firstClusterCryptoOk) "OK" else "ERR"}, " +
-            "H3[0]=${if (firstClusterH3Ok) "OK" else "ERR"}$rvzH3Summary" +
-            if (cryptoErrorNote != null) " [$cryptoErrorNote]" else ""
+            "Cl#0 AES+H0/H1/H2=${if (firstClusterCryptoOk) "OK" else "ERR"}, " +
+            "H3[0]=${if (firstClusterH3Ok) "OK" else "ERR"}$dolSummary$fstSummary$rvzH3Summary" +
+            if (notes.isNotEmpty()) " [${notes.joinToString("; ")}]" else ""
 
         return WbfsBootVerification(
             wbfsMagicOk = wbfsMagicOk,
@@ -1292,11 +1494,20 @@ object WbfsCodec {
             wlbaTableBoundsOk = wlbaTableBoundsOk,
             discMagicInBlockZeroOk = discMagicOk,
             partitionTableOk = partitionTableOk,
+            regionHeaderPresent = regionHeaderPresent,
             dataPartitionOffset = targetPartOff,
             firstClusterCryptoOk = firstClusterCryptoOk,
             firstClusterH3Ok = firstClusterH3Ok,
+            mainDolOffset = mainDolOffset,
+            mainDolCryptoOk = mainDolCryptoOk,
+            mainDolH3Ok = mainDolH3Ok,
+            mainDolHeaderValid = mainDolHeaderValid,
+            fstOffset = fstOffset,
+            fstCryptoOk = fstCryptoOk,
+            fstH3Ok = fstH3Ok,
             rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
             rvzH3Mismatches = rvzH3Mismatches,
+            rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
             diagnosticDetail = detail
         )
     }

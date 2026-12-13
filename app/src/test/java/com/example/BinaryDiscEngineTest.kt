@@ -1179,6 +1179,22 @@ class BinaryDiscEngineTest {
                 }
             }
         }
+        // Place boot.bin pointers in Cluster #0:
+        // - main.dol at Cluster #61 (0x220000 + 61*0x8000 = 0x408000 -> crosses 2 MiB WBFS boundary into block #2!)
+        // - fst.bin at Cluster #62 (0x410000 -> also inside WBFS block #2!)
+        val mainDolDecOff = 61L * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE.toLong() + 0x100L
+        val fstDecOff = 62L * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE.toLong()
+        BinaryUtils.writeU32BE(expectedPayloads, 0x420, mainDolDecOff ushr 2)
+        BinaryUtils.writeU32BE(expectedPayloads, 0x424, fstDecOff ushr 2)
+        BinaryUtils.writeU32BE(expectedPayloads, 0x428, 0x200L ushr 2)
+
+        // Write a valid PowerPC DOL header at mainDolDecOff (inside Cluster #61)
+        val dolBase = mainDolDecOff.toInt()
+        java.util.Arrays.fill(expectedPayloads, dolBase, dolBase + 0x100, 0.toByte())
+        BinaryUtils.writeU32BE(expectedPayloads, dolBase + 0x00, 0x100L)         // text0 file offset
+        BinaryUtils.writeU32BE(expectedPayloads, dolBase + 0x48, 0x8000_3100L)   // text0 load addr (MEM1)
+        BinaryUtils.writeU32BE(expectedPayloads, dolBase + 0x90, 0x4000L)        // text0 size
+        BinaryUtils.writeU32BE(expectedPayloads, dolBase + 0xE0, 0x8000_3100L)   // entry point (MEM1)
 
         val refEncrypted = ByteArray(totalClusters * com.example.io.WiiClusterCrypto.CLUSTER_SIZE)
         val refH2 = ByteArray(com.example.io.WiiClusterCrypto.H2_REGION_SIZE)
@@ -1204,6 +1220,9 @@ class BinaryDiscEngineTest {
         BinaryUtils.writeU32BE(raw0All, 0x40024, 1L)
         BinaryUtils.writeU32BE(raw0All, 0x40028, dataPartOff ushr 2)
         BinaryUtils.writeU32BE(raw0All, 0x4002C, 0L)
+        // Region header at 0x4E000 (PAL = 2) and Wii unencrypted region magic at 0x4FFFC
+        BinaryUtils.writeU32BE(raw0All, 0x4E000, 2L)
+        BinaryUtils.writeU32BE(raw0All, 0x4FFFC, 0xC3F81A8EL)
 
         // Raw 1 (0x200000..0x220000 = 1 group of 128 KiB): Data partition header + H3 table
         val raw1PartHeader = ByteArray(0x20000)
@@ -1337,12 +1356,12 @@ class BinaryDiscEngineTest {
             wbfsBaos.write(data, 0, length)
         }
 
-        // Verify live RVZ H3 check passed 100%
+        // Verify live RVZ H3 check passed 100% and 0x20000-offset clusters split accurately across WBFS blocks 1 & 2
         assertEquals(1, summary.h3CheckedSubgroups)
         assertEquals(0, summary.h3Mismatches)
         assertEquals(1, summary.wlbaTable[0])
-        assertEquals(2, summary.wlbaTable[1]) // 0x200000..0x3FFFFF (Data header + H3 + first 56 clusters)
-        assertEquals(3, summary.wlbaTable[2]) // 0x400000..0x5FFFFF (remaining 8 clusters of subgroup 0)
+        assertEquals(2, summary.wlbaTable[1]) // 0x200000..0x3FFFFF (Data header + H3 + first 60 clusters)
+        assertEquals(3, summary.wlbaTable[2]) // 0x400000..0x5FFFFF (remaining 4 clusters of subgroup 0: #60..#63 incl. main.dol & FST!)
 
         // Patch physical block 0 with authentic WBFS header + wlba_table
         val wbfsBytes = wbfsBaos.toByteArray()
@@ -1375,8 +1394,64 @@ class BinaryDiscEngineTest {
         assertTrue(check.wlbaTableBoundsOk)
         assertTrue(check.discMagicInBlockZeroOk)
         assertTrue(check.partitionTableOk)
+        assertTrue(check.regionHeaderPresent)
         assertEquals(dataPartOff, check.dataPartitionOffset)
         assertTrue(check.firstClusterCryptoOk)
         assertTrue(check.firstClusterH3Ok)
+        assertEquals(mainDolDecOff, check.mainDolOffset)
+        assertTrue("main.dol across 2 MiB WBFS boundary must pass AES+H0/H1/H2", check.mainDolCryptoOk)
+        assertTrue("main.dol across 2 MiB WBFS boundary must match H3", check.mainDolH3Ok)
+        assertTrue("main.dol PowerPC DOL header must be valid", check.mainDolHeaderValid)
+        assertEquals(fstDecOff, check.fstOffset)
+        assertTrue("FST cluster must pass AES+H0/H1/H2", check.fstCryptoOk)
+        assertTrue("FST cluster must match H3", check.fstH3Ok)
+    }
+
+    @Test
+    fun wbfsCodec_dualLayerAutoSelects4MiBSectorShift22() = kotlinx.coroutines.test.runTest {
+        val dlDiscSize = BinaryUtils.WII_DL_SIZE // 8,511,160,320 B (> 4.7 GB)
+        val emitted = mutableListOf<Pair<Int, Int>>()
+        val headerBlock = ByteArray(256).apply {
+            "RSBE01".toByteArray(Charsets.US_ASCII).copyInto(this, 0)
+            BinaryUtils.writeU32BE(this, 0x18, BinaryUtils.WII_MAGIC.toLong())
+        }
+        val summary = com.example.io.WbfsCodec.streamDiscToWbfsBlocks(
+            expectedDiscSize = dlDiscSize,
+            requestedSectorShift = 21, // User left 2 MiB selected; DL MUST auto-upgrade to 4 MiB (22)
+            scrubEmptyBlocks = true,
+            streamDisc = { emitChunk ->
+                // Emit 256 B header at 0x0 and sparse zero stream up to full WII_DL_SIZE
+                emitChunk(0L, headerBlock, headerBlock.size)
+                var pos = headerBlock.size.toLong()
+                val zeroBuf = ByteArray(1 shl 22) // 4 MiB zero chunk
+                while (pos < dlDiscSize) {
+                    val step = minOf(zeroBuf.size.toLong(), dlDiscSize - pos).toInt()
+                    emitChunk(pos, zeroBuf, step)
+                    pos += step.toLong()
+                }
+                pos
+            },
+            onBlockReady = { blockIdx, physBlock, _, length, _ ->
+                assertEquals(1 shl 22, length)
+                emitted.add(blockIdx to physBlock)
+            }
+        )
+
+        assertEquals(22, summary.wbfsSecShift)
+        assertEquals(listOf(0 to 1), emitted)
+        assertEquals(2, summary.nextPhysicalBlock)
+        val blockZero = ByteArray(1 shl 22)
+        val totalWbfsBytes = summary.nextPhysicalBlock.toLong() * (1L shl 22)
+        com.example.io.WbfsCodec.populateWbfsHeaderBlock(
+            blockZero = blockZero,
+            nHdSec = totalWbfsBytes / 512L,
+            hdSecShift = 9,
+            wbfsSecShift = summary.wbfsSecShift,
+            discHeader = summary.discHeader,
+            wlbaTable = summary.wlbaTable
+        )
+        assertEquals(BinaryUtils.WBFS_MAGIC_BE, BinaryUtils.readI32BE(blockZero, 0))
+        assertEquals(22, blockZero[9].toInt() and 0xFF)
+        assertEquals(1, BinaryUtils.readU16BE(blockZero, 0x300))
     }
 }
