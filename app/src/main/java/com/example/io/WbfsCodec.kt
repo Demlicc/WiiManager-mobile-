@@ -35,6 +35,8 @@ data class WbfsBootVerification(
     val rvzH3CheckedSubgroups: Int = 0,
     val rvzH3Mismatches: Int = 0,
     val rvzH3FirstMismatchDetail: String? = null,
+    val rvzUpdateH3Mismatches: Int = 0,
+    val rvzUpdateH3Detail: String? = null,
     val diagnosticDetail: String
 ) {
     val allChecksPassed: Boolean
@@ -66,6 +68,14 @@ data class ConversionResult(
 )
 
 object WbfsCodec {
+
+    internal data class RvzH3StatsSnapshot(
+        val checkedSubgroups: Int = 0,
+        val mismatches: Int = 0,
+        val firstMismatchDetail: String? = null,
+        val updateMismatches: Int = 0,
+        val firstUpdateMismatchDetail: String? = null
+    )
 
     internal data class WbfsStreamBlockSummary(
         val discHeader: ByteArray,
@@ -215,7 +225,7 @@ object WbfsCodec {
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
         progressListener: TransferProgressListener? = null,
-        h3StatsProvider: (() -> Triple<Int, Int, String?>)? = null,
+        h3StatsProvider: (() -> RvzH3StatsSnapshot)? = null,
         streamDisc: suspend (emitChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long
     ): ConversionResult {
         val isDualLayer = expectedDiscSize > BinaryUtils.WII_SL_SIZE
@@ -305,13 +315,15 @@ object WbfsCodec {
                         "expected=$totalWbfsBytes B (wbfs_sec_sz=$wbfsSecSize B)"
                 )
             }
-            val (h3Checked, h3Mismatches, h3FirstMismatch) = h3StatsProvider?.invoke() ?: Triple(0, 0, null)
+            val h3Snapshot = h3StatsProvider?.invoke() ?: RvzH3StatsSnapshot()
             val bootCheck = verifyWrittenWbfsBootability(
                 context = context,
                 writtenParts = writtenParts,
-                rvzH3CheckedSubgroups = h3Checked,
-                rvzH3Mismatches = h3Mismatches,
-                rvzH3FirstMismatchDetail = h3FirstMismatch
+                rvzH3CheckedSubgroups = h3Snapshot.checkedSubgroups,
+                rvzH3Mismatches = h3Snapshot.mismatches,
+                rvzH3FirstMismatchDetail = h3Snapshot.firstMismatchDetail,
+                rvzUpdateH3Mismatches = h3Snapshot.updateMismatches,
+                rvzUpdateH3Detail = h3Snapshot.firstUpdateMismatchDetail
             )
             if (!bootCheck.allChecksPassed) {
                 throw IOException(bootCheck.diagnosticDetail)
@@ -1060,7 +1072,9 @@ object WbfsCodec {
         writtenParts: List<SplitOutputWriter.WrittenPart>,
         rvzH3CheckedSubgroups: Int = 0,
         rvzH3Mismatches: Int = 0,
-        rvzH3FirstMismatchDetail: String? = null
+        rvzH3FirstMismatchDetail: String? = null,
+        rvzUpdateH3Mismatches: Int = 0,
+        rvzUpdateH3Detail: String? = null
     ): WbfsBootVerification {
         if (writtenParts.isEmpty()) {
             return WbfsBootVerification(
@@ -1076,6 +1090,8 @@ object WbfsCodec {
                 rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
                 rvzH3Mismatches = rvzH3Mismatches,
                 rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
+                rvzUpdateH3Mismatches = rvzUpdateH3Mismatches,
+                rvzUpdateH3Detail = rvzUpdateH3Detail,
                 diagnosticDetail = "WBFS-Check FEHLER: Keine Ausgabedateien vorhanden"
             )
         }
@@ -1093,7 +1109,9 @@ object WbfsCodec {
                     totalLength = reader.totalLength,
                     rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
                     rvzH3Mismatches = rvzH3Mismatches,
-                    rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail
+                    rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
+                    rvzUpdateH3Mismatches = rvzUpdateH3Mismatches,
+                    rvzUpdateH3Detail = rvzUpdateH3Detail
                 ) { offset, dest, destOff, len ->
                     reader.readFully(offset, dest, destOff, len)
                 }
@@ -1112,6 +1130,8 @@ object WbfsCodec {
                 rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
                 rvzH3Mismatches = rvzH3Mismatches,
                 rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
+                rvzUpdateH3Mismatches = rvzUpdateH3Mismatches,
+                rvzUpdateH3Detail = rvzUpdateH3Detail,
                 diagnosticDetail = "WBFS-Check Ausnahme: ${t.message ?: t::class.java.simpleName}"
             )
         }
@@ -1127,6 +1147,8 @@ object WbfsCodec {
         rvzH3CheckedSubgroups: Int = 0,
         rvzH3Mismatches: Int = 0,
         rvzH3FirstMismatchDetail: String? = null,
+        rvzUpdateH3Mismatches: Int = 0,
+        rvzUpdateH3Detail: String? = null,
         readAt: (offset: Long, dest: ByteArray, destOffset: Int, length: Int) -> Unit
     ): WbfsBootVerification {
         fun fail(
@@ -1155,6 +1177,8 @@ object WbfsCodec {
             rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
             rvzH3Mismatches = rvzH3Mismatches,
             rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
+            rvzUpdateH3Mismatches = rvzUpdateH3Mismatches,
+            rvzUpdateH3Detail = rvzUpdateH3Detail,
             diagnosticDetail = msg
         )
 
@@ -1474,16 +1498,20 @@ object WbfsCodec {
             notes.add(t.message ?: t::class.java.simpleName)
         }
 
-        val rvzH3Summary = if (rvzH3CheckedSubgroups > 0) {
-            val mismatchNote = if (rvzH3Mismatches > 0) {
-                val where = rvzH3FirstMismatchDetail?.let { " @ $it" }.orEmpty()
-                " ($rvzH3Mismatches Abweichungen$where!)"
-            } else {
-                ""
+        val rvzH3Summary = buildString {
+            if (rvzH3CheckedSubgroups > 0) {
+                val mismatchNote = if (rvzH3Mismatches > 0) {
+                    val where = rvzH3FirstMismatchDetail?.let { " @ $it" }.orEmpty()
+                    " ($rvzH3Mismatches Abweichungen$where!)"
+                } else {
+                    ""
+                }
+                append(", RVZ-H3=${rvzH3CheckedSubgroups - rvzH3Mismatches}/$rvzH3CheckedSubgroups Subgroups OK$mismatchNote")
             }
-            ", RVZ-H3=${rvzH3CheckedSubgroups - rvzH3Mismatches}/$rvzH3CheckedSubgroups Subgroups OK$mismatchNote"
-        } else {
-            ""
+            if (rvzUpdateH3Mismatches > 0) {
+                val detailNote = rvzUpdateH3Detail?.let { " @ $it" }.orEmpty()
+                append(", UpdatePart-H3=$rvzUpdateH3Mismatches Hinweis(e)$detailNote")
+            }
         }
         val appSummary = if (apploaderExtraClusterChecked) {
             ", Apploader(Cl#1: AES/H0-2=${if (apploaderCryptoOk) "OK" else "ERR"}, H3=${if (apploaderH3Ok) "OK" else "ERR"})"
@@ -1555,6 +1583,8 @@ object WbfsCodec {
             rvzH3CheckedSubgroups = rvzH3CheckedSubgroups,
             rvzH3Mismatches = rvzH3Mismatches,
             rvzH3FirstMismatchDetail = rvzH3FirstMismatchDetail,
+            rvzUpdateH3Mismatches = rvzUpdateH3Mismatches,
+            rvzUpdateH3Detail = rvzUpdateH3Detail,
             diagnosticDetail = detail
         )
     }
