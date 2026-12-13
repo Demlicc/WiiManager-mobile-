@@ -1171,14 +1171,34 @@ object RvzWiaDecoder {
             }
             // Per Dolphin WiaAndRvz.md: PRNG junk in both raw data and decrypted Wii partitions
             // resets on 32 KiB (0x8000) boundaries relative to the start of the raw data / partition.
-            rvzUnpack(
-                packed = fullUnpacked,
-                startOffset = dataStart,
-                endOffset = endLimit,
-                targetLen = expectedPayloadBytes,
-                dataOffset = partitionDataByteOffset,
-                prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
-            )
+            try {
+                rvzUnpack(
+                    packed = fullUnpacked,
+                    startOffset = dataStart,
+                    endOffset = endLimit,
+                    targetLen = expectedPayloadBytes,
+                    dataOffset = partitionDataByteOffset,
+                    prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+                )
+            } catch (primaryError: IOException) {
+                val altStart = if (dataStart == alignedAfterExcept) afterExcept else alignedAfterExcept
+                if (altStart != dataStart && altStart in 0..endLimit) {
+                    try {
+                        rvzUnpack(
+                            packed = fullUnpacked,
+                            startOffset = altStart,
+                            endOffset = endLimit,
+                            targetLen = expectedPayloadBytes,
+                            dataOffset = partitionDataByteOffset,
+                            prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+                        )
+                    } catch (_: IOException) {
+                        throw primaryError
+                    }
+                } else {
+                    throw primaryError
+                }
+            }
         } else {
             val avail = fullUnpacked.size - dataStart
             if (avail < expectedPayloadBytes) {
