@@ -117,7 +117,11 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  implementation(libs.zstd.jni)
+  implementation(libs.zstd.jni) {
+    artifact {
+      type = "aar"
+    }
+  }
   implementation(libs.tukaani.xz)
   implementation(libs.apache.commons.compress)
   // implementation(libs.play.services.location)
@@ -128,6 +132,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation(libs.zstd.jni)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
