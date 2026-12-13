@@ -6,7 +6,7 @@ import com.example.io.BinaryUtils
 import com.example.io.DiscVerifier
 import com.example.io.HomebrewClient
 import com.example.io.NativeDiscCodec
-import com.example.io.RvzDecoder
+import com.example.io.RvzWiaDecoder
 import com.example.io.SafTreeHelper
 import com.example.io.SplitMergeEngine
 import com.example.io.TransferProgressListener
@@ -320,15 +320,24 @@ class JobQueueManager(
                 }
                 JobOperationType.CONVERT_RVZ_TO_ISO -> {
                     val srcUri = Uri.parse(backup.primaryUriString)
-                    val res = RvzDecoder.convertRvzToIso(
+                    val res = RvzWiaDecoder.convertRvzToIso(
                         context = context,
                         sourceUri = srcUri,
                         targetDir = gameFolderDir,
                         baseFileName = fileBase,
                         maxSplitBytes = splitBytes,
+                        fallbackFileName = backup.primaryFileName,
                         progressListener = listener
                     )
-                    "Created $folderName/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)}) via pure Kotlin decoder"
+                    log(
+                        LogSeverity.INFO,
+                        "RVZ→ISO",
+                        "ISO size verified for ${res.gameId}",
+                        "header isoFileSize=${res.expectedIsoFileSize} B, writtenBytes=${res.totalOutputBytes} B, parts=${res.outputParts.size}"
+                    )
+                    "Created $folderName/$fileBase.iso (${res.outputParts.size} part(s), " +
+                        "written ${BinaryUtils.formatByteSize(res.totalOutputBytes)} / " +
+                        "header ${BinaryUtils.formatByteSize(res.expectedIsoFileSize)})"
                 }
                 JobOperationType.NATIVE_TRANSCODE -> {
                     if (!NativeDiscCodec.isAvailable) {
@@ -695,18 +704,26 @@ class JobQueueManager(
                         }
                         log(LogSeverity.WARNING, "QUEUE", "Job $jobId cancelled; partial outputs cleaned")
                     } catch (t: Throwable) {
-                        val msg = t.message ?: t::class.java.simpleName
+                        val rootCause = generateSequence(t) { it.cause }.last()
+                        val rawMsg = t.message?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+                            ?: rootCause.message?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+                            ?: "${rootCause::class.java.simpleName} (keine Detailmeldung)"
+                        val detailedMsg = if (rootCause !== t && !rawMsg.contains(rootCause::class.java.simpleName)) {
+                            "$rawMsg [${rootCause::class.java.simpleName}: ${rootCause.message ?: "I/O"}]"
+                        } else {
+                            rawMsg
+                        }
                         updateJob(jobId) {
                             it.copy(
                                 status = JobStatus.FAILED,
                                 speedBytesPerSec = 0.0,
                                 etaSeconds = null,
-                                errorMessage = msg,
-                                stageDescription = "Failed",
+                                errorMessage = detailedMsg,
+                                stageDescription = "Fehlgeschlagen: ${detailedMsg.take(80)}",
                                 finishedAtMillis = System.currentTimeMillis()
                             )
                         }
-                        log(LogSeverity.ERROR, "ERROR", "Job $jobId failed: $msg", t.stackTraceToString().take(500))
+                        log(LogSeverity.ERROR, "ERROR", "Job $jobId failed: $detailedMsg", t.stackTraceToString().take(800))
                     } finally {
                         runningHandles.remove(jobId)
                     }

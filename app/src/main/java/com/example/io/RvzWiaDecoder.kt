@@ -5,133 +5,134 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.github.luben.zstd.Zstd
 import com.github.luben.zstd.ZstdInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
-import org.tukaani.xz.LZMAInputStream
-import org.tukaani.xz.XZInputStream
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.channels.FileChannel
-import java.security.MessageDigest
 import java.util.Arrays
-import javax.crypto.Cipher
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.tukaani.xz.LZMA2InputStream
+import org.tukaani.xz.LZMAInputStream
 
-class WiiLfgGenerator {
-    private val state = IntArray(521)
-    private var index = 0
+interface SeekableByteSource {
+    val size: Long
+    fun readFully(position: Long, dest: ByteArray, offset: Int = 0, length: Int = dest.size)
+}
 
-    init {
-        initDefault()
-    }
+class FileChannelByteSource(private val channel: FileChannel) : SeekableByteSource {
+    override val size: Long = channel.size()
 
-    fun initDefault() {
-        for (i in 0 until 521) {
-            state[i] = (i * 0x19660DL + 0x3C6EF35FL).toInt()
+    override fun readFully(position: Long, dest: ByteArray, offset: Int, length: Int) {
+        if (length <= 0) return
+        if (position < 0L || position + length.toLong() > size) {
+            throw IOException(
+                "Unexpected EOF reading RVZ/WIA source at offset 0x${position.toString(16)} " +
+                    "(requested $length B, file size $size B)"
+            )
         }
-        index = 0
-        warmup()
-    }
-
-    private fun warmup() {
-        for (step in 0 until (4 * 521)) {
-            nextWord()
-        }
-    }
-
-    fun nextWord(): Int {
-        val jIndex = (index + 521 - 32) % 521
-        val valJ = state[jIndex]
-        val valK = state[index]
-        val next = valJ + valK
-        state[index] = next
-        index = (index + 1) % 521
-        return next
-    }
-
-    fun fillBuffer(buffer: ByteArray, offset: Int, length: Int) {
-        var cursor = offset
-        val end = offset + length
-        while (cursor + 4 <= end) {
-            val w = nextWord()
-            buffer[cursor] = (w ushr 24).toByte()
-            buffer[cursor + 1] = (w ushr 16).toByte()
-            buffer[cursor + 2] = (w ushr 8).toByte()
-            buffer[cursor + 3] = w.toByte()
-            cursor += 4
-        }
-        if (cursor < end) {
-            val w = nextWord()
-            var shift = 24
-            while (cursor < end) {
-                buffer[cursor++] = (w ushr shift).toByte()
-                shift -= 8
+        val bb = ByteBuffer.wrap(dest, offset, length)
+        var cursor = position
+        while (bb.hasRemaining()) {
+            val read = channel.read(bb, cursor)
+            if (read <= 0) {
+                throw IOException("Short read from RVZ/WIA file at offset 0x${cursor.toString(16)}")
             }
+            cursor += read.toLong()
         }
     }
 }
 
+class ByteArrayByteSource(private val data: ByteArray) : SeekableByteSource {
+    override val size: Long = data.size.toLong()
+
+    override fun readFully(position: Long, dest: ByteArray, offset: Int, length: Int) {
+        if (length <= 0) return
+        if (position < 0L || position + length.toLong() > size) {
+            throw IOException("Unexpected EOF in memory source at 0x${position.toString(16)} (len=$length, size=$size)")
+        }
+        System.arraycopy(data, position.toInt(), dest, offset, length)
+    }
+}
+
+data class RvzConversionResult(
+    val outputParts: List<SplitOutputWriter.WrittenPart>,
+    val totalInputBytes: Long,
+    val totalOutputBytes: Long,
+    val expectedIsoFileSize: Long,
+    val gameId: String,
+    val internalTitle: String
+)
+
 object RvzWiaDecoder {
-    val COMMON_KEY_RETAIL = byteArrayOf(
-        0xEB.toByte(), 0xDB.toByte(), 0xCD.toByte(), 0xB0.toByte(),
-        0x56.toByte(), 0x1B.toByte(), 0x3B.toByte(), 0x2D.toByte(),
-        0x6B.toByte(), 0x60.toByte(), 0xD4.toByte(), 0x86.toByte(),
-        0x97.toByte(), 0x9D.toByte(), 0x24.toByte(), 0xE8.toByte()
+    const val COMPRESSION_NONE = 0
+    const val COMPRESSION_PURGE = 1
+    const val COMPRESSION_BZIP2 = 2
+    const val COMPRESSION_LZMA = 3
+    const val COMPRESSION_LZMA2 = 4
+    const val COMPRESSION_ZSTD = 5
+
+    private data class PartDataDesc(
+        val firstSector: Long,
+        val nSectors: Long,
+        val groupIndex: Int,
+        val nGroups: Int
     )
 
-    const val SECTOR_TOTAL_SIZE = 0x8000 // 32,768 bytes
-    const val SECTOR_HEADER_SIZE = 0x0400 // 1,024 bytes (hashes 0x000..0x3FF)
-    const val SECTOR_DATA_SIZE = 0x7C00   // 31,744 bytes
-    const val DATA_BLOCK_SIZE = 0x0400   // 1,024 bytes
-    const val NUM_DATA_BLOCKS = 31
+    private data class PartitionEntry(
+        val partKey: ByteArray,
+        val pd0: PartDataDesc,
+        val pd1: PartDataDesc
+    )
 
-    fun encryptWiiCluster(
-        sectorBuffer: ByteArray,
-        offset: Int,
-        partitionKey: ByteArray
-    ) {
-        val md = MessageDigest.getInstance("SHA-1")
-        val payloadOffset = offset + SECTOR_HEADER_SIZE
-        val headerOffset = offset
+    private data class RawDataEntry(
+        val rawDataOff: Long,
+        val rawDataSize: Long,
+        val groupIndex: Int,
+        val nGroups: Int
+    )
 
-        for (i in 0 until NUM_DATA_BLOCKS) {
-            md.update(sectorBuffer, payloadOffset + (i * DATA_BLOCK_SIZE), DATA_BLOCK_SIZE)
-            val digest = md.digest()
-            System.arraycopy(digest, 0, sectorBuffer, headerOffset + (i * 20), 20)
-        }
+    private data class GroupEntry(
+        val dataOff: Long,
+        val storedSize: Int,
+        val isCompressed: Boolean,
+        val rvzPackedSize: Int
+    )
 
-        val h1Offset = headerOffset + 0x280
-        for (i in 0 until 8) {
-            val chunkLen = if (i == 7) (31 - 7 * 4) * 20 else 4 * 20
-            if (chunkLen > 0) {
-                md.update(sectorBuffer, headerOffset + (i * 4 * 20), chunkLen)
-                val digest = md.digest()
-                System.arraycopy(digest, 0, sectorBuffer, h1Offset + (i * 20), 20)
-            }
-        }
+    private data class ParsedArchive(
+        val header: WiiDiscHeaderInfo,
+        val partitions: List<PartitionEntry>,
+        val rawDataEntries: List<RawDataEntry>,
+        val groups: List<GroupEntry>
+    )
 
-        val h2Offset = headerOffset + 0x340
-        for (i in 0 until 8) {
-            md.update(sectorBuffer, h1Offset + (i * 20), 20)
-            val digest = md.digest()
-            System.arraycopy(digest, 0, sectorBuffer, h2Offset + (i * 20), 20)
-        }
+    private sealed interface DiscRegion {
+        val startOffset: Long
+        val endOffset: Long
 
-        val keySpec = SecretKeySpec(partitionKey, "AES")
-        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+        data class Raw(
+            override val startOffset: Long,
+            override val endOffset: Long,
+            val entry: RawDataEntry
+        ) : DiscRegion
 
-        val nullIv = IvParameterSpec(ByteArray(16))
-        cipher.init(Cipher.ENCRYPT_MODE, keySpec, nullIv)
-        cipher.doFinal(sectorBuffer, headerOffset, SECTOR_HEADER_SIZE, sectorBuffer, headerOffset)
-
-        val payloadIv = IvParameterSpec(sectorBuffer, headerOffset + 0x3D0, 16)
-        cipher.init(Cipher.ENCRYPT_MODE, keySpec, payloadIv)
-        cipher.doFinal(sectorBuffer, payloadOffset, SECTOR_DATA_SIZE, sectorBuffer, payloadOffset)
+        data class Partition(
+            override val startOffset: Long,
+            override val endOffset: Long,
+            val partKey: ByteArray,
+            val pd: PartDataDesc
+        ) : DiscRegion
     }
+
+    private data class DecodedPartitionGroup(
+        val payloads: ByteArray,
+        val sectorCount: Int,
+        val exceptionLists: List<List<WiaHashException>>
+    )
 
     suspend fun convertRvzToIso(
         context: Context,
@@ -139,33 +140,16 @@ object RvzWiaDecoder {
         targetDir: DocumentFile,
         baseFileName: String,
         maxSplitBytes: Long,
+        fallbackFileName: String = "",
         progressListener: TransferProgressListener? = null
-    ): SplitMergeResult {
+    ): RvzConversionResult {
         val pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
-            ?: throw IOException("Could not open source RVZ/WIA file: $sourceUri")
+            ?: throw IOException("Cannot open RVZ/WIA source URI (permission denied or unreadable): $sourceUri")
 
         pfd.use { descriptor ->
             FileInputStream(descriptor.fileDescriptor).use { fis ->
-                val channel = fis.channel
-                val headerBuf = ByteBuffer.allocate(0x100)
-                channel.position(0)
-                channel.read(headerBuf)
-                headerBuf.flip()
-
-                val headerInfo = WiiDiscHeaderParser.parseRvzWiaHeader(headerBuf, channel.size())
-                if (!headerInfo.isValid) {
-                    throw IOException("Invalid RVZ/WIA header: ${headerInfo.internalTitle}")
-                }
-
-                // Ensure isoFileSize reflects proper Wii SL (~4.69 GB) or DL (~8.5 GB) if header was zero/small
-                val targetIsoSize = if (headerInfo.isoFileSize >= BinaryUtils.WII_SL_SIZE) {
-                    headerInfo.isoFileSize
-                } else if (headerInfo.discType == 1) {
-                    BinaryUtils.GC_DISC_SIZE
-                } else {
-                    BinaryUtils.WII_SL_SIZE
-                }
-
+                val source = FileChannelByteSource(fis.channel)
+                val archive = readAndVerifyArchive(source, fallbackFileName)
                 val namingStyle = if (maxSplitBytes == Long.MAX_VALUE) {
                     SplitNamingStyle.DOT_INDEX
                 } else {
@@ -182,14 +166,28 @@ object RvzWiaDecoder {
                 )
 
                 try {
-                    processStreamFullSize(channel, headerInfo, targetIsoSize, writer, progressListener)
+                    val reporter = ThrottledProgressReporter(archive.header.isoFileSize, progressListener)
+                    val written = streamDiscAsIso(source, archive) { _, bytes, length ->
+                        writer.write(bytes, 0, length)
+                        reporter.update(writer.totalBytesWritten, writer.currentFileName)
+                    }
                     writer.close()
+                    reporter.update(writer.totalBytesWritten, writer.currentFileName, force = true)
 
-                    val parts = writer.snapshotParts()
-                    return SplitMergeResult(
-                        outputParts = parts,
-                        totalInputBytes = channel.size(),
-                        totalOutputBytes = writer.totalBytesWritten
+                    if (written != archive.header.isoFileSize || writer.totalBytesWritten != archive.header.isoFileSize) {
+                        throw IOException(
+                            "ISO size verification failed: header isoFileSize=${archive.header.isoFileSize} B, " +
+                                "writtenBytes=${writer.totalBytesWritten} B"
+                        )
+                    }
+
+                    return RvzConversionResult(
+                        outputParts = writer.snapshotParts(),
+                        totalInputBytes = source.size,
+                        totalOutputBytes = writer.totalBytesWritten,
+                        expectedIsoFileSize = archive.header.isoFileSize,
+                        gameId = archive.header.gameId,
+                        internalTitle = archive.header.internalTitle
                     )
                 } catch (t: Throwable) {
                     writer.cleanupAllCreatedFiles()
@@ -199,202 +197,695 @@ object RvzWiaDecoder {
         }
     }
 
-    private fun processStreamFullSize(
-        channel: FileChannel,
-        header: WiiDiscHeaderInfo,
-        targetIsoSize: Long,
-        writer: SplitOutputWriter,
-        progressListener: TransferProgressListener?
-    ) {
-        val chunkSize = header.chunkSize.coerceAtLeast(0x20000) // At least 128 KB per chunk block
-        val numChunks = ((targetIsoSize + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
+    /**
+     * Streams a verified RVZ/WIA archive sequentially from byte offset 0 to exact `isoFileSize`
+     * into `onChunk(discOffset, bytes, length)`.
+     */
+    suspend fun streamArchiveToConsumer(
+        source: SeekableByteSource,
+        fallbackFileName: String = "",
+        onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
+    ): Pair<WiiDiscHeaderInfo, Long> {
+        val archive = readAndVerifyArchive(source, fallbackFileName)
+        val written = streamDiscAsIso(source, archive, onChunk)
+        return archive.header to written
+    }
 
-        val chunkBuffer = ByteArray(chunkSize)
-        val compressedBuffer = ByteArray(chunkSize * 2)
-        var totalWritten = 0L
+    private fun readAndVerifyArchive(source: SeekableByteSource, fallbackFileName: String): ParsedArchive {
+        if (source.size < WiiDiscHeaderParser.FILE_HEAD_SIZE + 0x90) {
+            throw IOException("RVZ/WIA file too small (${source.size} B)")
+        }
+        val initialSize = minOf(source.size, 0x400L).toInt()
+        val headBytes = ByteArray(initialSize)
+        source.readFully(0L, headBytes, 0, initialSize)
 
-        var currentOffset = (0x48L + header.discHeadSize + (header.numPartitions * 32L)).coerceAtLeast(0x80L)
-        val lfg = WiiLfgGenerator()
+        val header = WiiDiscHeaderParser.parseRvzWiaHeader(headBytes, source.size, fallbackFileName)
+        if (!header.isValid) {
+            throw IOException(header.diagnosticError ?: "Invalid RVZ/WIA header structure")
+        }
+        if (header.discHeadSize < WiiDiscHeaderParser.MIN_DISC_HEAD_SIZE) {
+            throw IOException("RVZ/WIA disc_head_size (${header.discHeadSize}) too small for table offsets")
+        }
 
-        val startTime = System.currentTimeMillis()
-        var lastReportTime = 0L
-
-        for (chunkIdx in 0 until numChunks) {
-            val uncompressedChunkLen = minOf(chunkSize.toLong(), targetIsoSize - totalWritten).toInt()
-            if (uncompressedChunkLen <= 0) break
-
-            Arrays.fill(chunkBuffer, 0, uncompressedChunkLen, 0.toByte())
-
-            if (currentOffset + 8 <= channel.size()) {
-                channel.position(currentOffset)
-                val descBuf = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
-                channel.read(descBuf)
-                descBuf.flip()
-
-                val dataSize = descBuf.int
-                val rvzPackedSize = descBuf.int
-                currentOffset += 8
-
-                when {
-                    dataSize == 0 -> {
-                        // Purge / Zero fill already set
-                    }
-                    dataSize == uncompressedChunkLen || dataSize == chunkSize -> {
-                        if (currentOffset + uncompressedChunkLen <= channel.size()) {
-                            channel.position(currentOffset)
-                            val readBuf = ByteBuffer.wrap(chunkBuffer, 0, uncompressedChunkLen)
-                            channel.read(readBuf)
-                        }
-                        currentOffset += dataSize
-                    }
-                    dataSize > 0 -> {
-                        val readLen = minOf(dataSize, compressedBuffer.size)
-                        if (currentOffset + readLen <= channel.size()) {
-                            channel.position(currentOffset)
-                            val cBuf = ByteBuffer.wrap(compressedBuffer, 0, readLen)
-                            channel.read(cBuf)
-                        }
-                        currentOffset += dataSize
-
-                        decompressBlock(
-                            codec = header.compressionType,
-                            compressedData = compressedBuffer,
-                            compressedLen = readLen,
-                            outputBuffer = chunkBuffer,
-                            expectedLen = if (rvzPackedSize > 0) rvzPackedSize else uncompressedChunkLen
-                        )
-
-                        if (rvzPackedSize > 0 && header.discType == 2) {
-                            unpackRvzChunk(chunkBuffer, rvzPackedSize, uncompressedChunkLen, lfg)
-                        }
-                    }
-                }
+        // 1. Read uncompressed wia_part_t array
+        val partitions = ArrayList<PartitionEntry>(header.nPart)
+        if (header.nPart > 0) {
+            val partTableBytes = ByteArray(header.nPart * header.partTSize)
+            source.readFully(header.partOff, partTableBytes, 0, partTableBytes.size)
+            for (i in 0 until header.nPart) {
+                val base = i * header.partTSize
+                val key = partTableBytes.copyOfRange(base, base + 16)
+                val pd0 = PartDataDesc(
+                    firstSector = BinaryUtils.readU32BE(partTableBytes, base + 16),
+                    nSectors = BinaryUtils.readU32BE(partTableBytes, base + 20),
+                    groupIndex = BinaryUtils.readU32BE(partTableBytes, base + 24).toInt(),
+                    nGroups = BinaryUtils.readU32BE(partTableBytes, base + 28).toInt()
+                )
+                val pd1 = PartDataDesc(
+                    firstSector = BinaryUtils.readU32BE(partTableBytes, base + 32),
+                    nSectors = BinaryUtils.readU32BE(partTableBytes, base + 36),
+                    groupIndex = BinaryUtils.readU32BE(partTableBytes, base + 40).toInt(),
+                    nGroups = BinaryUtils.readU32BE(partTableBytes, base + 44).toInt()
+                )
+                partitions.add(PartitionEntry(key, pd0, pd1))
             }
+        }
 
-            // Inject raw disc header at offset 0
-            if (chunkIdx == 0 && header.discHeadBytes.isNotEmpty()) {
-                val copyLen = minOf(header.discHeadBytes.size, uncompressedChunkLen)
-                System.arraycopy(header.discHeadBytes, 0, chunkBuffer, 0, copyLen)
-            }
-
-            writer.write(chunkBuffer, 0, uncompressedChunkLen)
-            totalWritten += uncompressedChunkLen
-
-            val now = System.currentTimeMillis()
-            if (progressListener != null && (now - lastReportTime >= 250 || totalWritten == targetIsoSize)) {
-                lastReportTime = now
-                val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
-                val speed = totalWritten / elapsedSec
-                val eta = if (speed > 0) ((targetIsoSize - totalWritten) / speed).toLong() else null
-                progressListener.onProgress(
-                    bytesProcessed = totalWritten,
-                    totalBytes = targetIsoSize,
-                    speedBytesPerSec = speed,
-                    etaSeconds = eta,
-                    currentFile = writer.currentFileName
+        // 2. Read & decompress wia_raw_data_t array (24 bytes per entry)
+        val rawDataEntries = ArrayList<RawDataEntry>(header.nRawData)
+        if (header.nRawData > 0) {
+            val expectedRawBytes = header.nRawData * 24
+            val compressedRaw = ByteArray(header.rawDataSize)
+            source.readFully(header.rawDataOff, compressedRaw, 0, header.rawDataSize)
+            val rawTable = decompressTable(header, compressedRaw, expectedRawBytes, "wia_raw_data_t")
+            for (i in 0 until header.nRawData) {
+                val base = i * 24
+                rawDataEntries.add(
+                    RawDataEntry(
+                        rawDataOff = BinaryUtils.readU64BE(rawTable, base),
+                        rawDataSize = BinaryUtils.readU64BE(rawTable, base + 8),
+                        groupIndex = BinaryUtils.readU32BE(rawTable, base + 16).toInt(),
+                        nGroups = BinaryUtils.readU32BE(rawTable, base + 20).toInt()
+                    )
                 )
             }
         }
 
-        // Pad remainder up to exact targetIsoSize if needed
-        while (totalWritten < targetIsoSize) {
-            val rem = minOf(chunkSize.toLong(), targetIsoSize - totalWritten).toInt()
-            Arrays.fill(chunkBuffer, 0, rem, 0.toByte())
-            writer.write(chunkBuffer, 0, rem)
-            totalWritten += rem
-        }
-    }
-
-    private fun decompressBlock(
-        codec: Int,
-        compressedData: ByteArray,
-        compressedLen: Int,
-        outputBuffer: ByteArray,
-        expectedLen: Int
-    ) {
-        when (codec) {
-            5 -> { // Zstandard
-                try {
-                    val count = Zstd.decompress(outputBuffer, compressedData)
-                    if (count < 0) {
-                        ByteArrayInputStream(compressedData, 0, compressedLen).use { bis ->
-                            ZstdInputStream(bis).use { zIn -> readFully(zIn, outputBuffer, expectedLen) }
-                        }
-                    }
-                } catch (_: Throwable) {
-                    ByteArrayInputStream(compressedData, 0, compressedLen).use { bis ->
-                        ZstdInputStream(bis).use { zIn -> readFully(zIn, outputBuffer, expectedLen) }
-                    }
-                }
-            }
-            2 -> { // Bzip2
-                ByteArrayInputStream(compressedData, 0, compressedLen).use { bis ->
-                    BZip2CompressorInputStream(bis).use { bzIn -> readFully(bzIn, outputBuffer, expectedLen) }
-                }
-            }
-            3 -> { // LZMA
-                ByteArrayInputStream(compressedData, 0, compressedLen).use { bis ->
-                    LZMAInputStream(bis).use { lzIn -> readFully(lzIn, outputBuffer, expectedLen) }
-                }
-            }
-            4 -> { // LZMA2
-                ByteArrayInputStream(compressedData, 0, compressedLen).use { bis ->
-                    XZInputStream(bis).use { xzIn -> readFully(xzIn, outputBuffer, expectedLen) }
-                }
-            }
-            1 -> { // Purge
-                Arrays.fill(outputBuffer, 0, expectedLen, 0.toByte())
-            }
-            else -> {
-                val copyLen = minOf(compressedLen, expectedLen)
-                System.arraycopy(compressedData, 0, outputBuffer, 0, copyLen)
-            }
-        }
-    }
-
-    private fun readFully(inStream: InputStream, target: ByteArray, length: Int) {
-        var totalRead = 0
-        while (totalRead < length) {
-            val read = inStream.read(target, totalRead, length - totalRead)
-            if (read == -1) break
-            totalRead += read
-        }
-        if (totalRead < length) {
-            Arrays.fill(target, totalRead, length, 0.toByte())
-        }
-    }
-
-    private fun unpackRvzChunk(
-        buffer: ByteArray,
-        packedSize: Int,
-        uncompressedTargetLen: Int,
-        lfg: WiiLfgGenerator
-    ) {
-        val numSectors = uncompressedTargetLen / SECTOR_TOTAL_SIZE
-        if (numSectors <= 0) return
-
-        val tempPayload = ByteArray(SECTOR_DATA_SIZE)
-        for (s in 0 until numSectors) {
-            val sectorOffset = s * SECTOR_TOTAL_SIZE
-            val payloadOffset = sectorOffset + SECTOR_HEADER_SIZE
-
-            if (payloadOffset + SECTOR_DATA_SIZE <= buffer.size) {
-                System.arraycopy(buffer, payloadOffset, tempPayload, 0, SECTOR_DATA_SIZE)
-
-                var isZero = true
-                for (b in tempPayload) {
-                    if (b.toInt() != 0) {
-                        isZero = false
-                        break
-                    }
-                }
-
-                if (!isZero) {
-                    encryptWiiCluster(buffer, sectorOffset, COMMON_KEY_RETAIL)
+        // 3. Read & decompress wia_group_t (8 B) / rvz_group_t (12 B) array
+        val groupEntrySize = if (header.isRvz) 12 else 8
+        val groups = ArrayList<GroupEntry>(header.nGroups)
+        if (header.nGroups > 0) {
+            val expectedGroupBytes = header.nGroups * groupEntrySize
+            val compressedGroups = ByteArray(header.groupSize)
+            source.readFully(header.groupOff, compressedGroups, 0, header.groupSize)
+            val groupTable = decompressTable(header, compressedGroups, expectedGroupBytes, "group_table")
+            for (i in 0 until header.nGroups) {
+                val base = i * groupEntrySize
+                val dataOff = BinaryUtils.readU32BE(groupTable, base) shl 2
+                val rawSizeField = BinaryUtils.readU32BE(groupTable, base + 4)
+                val entry = if (header.isRvz) {
+                    val isCompressed = (rawSizeField and 0x80000000L) != 0L
+                    val storedSize = (rawSizeField and 0x7FFFFFFFL).toInt()
+                    val rvzPackedSize = BinaryUtils.readU32BE(groupTable, base + 8).toInt()
+                    GroupEntry(dataOff, storedSize, isCompressed, rvzPackedSize)
                 } else {
-                    lfg.fillBuffer(buffer, sectorOffset, SECTOR_TOTAL_SIZE)
+                    val isCompressed = header.compressionType != COMPRESSION_NONE
+                    val storedSize = rawSizeField.toInt()
+                    GroupEntry(dataOff, storedSize, isCompressed, 0)
+                }
+                if (entry.storedSize > 0 && entry.dataOff + entry.storedSize.toLong() > source.size) {
+                    throw IOException(
+                        "Group #$i points past EOF (offset=0x${entry.dataOff.toString(16)}, " +
+                            "size=${entry.storedSize}, fileSize=${source.size})"
+                    )
+                }
+                groups.add(entry)
+            }
+        }
+
+        return ParsedArchive(header, partitions, rawDataEntries, groups)
+    }
+
+    private suspend fun streamDiscAsIso(
+        source: SeekableByteSource,
+        archive: ParsedArchive,
+        onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
+    ): Long {
+        val header = archive.header
+        val totalIsoSize = header.isoFileSize
+        val regions = ArrayList<DiscRegion>()
+
+        for (raw in archive.rawDataEntries) {
+            if (raw.rawDataSize > 0L) {
+                regions.add(DiscRegion.Raw(raw.rawDataOff, raw.rawDataOff + raw.rawDataSize, raw))
+            }
+        }
+        for (part in archive.partitions) {
+            if (part.pd0.nSectors > 0L) {
+                val start = part.pd0.firstSector * WiiClusterCrypto.CLUSTER_SIZE.toLong()
+                val end = (part.pd0.firstSector + part.pd0.nSectors) * WiiClusterCrypto.CLUSTER_SIZE.toLong()
+                regions.add(DiscRegion.Partition(start, end, part.partKey, part.pd0))
+            }
+            if (part.pd1.nSectors > 0L) {
+                val start = part.pd1.firstSector * WiiClusterCrypto.CLUSTER_SIZE.toLong()
+                val end = (part.pd1.firstSector + part.pd1.nSectors) * WiiClusterCrypto.CLUSTER_SIZE.toLong()
+                regions.add(DiscRegion.Partition(start, end, part.partKey, part.pd1))
+            }
+        }
+        regions.sortBy { it.startOffset }
+
+        val zeroBuf = ByteArray(262_144)
+        var discPos = 0L
+
+        fun emitZeroGap(targetOffset: Long) {
+            val cappedTarget = minOf(targetOffset, totalIsoSize)
+            while (discPos < cappedTarget) {
+                val step = minOf(zeroBuf.size.toLong(), cappedTarget - discPos).toInt()
+                onChunk(discPos, zeroBuf, step)
+                discPos += step.toLong()
+            }
+        }
+
+        // Ensure first 0x80 bytes always carry dhead[0x80] if first region begins at >= 0x80
+        val firstRegionStart = regions.firstOrNull()?.startOffset ?: totalIsoSize
+        if (firstRegionStart >= WiiDiscHeaderParser.DHEAD_LENGTH.toLong()) {
+            val headLen = minOf(WiiDiscHeaderParser.DHEAD_LENGTH.toLong(), totalIsoSize).toInt()
+            onChunk(0L, header.discHeadBytes, headLen)
+            discPos = headLen.toLong()
+        }
+
+        for (region in regions) {
+            currentCoroutineContext().ensureActive()
+            if (discPos >= totalIsoSize) break
+            if (region.startOffset > discPos) {
+                emitZeroGap(region.startOffset)
+            }
+            if (region.endOffset <= discPos) continue
+
+            when (region) {
+                is DiscRegion.Raw -> {
+                    discPos = streamRawRegion(source, archive, region, discPos, totalIsoSize, onChunk)
+                }
+                is DiscRegion.Partition -> {
+                    discPos = streamPartitionRegion(source, archive, region, discPos, totalIsoSize, onChunk)
                 }
             }
         }
+
+        if (discPos < totalIsoSize) {
+            emitZeroGap(totalIsoSize)
+        }
+        return discPos
+    }
+
+    private suspend fun streamRawRegion(
+        source: SeekableByteSource,
+        archive: ParsedArchive,
+        region: DiscRegion.Raw,
+        startDiscPos: Long,
+        totalIsoSize: Long,
+        onChunk: (Long, ByteArray, Int) -> Unit
+    ): Long {
+        val header = archive.header
+        val entry = region.entry
+        val chunkSize = header.chunkSize
+        var discPos = startDiscPos
+
+        for (g in 0 until entry.nGroups) {
+            currentCoroutineContext().ensureActive()
+            if (discPos >= totalIsoSize) break
+
+            val groupStart = entry.rawDataOff + g.toLong() * chunkSize.toLong()
+            val groupLen = minOf(chunkSize.toLong(), entry.rawDataOff + entry.rawDataSize - groupStart).toInt()
+            if (groupLen <= 0) break
+
+            val groupEnd = groupStart + groupLen.toLong()
+            if (groupEnd <= discPos) continue
+
+            val groupIdx = entry.groupIndex + g
+            if (groupIdx !in archive.groups.indices) {
+                throw IOException("Raw data group index $groupIdx out of bounds (nGroups=${archive.groups.size})")
+            }
+
+            val rawBytes = getRawGroupBytes(
+                source = source,
+                header = header,
+                group = archive.groups[groupIdx],
+                expectedLen = groupLen,
+                discByteOffset = groupStart
+            )
+
+            // Overlay dhead[0x80] if this raw chunk covers disc offset 0x00..0x7F
+            if (groupStart < WiiDiscHeaderParser.DHEAD_LENGTH.toLong()) {
+                val dheadStart = groupStart.toInt()
+                val copyLen = minOf(WiiDiscHeaderParser.DHEAD_LENGTH - dheadStart, groupLen)
+                if (copyLen > 0) {
+                    System.arraycopy(header.discHeadBytes, dheadStart, rawBytes, 0, copyLen)
+                }
+            }
+
+            val skip = (discPos - groupStart).coerceAtLeast(0L).toInt()
+            val writable = minOf(groupLen - skip, (totalIsoSize - discPos).toInt())
+            if (writable > 0) {
+                if (skip == 0) {
+                    onChunk(discPos, rawBytes, writable)
+                } else {
+                    val slice = rawBytes.copyOfRange(skip, skip + writable)
+                    onChunk(discPos, slice, writable)
+                }
+                discPos += writable.toLong()
+            }
+        }
+        return discPos
+    }
+
+    private suspend fun streamPartitionRegion(
+        source: SeekableByteSource,
+        archive: ParsedArchive,
+        region: DiscRegion.Partition,
+        startDiscPos: Long,
+        totalIsoSize: Long,
+        onChunk: (Long, ByteArray, Int) -> Unit
+    ): Long {
+        val header = archive.header
+        val pd = region.pd
+        val sectorsPerGroup = maxOf(1, header.chunkSize / WiiClusterCrypto.CLUSTER_SIZE)
+        var discPos = startDiscPos
+
+        val subgroupPayloads = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.PAYLOAD_SIZE)
+        val encryptedSubgroup = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE)
+        var cachedGroupIdx = -1
+        var cachedGroup: DecodedPartitionGroup? = null
+
+        var sectorInPd = 0L
+        while (sectorInPd < pd.nSectors && discPos < totalIsoSize) {
+            currentCoroutineContext().ensureActive()
+            val subCount = minOf(WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong(), pd.nSectors - sectorInPd).toInt()
+            val subgroupExceptions = ArrayList<WiaHashException>()
+            Arrays.fill(subgroupPayloads, 0, subCount * WiiClusterCrypto.PAYLOAD_SIZE, 0.toByte())
+
+            var subIdx = 0
+            while (subIdx < subCount) {
+                val absSectorInPd = sectorInPd + subIdx.toLong()
+                val relGroupIdx = (absSectorInPd / sectorsPerGroup.toLong()).toInt()
+                val sectorInGroup = (absSectorInPd % sectorsPerGroup.toLong()).toInt()
+                val groupIdx = pd.groupIndex + relGroupIdx
+                if (groupIdx !in archive.groups.indices) {
+                    throw IOException(
+                        "Partition group index $groupIdx out of bounds (nGroups=${archive.groups.size})"
+                    )
+                }
+
+                val groupStartSector = relGroupIdx.toLong() * sectorsPerGroup.toLong()
+                val sectorsInThisGroup = minOf(sectorsPerGroup.toLong(), pd.nSectors - groupStartSector).toInt()
+
+                val decoded = if (cachedGroupIdx == groupIdx && cachedGroup != null) {
+                    cachedGroup!!
+                } else {
+                    val fresh = decodePartitionGroup(
+                        source = source,
+                        header = header,
+                        group = archive.groups[groupIdx],
+                        sectorsInGroup = sectorsInThisGroup,
+                        partitionDataByteOffset = groupStartSector * WiiClusterCrypto.PAYLOAD_SIZE.toLong()
+                    )
+                    cachedGroupIdx = groupIdx
+                    cachedGroup = fresh
+                    fresh
+                }
+
+                val takeSectors = minOf(subCount - subIdx, decoded.sectorCount - sectorInGroup)
+                if (takeSectors <= 0) {
+                    throw IOException("Partition group #$groupIdx yielded 0 sectors at sector $absSectorInPd")
+                }
+
+                System.arraycopy(
+                    decoded.payloads,
+                    sectorInGroup * WiiClusterCrypto.PAYLOAD_SIZE,
+                    subgroupPayloads,
+                    subIdx * WiiClusterCrypto.PAYLOAD_SIZE,
+                    takeSectors * WiiClusterCrypto.PAYLOAD_SIZE
+                )
+
+                val exceptListIdx = if (decoded.exceptionLists.size == 1) {
+                    0
+                } else {
+                    (sectorInGroup / WiiClusterCrypto.SUBGROUP_CLUSTERS).coerceIn(0, decoded.exceptionLists.lastIndex)
+                }
+                if (decoded.exceptionLists.isNotEmpty()) {
+                    if (sectorsPerGroup < WiiClusterCrypto.SUBGROUP_CLUSTERS) {
+                        // Small RVZ chunk (e.g., 128 KiB = 4 sectors): exception offsets are relative to chunk start
+                        for (exc in decoded.exceptionLists[exceptListIdx]) {
+                            subgroupExceptions.add(
+                                WiaHashException(
+                                    offset = exc.offset + subIdx * WiiClusterCrypto.HASH_BLOCK_SIZE,
+                                    hash20 = exc.hash20
+                                )
+                            )
+                        }
+                    } else if (subIdx == 0) {
+                        subgroupExceptions.addAll(decoded.exceptionLists[exceptListIdx])
+                    }
+                }
+
+                subIdx += takeSectors
+            }
+
+            WiiClusterCrypto.buildAndEncryptSubgroup(
+                decryptedPayloads = subgroupPayloads,
+                clusterCount = subCount,
+                partKey = region.partKey,
+                exceptions = subgroupExceptions,
+                outClusters = encryptedSubgroup
+            )
+
+            val subgroupStartDiscOff = (pd.firstSector + sectorInPd) * WiiClusterCrypto.CLUSTER_SIZE.toLong()
+            val subgroupBytes = subCount * WiiClusterCrypto.CLUSTER_SIZE
+            val skip = (discPos - subgroupStartDiscOff).coerceAtLeast(0L).toInt()
+            val writable = minOf(subgroupBytes - skip, (totalIsoSize - discPos).toInt())
+            if (writable > 0) {
+                if (skip == 0) {
+                    onChunk(discPos, encryptedSubgroup, writable)
+                } else {
+                    val slice = encryptedSubgroup.copyOfRange(skip, skip + writable)
+                    onChunk(discPos, slice, writable)
+                }
+                discPos += writable.toLong()
+            }
+
+            sectorInPd += subCount.toLong()
+        }
+
+        return discPos
+    }
+
+    private fun getRawGroupBytes(
+        source: SeekableByteSource,
+        header: WiiDiscHeaderInfo,
+        group: GroupEntry,
+        expectedLen: Int,
+        discByteOffset: Long
+    ): ByteArray {
+        if (group.storedSize == 0) {
+            return ByteArray(expectedLen)
+        }
+        val stored = ByteArray(group.storedSize)
+        source.readFully(group.dataOff, stored, 0, group.storedSize)
+
+        val decompressed = if (group.isCompressed) {
+            val targetDecompLen = if (header.isRvz && group.rvzPackedSize > 0) group.rvzPackedSize else expectedLen
+            decompressBlock(header, stored, targetDecompLen)
+        } else {
+            stored
+        }
+
+        return if (header.isRvz && group.rvzPackedSize > 0) {
+            if (decompressed.size < group.rvzPackedSize) {
+                throw IOException(
+                    "RVZ raw group truncated before unpack: got ${decompressed.size} B, expected rvzPackedSize=${group.rvzPackedSize} B"
+                )
+            }
+            rvzUnpack(
+                packed = decompressed,
+                startOffset = 0,
+                endOffset = group.rvzPackedSize,
+                targetLen = expectedLen,
+                dataOffset = discByteOffset,
+                prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+            )
+        } else {
+            if (decompressed.size < expectedLen) {
+                throw IOException("Raw group underflow: got ${decompressed.size} B, expected $expectedLen B")
+            }
+            if (decompressed.size == expectedLen) decompressed else decompressed.copyOf(expectedLen)
+        }
+    }
+
+    private fun decodePartitionGroup(
+        source: SeekableByteSource,
+        header: WiiDiscHeaderInfo,
+        group: GroupEntry,
+        sectorsInGroup: Int,
+        partitionDataByteOffset: Long
+    ): DecodedPartitionGroup {
+        val expectedPayloadBytes = sectorsInGroup * WiiClusterCrypto.PAYLOAD_SIZE
+        if (group.storedSize == 0) {
+            return DecodedPartitionGroup(
+                payloads = ByteArray(expectedPayloadBytes),
+                sectorCount = sectorsInGroup,
+                exceptionLists = emptyList()
+            )
+        }
+
+        val stored = ByteArray(group.storedSize)
+        source.readFully(group.dataOff, stored, 0, group.storedSize)
+
+        val numExceptLists = if (header.chunkSize < WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE) {
+            1
+        } else {
+            ((sectorsInGroup + WiiClusterCrypto.SUBGROUP_CLUSTERS - 1) / WiiClusterCrypto.SUBGROUP_CLUSTERS).coerceAtLeast(1)
+        }
+
+        // For PURGE compression, exception lists sit uncompressed ahead of PURGE segments
+        if (group.isCompressed && header.compressionType == COMPRESSION_PURGE) {
+            val (lists, afterExcept) = parseExceptionLists(stored, numExceptLists)
+            val dataStart = (afterExcept + 3) and 3.inv()
+            if (dataStart !in 0..stored.size) {
+                throw IOException("PURGE partition exception list out of bounds (dataStart=$dataStart, size=${stored.size})")
+            }
+            val purgeData = stored.copyOfRange(dataStart, stored.size)
+            val payloads = decompressPurge(purgeData, expectedPayloadBytes)
+            return DecodedPartitionGroup(payloads, sectorsInGroup, lists)
+        }
+
+        val fullUnpacked = if (group.isCompressed) {
+            val knownSize = if (header.isRvz && group.rvzPackedSize > 0) group.rvzPackedSize else null
+            decompressBlock(header, stored, knownSize)
+        } else {
+            stored
+        }
+
+        val (lists, afterExcept) = parseExceptionLists(fullUnpacked, numExceptLists)
+        val alignedAfterExcept = (afterExcept + 3) and 3.inv()
+        val expectsUncompressedPadding = !group.isCompressed || header.compressionType == COMPRESSION_NONE
+
+        val dataStart = when {
+            header.isRvz && group.rvzPackedSize > 0 -> {
+                if (expectsUncompressedPadding) alignedAfterExcept else afterExcept
+            }
+            fullUnpacked.size - afterExcept == expectedPayloadBytes -> afterExcept
+            fullUnpacked.size - alignedAfterExcept == expectedPayloadBytes -> alignedAfterExcept
+            expectsUncompressedPadding -> alignedAfterExcept
+            else -> afterExcept
+        }
+
+        if (dataStart !in 0..fullUnpacked.size) {
+            throw IOException(
+                "Invalid partition dataStart=$dataStart after parsing $numExceptLists exception list(s) " +
+                    "(buffer size=${fullUnpacked.size})"
+            )
+        }
+
+        val payloads = if (header.isRvz && group.rvzPackedSize > 0) {
+            val endLimit = group.rvzPackedSize
+            if (endLimit > fullUnpacked.size || dataStart > endLimit) {
+                throw IOException(
+                    "RVZ partition group truncated: buffer=${fullUnpacked.size} B, " +
+                        "dataStart=$dataStart, rvzPackedSize=$endLimit"
+                )
+            }
+            rvzUnpack(
+                packed = fullUnpacked,
+                startOffset = dataStart,
+                endOffset = endLimit,
+                targetLen = expectedPayloadBytes,
+                dataOffset = partitionDataByteOffset,
+                prngAlignment = WiiClusterCrypto.PAYLOAD_SIZE
+            )
+        } else {
+            val avail = fullUnpacked.size - dataStart
+            if (avail < expectedPayloadBytes) {
+                throw IOException(
+                    "Partition group payload truncated: available=$avail B, expected=$expectedPayloadBytes B " +
+                        "(dataStart=$dataStart, sectors=$sectorsInGroup)"
+                )
+            }
+            fullUnpacked.copyOfRange(dataStart, dataStart + expectedPayloadBytes)
+        }
+
+        return DecodedPartitionGroup(payloads, sectorsInGroup, lists)
+    }
+
+    internal fun parseExceptionLists(
+        data: ByteArray,
+        numLists: Int
+    ): Pair<List<List<WiaHashException>>, Int> {
+        var cursor = 0
+        val result = ArrayList<List<WiaHashException>>(numLists)
+        for (listIdx in 0 until numLists) {
+            if (cursor + 2 > data.size) {
+                throw IOException("Truncated wia_except_list_t #$listIdx header at offset $cursor (size=${data.size})")
+            }
+            val nExceptions = BinaryUtils.readU16BE(data, cursor)
+            cursor += 2
+            val neededBytes = nExceptions * 22
+            if (cursor + neededBytes > data.size) {
+                throw IOException(
+                    "Truncated wia_except_list_t #$listIdx ($nExceptions entries need $neededBytes B at $cursor, size=${data.size})"
+                )
+            }
+            val list = ArrayList<WiaHashException>(nExceptions)
+            for (e in 0 until nExceptions) {
+                val off = BinaryUtils.readU16BE(data, cursor)
+                val hash = data.copyOfRange(cursor + 2, cursor + 22)
+                list.add(WiaHashException(off, hash))
+                cursor += 22
+            }
+            result.add(list)
+        }
+        return result to cursor
+    }
+
+    internal fun rvzUnpack(
+        packed: ByteArray,
+        startOffset: Int,
+        endOffset: Int,
+        targetLen: Int,
+        dataOffset: Long,
+        prngAlignment: Int
+    ): ByteArray {
+        val output = ByteArray(targetLen)
+        val lfg = WiiLfgGenerator()
+        var inPos = startOffset
+        var outPos = 0
+        var currentDataOffset = dataOffset
+
+        while (outPos < targetLen) {
+            if (inPos + 4 > endOffset) {
+                throw IOException(
+                    "RVZ packed stream ended prematurely at inPos=$inPos/$endOffset (unpacked $outPos/$targetLen B)"
+                )
+            }
+            val sizeField = BinaryUtils.readU32BE(packed, inPos)
+            inPos += 4
+            val isPrng = (sizeField and 0x80000000L) != 0L
+            val segSize = (sizeField and 0x7FFFFFFFL).toInt()
+            if (segSize <= 0 || outPos + segSize > targetLen) {
+                throw IOException(
+                    "Invalid RVZ packed segment size=$segSize at inPos=$inPos (outPos=$outPos, targetLen=$targetLen)"
+                )
+            }
+
+            if (isPrng) {
+                if (inPos + WiiLfgGenerator.SEED_BYTES > endOffset) {
+                    throw IOException(
+                        "RVZ packed PRNG seed truncated at inPos=$inPos/$endOffset (need ${WiiLfgGenerator.SEED_BYTES} B)"
+                    )
+                }
+                lfg.initializeFromSeedBytes(packed, inPos)
+                inPos += WiiLfgGenerator.SEED_BYTES
+                val alignOff = (currentDataOffset % prngAlignment.toLong()).toInt()
+                lfg.forwardBytes(alignOff)
+                lfg.fillBytes(output, outPos, segSize)
+            } else {
+                if (inPos + segSize > endOffset) {
+                    throw IOException(
+                        "RVZ packed literal segment truncated at inPos=$inPos/$endOffset (need $segSize B)"
+                    )
+                }
+                System.arraycopy(packed, inPos, output, outPos, segSize)
+                inPos += segSize
+            }
+            outPos += segSize
+            currentDataOffset += segSize.toLong()
+        }
+        return output
+    }
+
+    private fun decompressTable(
+        header: WiiDiscHeaderInfo,
+        stored: ByteArray,
+        expectedBytes: Int,
+        tableName: String
+    ): ByteArray {
+        val out = if (header.compressionType == COMPRESSION_NONE || header.compressionType == COMPRESSION_PURGE) {
+            stored
+        } else {
+            decompressBlock(header, stored, expectedBytes)
+        }
+        if (out.size < expectedBytes) {
+            throw IOException("Decompressed $tableName too short (${out.size} B < expected $expectedBytes B)")
+        }
+        return out
+    }
+
+    internal fun decompressBlock(
+        header: WiiDiscHeaderInfo,
+        compressed: ByteArray,
+        expectedSize: Int?
+    ): ByteArray {
+        return when (header.compressionType) {
+            COMPRESSION_NONE -> compressed
+            COMPRESSION_PURGE -> decompressPurge(compressed, expectedSize ?: compressed.size)
+            COMPRESSION_BZIP2 -> {
+                ByteArrayInputStream(compressed).use { bis ->
+                    BZip2CompressorInputStream(bis).use { readAllBytes(it, expectedSize) }
+                }
+            }
+            COMPRESSION_LZMA -> {
+                if (header.comprDataLen < 5) {
+                    throw IOException("Missing 5-byte LZMA properties in wia_disc_t.compr_data")
+                }
+                val propsByte = header.comprData[0]
+                val dictSize = BinaryUtils.readI32LE(header.comprData, 1)
+                ByteArrayInputStream(compressed).use { bis ->
+                    LZMAInputStream(bis, expectedSize?.toLong() ?: -1L, propsByte, dictSize).use {
+                        readAllBytes(it, expectedSize)
+                    }
+                }
+            }
+            COMPRESSION_LZMA2 -> {
+                if (header.comprDataLen < 1) {
+                    throw IOException("Missing LZMA2 dictionary byte in wia_disc_t.compr_data")
+                }
+                val dictProp = header.comprData[0].toInt() and 0xFF
+                val dictSize = decodeLzma2DictSize(dictProp)
+                ByteArrayInputStream(compressed).use { bis ->
+                    LZMA2InputStream(bis, dictSize).use { readAllBytes(it, expectedSize) }
+                }
+            }
+            COMPRESSION_ZSTD -> {
+                if (expectedSize != null && expectedSize > 0) {
+                    try {
+                        val out = ByteArray(expectedSize)
+                        val rc = Zstd.decompressByteArray(out, 0, expectedSize, compressed, 0, compressed.size)
+                        if (!Zstd.isError(rc) && rc.toInt() == expectedSize) {
+                            return out
+                        }
+                    } catch (_: Throwable) {
+                        // Fall through to streaming ZstdInputStream
+                    }
+                }
+                ByteArrayInputStream(compressed).use { bis ->
+                    ZstdInputStream(bis).use { readAllBytes(it, expectedSize) }
+                }
+            }
+            else -> throw IOException("Unsupported RVZ/WIA compression algorithm #${header.compressionType}")
+        }
+    }
+
+    internal fun decompressPurge(compressed: ByteArray, expectedSize: Int): ByteArray {
+        val out = ByteArray(expectedSize)
+        var pos = 0
+        while (pos + 8 <= compressed.size) {
+            val offset = BinaryUtils.readU32BE(compressed, pos).toInt()
+            val length = BinaryUtils.readU32BE(compressed, pos + 4).toInt()
+            pos += 8
+            if (length < 0 || pos + length > compressed.size || offset < 0 || offset + length > expectedSize) {
+                throw IOException(
+                    "Invalid PURGE segment (off=$offset, len=$length, inPos=$pos/${compressed.size}, outLen=$expectedSize)"
+                )
+            }
+            System.arraycopy(compressed, pos, out, offset, length)
+            pos += length
+        }
+        return out
+    }
+
+    private fun decodeLzma2DictSize(prop: Int): Int {
+        if (prop > 40) throw IOException("Invalid LZMA2 dictionary property byte: $prop")
+        if (prop == 40) return 256 * 1024 * 1024
+        return ((2 or (prop and 1)) shl (prop / 2 + 11)).coerceIn(4096, 256 * 1024 * 1024)
+    }
+
+    private fun readAllBytes(input: InputStream, expectedSize: Int?): ByteArray {
+        val baos = ByteArrayOutputStream(expectedSize?.coerceIn(4096, 4 * 1024 * 1024) ?: 65_536)
+        val tmp = ByteArray(32_768)
+        while (true) {
+            val n = input.read(tmp)
+            if (n <= 0) break
+            baos.write(tmp, 0, n)
+        }
+        return baos.toByteArray()
     }
 }

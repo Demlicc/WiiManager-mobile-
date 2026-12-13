@@ -343,12 +343,39 @@ class SplitOutputWriter(
                 (maxPartBytes - currentPartBytes).coerceAtLeast(0L)
             }
             val chunk = minOf(remaining.toLong(), spaceInPart).toInt()
-            currentOut!!.write(buffer, pos, chunk)
+            try {
+                currentOut!!.write(buffer, pos, chunk)
+            } catch (ioe: IOException) {
+                if (isFileTooLargeError(ioe)) {
+                    throw IOException(
+                        "Dateisystem-Limit erreicht (EFBIG / FAT32 max. 4 GiB) bei '$currentFileName' " +
+                            "nach ${BinaryUtils.formatByteSize(currentPartBytes)}. " +
+                            "Bitte FAT32-Splitting (4 GiB) aktivieren oder ein exFAT/NTFS-Laufwerk wählen.",
+                        ioe
+                    )
+                }
+                throw ioe
+            }
             pos += chunk
             remaining -= chunk
             currentPartBytes += chunk.toLong()
             totalBytesWritten += chunk.toLong()
         }
+    }
+
+    private fun isFileTooLargeError(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        while (cur != null) {
+            if (cur is android.system.ErrnoException && cur.errno == android.system.OsConstants.EFBIG) {
+                return true
+            }
+            val msg = cur.message.orEmpty()
+            if (msg.contains("EFBIG", ignoreCase = true) || msg.contains("File too large", ignoreCase = true)) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     fun firstPartDocument(): DocumentFile? = createdParts.firstOrNull()?.file

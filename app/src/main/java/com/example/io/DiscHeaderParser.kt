@@ -71,9 +71,13 @@ object DiscHeaderParser {
 
         val uniqueId = "${rootMountUri}|${primary.uriString}"
 
+        val resolvedGameId = meta.gameId.ifBlank {
+            WiiDiscHeaderParser.generateStableIdFromName(primary.fileName)
+        }
+
         return GameBackup(
             id = uniqueId,
-            gameId = meta.gameId.ifBlank { "??????" },
+            gameId = resolvedGameId,
             internalTitle = meta.internalTitle,
             displayTitle = displayTitle,
             makerCode = meta.makerCode,
@@ -143,7 +147,7 @@ object DiscHeaderParser {
                         }
                         magicBE == BinaryUtils.RVZ_MAGIC_BE || magicBE == BinaryUtils.WIA_MAGIC_BE -> {
                             val fmt = if (magicBE == BinaryUtils.RVZ_MAGIC_BE) DiscFormat.RVZ else DiscFormat.WIA
-                            parseWiaOrRvz(fmt, head, totalSizeBytes, issues)
+                            parseWiaOrRvz(fmt, head, fileName, totalSizeBytes, issues)
                         }
                         magicLE == BinaryUtils.GCZ_MAGIC_LE -> {
                             parseGcz(fis.channel, head, totalSizeBytes, issues)
@@ -215,7 +219,9 @@ object DiscHeaderParser {
         }
 
         if (!discInfo.validMagic) {
-            issues.add("Unrecognized Wii/GameCube disc magic bytes")
+            val foundWii = if (head.size >= 0x1C) String.format("%08X", BinaryUtils.readI32BE(head, 0x18)) else "EOF"
+            val foundGc = if (head.size >= 0x20) String.format("%08X", BinaryUtils.readI32BE(head, 0x1C)) else "EOF"
+            issues.add("Unrecognized Wii/GameCube disc magic bytes (0x18=0x$foundWii, 0x1C=0x$foundGc)")
         }
 
         return ParsedMetadata(
@@ -381,51 +387,52 @@ object DiscHeaderParser {
     private fun parseWiaOrRvz(
         format: DiscFormat,
         head: ByteArray,
+        fileName: String,
         totalSizeBytes: Long,
         issues: MutableList<String>
     ): ParsedMetadata {
-        // wia_file_head_t is 0x48 bytes; wia_disc_t begins at 0x48; iso_header copy at 0x58
-        val discType = if (head.size >= 0x50) BinaryUtils.readI32BE(head, 0x48) else 0
-        val compressionCode = if (head.size >= 0x54) BinaryUtils.readI32BE(head, 0x4C) else -1
-        val compressionName = when (compressionCode) {
-            0 -> "Uncompressed"
-            1 -> "Purge"
-            2 -> "Bzip2"
-            3 -> "LZMA"
-            4 -> "LZMA2"
-            5 -> "Zstandard"
-            else -> "Compressed ($compressionCode)"
+        val parsed = WiiDiscHeaderParser.parseRvzWiaHeader(head, totalSizeBytes, fileName)
+        if (!parsed.isValid) {
+            issues.add(parsed.diagnosticError ?: "Invalid RVZ/WIA container header")
+        } else if (parsed.diagnosticError != null) {
+            issues.add(parsed.diagnosticError)
         }
-        val isoHeaderOffset = 0x58
-        val discInfo = if (head.size >= isoHeaderOffset + 0x60) {
-            parseNintendoDiscHeader(head, isoHeaderOffset)
+
+        val discInfo = if (parsed.discHeadBytes.size >= 0x60) {
+            parseNintendoDiscHeader(parsed.discHeadBytes, 0)
         } else {
             DiscHeaderSlice(ConsoleSystem.UNKNOWN, "", "", "", 0, 0, DiscRegion.UNKNOWN, false)
         }
-        val sys = when (discType) {
+
+        val sys = when (parsed.discType) {
             1 -> ConsoleSystem.GAMECUBE
             2 -> ConsoleSystem.WII
             else -> discInfo.system
         }
-        val virtualSize = when (sys) {
-            ConsoleSystem.GAMECUBE -> BinaryUtils.GC_DISC_SIZE
-            ConsoleSystem.WII -> BinaryUtils.WII_SL_SIZE
-            ConsoleSystem.UNKNOWN -> totalSizeBytes
+        val virtualSize = when {
+            parsed.isoFileSize > 0L -> parsed.isoFileSize
+            sys == ConsoleSystem.GAMECUBE -> BinaryUtils.GC_DISC_SIZE
+            sys == ConsoleSystem.WII -> BinaryUtils.WII_SL_SIZE
+            else -> totalSizeBytes
         }
+        val isDl = sys == ConsoleSystem.WII && virtualSize > BinaryUtils.WII_SL_SIZE
+        val gameId = discInfo.gameId.ifBlank { parsed.gameId }
+        val makerCode = discInfo.makerCode.ifBlank { if (gameId.length >= 6) gameId.substring(4, 6) else "" }
 
         return ParsedMetadata(
             format = format,
             system = sys,
-            gameId = discInfo.gameId,
-            internalTitle = discInfo.title,
-            makerCode = discInfo.makerCode,
-            discNumber = discInfo.discNumber,
-            discVersion = discInfo.discVersion,
-            region = discInfo.region,
+            gameId = gameId,
+            internalTitle = discInfo.title.ifBlank { parsed.internalTitle },
+            makerCode = makerCode,
+            discNumber = parsed.discNumber,
+            discVersion = parsed.discVersion,
+            region = DiscRegion.fromGameId(gameId),
             virtualDiscSizeBytes = virtualSize,
-            isDualLayer = false,
-            compressionLabel = "${format.name} ($compressionName)",
-            headerValid = discInfo.validMagic,
+            isDualLayer = isDl,
+            partitionCount = parsed.nPart,
+            compressionLabel = "${format.name} (${parsed.compressionName})",
+            headerValid = parsed.isValid && (discInfo.validMagic || parsed.wiiMagicValid || parsed.gcMagicValid),
             issues = issues
         )
     }

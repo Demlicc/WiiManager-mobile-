@@ -281,64 +281,222 @@ class BinaryDiscEngineTest {
     }
 
     @Test
-    fun laggedFibonacciGenerator_generatesDeterministicBytes() {
-        val lfg1 = com.example.io.LaggedFibonacciGenerator()
-        val buf1 = ByteArray(1024)
-        lfg1.fillBuffer(buf1, 0, 1024)
+    fun wiiDiscHeaderParser_parsesSpecOffsetsAndStableId() {
+        val buf = ByteArray(0x140)
+        BinaryUtils.writeU32BE(buf, 0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ.toLong())
+        BinaryUtils.writeU32BE(buf, 0x04, 0x01000000L)
+        BinaryUtils.writeU32BE(buf, 0x08, 0x01000000L)
+        BinaryUtils.writeU32BE(buf, 0x0C, 0xDCL) // disc_head_size
+        // isoFileSize at 0x24 (4,699,979,776 B = Wii SL)
+        java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putLong(0x24, BinaryUtils.WII_SL_SIZE)
+        BinaryUtils.writeU32BE(buf, 0x48, 2L) // Wii
+        BinaryUtils.writeU32BE(buf, 0x4C, 5L) // Zstandard
+        BinaryUtils.writeU32BE(buf, 0x54, 0x20000L) // 128 KiB chunk
+        // dhead at 0x58
+        "RWSPA4".toByteArray(Charsets.US_ASCII).copyInto(buf, 0x58)
+        BinaryUtils.writeU32BE(buf, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+        "Mario & Sonic at the Olympic Games".toByteArray(Charsets.UTF_8).copyInto(buf, 0x58 + 0x20)
 
-        val lfg2 = com.example.io.LaggedFibonacciGenerator()
-        val buf2 = ByteArray(1024)
-        lfg2.fillBuffer(buf2, 0, 1024)
+        val info = com.example.io.WiiDiscHeaderParser.parseRvzWiaHeader(buf, buf.size.toLong(), "olympic.rvz")
+        assertTrue(info.isValid)
+        assertTrue(info.isRvz)
+        assertTrue(info.wiiMagicValid)
+        assertEquals(0xDC, info.discHeadSize)
+        assertEquals(BinaryUtils.WII_SL_SIZE, info.isoFileSize)
+        assertEquals("RWSPA4", info.gameId)
+        assertEquals("Mario & Sonic at the Olympic Games", info.internalTitle)
 
-        assertArrayEquals(buf1, buf2)
-        assertFalse(buf1.all { it == 0.toByte() })
+        val stableA = com.example.io.WiiDiscHeaderParser.generateStableIdFromName("custom_backup_a.iso")
+        val stableB = com.example.io.WiiDiscHeaderParser.generateStableIdFromName("custom_backup_b.iso")
+        assertEquals(6, stableA.length)
+        assertTrue(stableA.all { it in 'A'..'Z' || it in '0'..'9' })
+        assertFalse(stableA == "RMCP01")
+        assertFalse(stableA == stableB)
     }
 
     @Test
-    fun wiiSectorCrypto_generatesValidHashTreeAndEncrypts() {
-        val payload = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_DATA_SIZE)
-        for (i in payload.indices) {
-            payload[i] = (i % 256).toByte()
+    fun wiiLfgAndRvzUnpack_reconstructsPrngAndLiteralSegments() {
+        val seed = ByteArray(com.example.io.WiiLfgGenerator.SEED_BYTES) { (it * 7 + 3).toByte() }
+        val lfg = com.example.io.WiiLfgGenerator()
+        lfg.initializeFromSeedBytes(seed)
+        val expectedPrng = ByteArray(128)
+        lfg.fillBytes(expectedPrng, 0, 128)
+
+        val literal = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88.toByte())
+        val packed = ByteArray(4 + literal.size + 4 + seed.size)
+        BinaryUtils.writeU32BE(packed, 0, literal.size.toLong())
+        literal.copyInto(packed, 4)
+        BinaryUtils.writeU32BE(packed, 4 + literal.size, 0x80000000L or 128L)
+        seed.copyInto(packed, 4 + literal.size + 4)
+
+        val unpacked = com.example.io.RvzWiaDecoder.rvzUnpack(
+            packed = packed,
+            startOffset = 0,
+            endOffset = packed.size,
+            targetLen = literal.size + 128,
+            dataOffset = 0L,
+            prngAlignment = 0x8000
+        )
+        assertArrayEquals(literal, unpacked.copyOfRange(0, literal.size))
+        // Note: PRNG segment starts at dataOffset = 8, so verify with forwardBytes(8)
+        val lfgAligned = com.example.io.WiiLfgGenerator()
+        lfgAligned.initializeFromSeedBytes(seed)
+        lfgAligned.forwardBytes(literal.size)
+        val expectedAlignedPrng = ByteArray(128)
+        lfgAligned.fillBytes(expectedAlignedPrng, 0, 128)
+        assertArrayEquals(expectedAlignedPrng, unpacked.copyOfRange(literal.size, literal.size + 128))
+    }
+
+    @Test
+    fun wiiClusterCrypto_hashesFull0x280ForH1AndEncryptsRoundTrip() {
+        val payload = ByteArray(com.example.io.WiiClusterCrypto.PAYLOAD_SIZE) { (it * 13).toByte() }
+        val partKey = ByteArray(16) { (it + 1).toByte() }
+        val outCluster = ByteArray(com.example.io.WiiClusterCrypto.CLUSTER_SIZE)
+
+        val customHash = ByteArray(20) { 0x5A }
+        val exceptions = listOf(com.example.io.WiaHashException(offset = 0x3C0, hash20 = customHash))
+
+        com.example.io.WiiClusterCrypto.buildAndEncryptSubgroup(
+            decryptedPayloads = payload,
+            clusterCount = 1,
+            partKey = partKey,
+            exceptions = exceptions,
+            outClusters = outCluster
+        )
+
+        // Decrypt header with null IV and verify H1[0] == SHA-1(H0[0x000..0x27F]) and exception applied
+        val keySpec = javax.crypto.spec.SecretKeySpec(partKey, "AES")
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keySpec, javax.crypto.spec.IvParameterSpec(ByteArray(16)))
+        val decryptedHeader = cipher.doFinal(outCluster, 0, com.example.io.WiiClusterCrypto.HASH_BLOCK_SIZE)
+
+        val sha1 = java.security.MessageDigest.getInstance("SHA-1")
+        val expectedH1_0 = sha1.digest(decryptedHeader.copyOfRange(0, 0x280))
+        assertArrayEquals(expectedH1_0, decryptedHeader.copyOfRange(0x280, 0x280 + 20))
+        assertArrayEquals(customHash, decryptedHeader.copyOfRange(0x3C0, 0x3C0 + 20))
+
+        // Decrypt payload using encrypted header bytes 0x3D0..0x3DF as IV and verify bit-exact match
+        val payloadIv = javax.crypto.spec.IvParameterSpec(outCluster, 0x3D0, 16)
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, keySpec, payloadIv)
+        val decryptedPayload = cipher.doFinal(outCluster, 0x400, com.example.io.WiiClusterCrypto.PAYLOAD_SIZE)
+        assertArrayEquals(payload, decryptedPayload)
+    }
+
+    @Test
+    fun rvzWiaDecoder_streamsFullIsoSizeWithValidHeaderAndPartition() = kotlinx.coroutines.test.runTest {
+        // Build a valid 4 MiB (0x400000) synthetic uncompressed RVZ archive with:
+        // - dhead[0x80] (GameID RWSPA4 + Wii magic)
+        // - 1 raw data region covering 0x80..0x40000
+        // - 1 Wii partition (pd0 = 1 sector at sector 8 = 0x40000)
+        // - Trailing gap up to 4 MiB (0x400000) -> proves decoder writes full isoFileSize, NOT 2 MiB!
+        val isoFileSize = 4L * 1024L * 1024L // 4 MiB
+        val chunkSize = 0x20000 // 128 KiB
+        val partKey = ByteArray(16) { (it + 0x20).toByte() }
+
+        val rawGroup0 = ByteArray(chunkSize) { 0x33 }
+        val partPayload0 = ByteArray(com.example.io.WiiClusterCrypto.PAYLOAD_SIZE) { 0x44 }
+        // Group 1 (uncompressed partition group): 2-byte n_exceptions=0 + 2-byte 4-byte align pad + 0x7C00 payload
+        val partGroup1 = ByteArray(4 + partPayload0.size)
+        partPayload0.copyInto(partGroup1, 4)
+
+        val baos = java.io.ByteArrayOutputStream()
+        val fileHeadAndDisc = ByteArray(0x48 + 0xDC)
+        baos.write(fileHeadAndDisc) // placeholder, patched below
+
+        fun align4() {
+            while (baos.size() % 4 != 0) baos.write(0)
         }
 
-        val header = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE)
-        com.example.io.WiiSectorCrypto.buildHashHeader(payload, 0, header, 0)
+        // Write group 0 data (raw)
+        align4()
+        val g0Off = baos.size().toLong()
+        baos.write(rawGroup0)
 
-        // Ensure H0 is non-zero
-        assertFalse(header.copyOfRange(0, 620).all { it == 0.toByte() })
+        // Write group 1 data (partition pd0)
+        align4()
+        val g1Off = baos.size().toLong()
+        baos.write(partGroup1)
 
-        // Full sector = header + payload
-        val sector = ByteArray(com.example.io.WiiSectorCrypto.SECTOR_TOTAL_SIZE)
-        System.arraycopy(header, 0, sector, 0, com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE)
-        System.arraycopy(payload, 0, sector, com.example.io.WiiSectorCrypto.SECTOR_HEADER_SIZE, com.example.io.WiiSectorCrypto.SECTOR_DATA_SIZE)
+        // Write wia_part_t (48 bytes)
+        align4()
+        val partOff = baos.size().toLong()
+        val partTable = ByteArray(0x30)
+        partKey.copyInto(partTable, 0)
+        BinaryUtils.writeU32BE(partTable, 16, 8L) // pd0.first_sector = 8 (0x40000)
+        BinaryUtils.writeU32BE(partTable, 20, 1L) // pd0.n_sectors = 1
+        BinaryUtils.writeU32BE(partTable, 24, 1L) // pd0.group_index = 1
+        BinaryUtils.writeU32BE(partTable, 28, 1L) // pd0.n_groups = 1
+        baos.write(partTable)
 
-        com.example.io.WiiSectorCrypto.encryptSectorInPlace(sector, 0, com.example.io.WiiSectorCrypto.COMMON_KEY_RETAIL)
+        // Write wia_raw_data_t (24 bytes)
+        align4()
+        val rawDataOff = baos.size().toLong()
+        val rawTable = ByteArray(24)
+        java.nio.ByteBuffer.wrap(rawTable).order(java.nio.ByteOrder.BIG_ENDIAN).apply {
+            putLong(0, 0x80L)
+            putLong(8, chunkSize.toLong())
+            putInt(16, 0) // group_index = 0
+            putInt(20, 1) // n_groups = 1
+        }
+        baos.write(rawTable)
 
-        // After encryption, bytes should not equal the plain payload
-        assertFalse(sector.copyOfRange(0x400, 0x420).contentEquals(payload.copyOfRange(0, 0x20)))
-    }
+        // Write rvz_group_t (2 entries * 12 bytes = 24 bytes)
+        align4()
+        val groupOff = baos.size().toLong()
+        val groupTable = ByteArray(24)
+        BinaryUtils.writeU32BE(groupTable, 0, g0Off ushr 2)
+        BinaryUtils.writeU32BE(groupTable, 4, rawGroup0.size.toLong()) // MSB 0 = uncompressed
+        BinaryUtils.writeU32BE(groupTable, 8, 0L) // rvz_packed_size = 0
+        BinaryUtils.writeU32BE(groupTable, 12, g1Off ushr 2)
+        BinaryUtils.writeU32BE(groupTable, 16, partGroup1.size.toLong())
+        BinaryUtils.writeU32BE(groupTable, 20, 0L)
+        baos.write(groupTable)
 
-    @Test
-    fun rvzDecoder_decompressBlockHandlesPurgeAndNone() {
-        val purgeBuf = ByteArray(512) { 0xFF.toByte() }
-        com.example.io.RvzDecoder.decompressBlock(
-            codec = com.example.io.RvzDecoder.COMPRESSION_PURGE,
-            compressedData = ByteArray(0),
-            compressedLen = 0,
-            outputBuffer = purgeBuf,
-            expectedLen = 512
-        )
-        assertTrue(purgeBuf.all { it == 0.toByte() })
+        val archiveBytes = baos.toByteArray()
+        val hdr = java.nio.ByteBuffer.wrap(archiveBytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+        hdr.putInt(0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ)
+        hdr.putInt(0x04, 0x01000000)
+        hdr.putInt(0x08, 0x01000000)
+        hdr.putInt(0x0C, 0xDC)
+        hdr.putLong(0x24, isoFileSize)
+        hdr.putLong(0x2C, archiveBytes.size.toLong())
+        hdr.putInt(0x48, 2) // Wii
+        hdr.putInt(0x4C, com.example.io.RvzWiaDecoder.COMPRESSION_NONE)
+        hdr.putInt(0x50, 0)
+        hdr.putInt(0x54, chunkSize)
+        "RWSPA4".toByteArray(Charsets.US_ASCII).copyInto(archiveBytes, 0x58)
+        BinaryUtils.writeU32BE(archiveBytes, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+        "Mario & Sonic Olympic".toByteArray(Charsets.UTF_8).copyInto(archiveBytes, 0x58 + 0x20)
+        hdr.putInt(0xD8, 1) // n_part
+        hdr.putInt(0xDC, 0x30) // part_t_size
+        hdr.putLong(0xE0, partOff)
+        hdr.putInt(0xFC, 1) // n_raw_data
+        hdr.putLong(0x100, rawDataOff)
+        hdr.putInt(0x108, rawTable.size)
+        hdr.putInt(0x10C, 2) // n_groups
+        hdr.putLong(0x110, groupOff)
+        hdr.putInt(0x118, groupTable.size)
 
-        val rawInput = byteArrayOf(1, 2, 3, 4, 5)
-        val rawOutput = ByteArray(5)
-        com.example.io.RvzDecoder.decompressBlock(
-            codec = com.example.io.RvzDecoder.COMPRESSION_NONE,
-            compressedData = rawInput,
-            compressedLen = 5,
-            outputBuffer = rawOutput,
-            expectedLen = 5
-        )
-        assertArrayEquals(rawInput, rawOutput)
+        val outIso = java.io.ByteArrayOutputStream(isoFileSize.toInt())
+        val (parsedHeader, written) = com.example.io.RvzWiaDecoder.streamArchiveToConsumer(
+            source = com.example.io.ByteArrayByteSource(archiveBytes),
+            fallbackFileName = "mario_sonic.rvz"
+        ) { _, bytes, length ->
+            outIso.write(bytes, 0, length)
+        }
+
+        val isoBytes = outIso.toByteArray()
+        assertEquals(isoFileSize, written)
+        assertEquals(isoFileSize.toInt(), isoBytes.size)
+        assertEquals("RWSPA4", parsedHeader.gameId)
+
+        // Verify resulting ISO passes DiscHeaderParser with valid Wii magic at 0x18 and GameID at 0x00..0x05!
+        val parsedIso = DiscHeaderParser.parseNintendoDiscHeader(isoBytes, 0)
+        assertTrue(parsedIso.validMagic)
+        assertEquals(ConsoleSystem.WII, parsedIso.system)
+        assertEquals("RWSPA4", parsedIso.gameId)
+        assertEquals("Mario & Sonic Olympic", parsedIso.title)
+        assertEquals(0x33.toByte(), isoBytes[0x80])
     }
 }

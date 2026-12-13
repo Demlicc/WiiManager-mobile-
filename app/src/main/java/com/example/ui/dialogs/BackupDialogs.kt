@@ -345,20 +345,28 @@ fun ConvertBackupDialog(
         }
     }
 
-    var selectedFormat by remember { mutableStateOf(availableTargets.first()) }
-    var splitPreset by remember { mutableStateOf(settings.defaultSplitPreset) }
-    var customMbText by remember { mutableStateOf(settings.customSplitSizeMb.toString()) }
-    var scrubEmpty by remember { mutableStateOf(settings.scrubEmptyBlocksOnWbfs) }
-    var scrubUpdate by remember { mutableStateOf(settings.scrubUpdatePartitions) }
-    var wbfsShift by remember { mutableIntStateOf(settings.wbfsSectorShift) }
+    var selectedFormat by remember(backup.id, availableTargets) { mutableStateOf(availableTargets.first()) }
+    var splitPreset by remember(backup.id, settings.defaultSplitPreset) { mutableStateOf(settings.defaultSplitPreset) }
+    var customMbText by remember(backup.id, settings.customSplitSizeMb) { mutableStateOf(settings.customSplitSizeMb.toString()) }
+    var scrubEmpty by remember(backup.id, settings.scrubEmptyBlocksOnWbfs) { mutableStateOf(settings.scrubEmptyBlocksOnWbfs) }
+    var scrubUpdate by remember(backup.id, settings.scrubUpdatePartitions) { mutableStateOf(settings.scrubUpdatePartitions) }
+    var wbfsShift by remember(backup.id, settings.wbfsSectorShift) { mutableIntStateOf(settings.wbfsSectorShift) }
 
-    var destUri by remember { mutableStateOf(Uri.parse(settings.targetDriveUri ?: backup.rootMountUriString)) }
-    var destName by remember {
+    var destUri by remember(backup.id, settings.targetDriveUri) {
+        mutableStateOf(Uri.parse(settings.targetDriveUri ?: backup.rootMountUriString))
+    }
+    var destName by remember(backup.id, settings.targetDriveName) {
         mutableStateOf(settings.targetDriveName ?: "Same Mounted Root")
     }
 
-    val needsNative = (!backup.format.supportsPureKotlinConversion || !selectedFormat.supportsPureKotlinConversion) &&
-        !NativeDiscCodec.isAvailable
+    val isSupportedPureKotlin = when {
+        backup.format == DiscFormat.ISO && (selectedFormat == DiscFormat.WBFS || selectedFormat == DiscFormat.CISO) -> true
+        backup.format == DiscFormat.WBFS && selectedFormat == DiscFormat.ISO -> true
+        backup.format == DiscFormat.CISO && (selectedFormat == DiscFormat.ISO || selectedFormat == DiscFormat.WBFS) -> true
+        (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && selectedFormat == DiscFormat.ISO -> true
+        else -> false
+    }
+    val needsNative = !isSupportedPureKotlin && !NativeDiscCodec.isAvailable
 
     val folderPreview = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
     val filePreview = "${Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)}.${selectedFormat.extension}"
