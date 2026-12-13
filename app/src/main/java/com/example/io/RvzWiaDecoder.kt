@@ -260,10 +260,18 @@ object RvzWiaDecoder {
             val rawTable = decompressTable(header, compressedRaw, expectedRawBytes, "wia_raw_data_t")
             for (i in 0 until header.nRawData) {
                 val base = i * 24
+                val rawOff = BinaryUtils.readU64BE(rawTable, base)
+                val rawSize = BinaryUtils.readU64BE(rawTable, base + 8)
+                // Dolphin WiaAndRvz.md spec: the first wia_raw_data_t entry has raw_data_off = 0x80
+                // and raw_data_size = 0x4FF80 (or isoSize - 0x80 on GC), while its groups actually
+                // span from 0x00000 for 0x50000 bytes. Align raw_data_off down to 0x8000 and add
+                // the alignment delta to raw_data_size.
+                val alignedOff = rawOff and (WiiClusterCrypto.CLUSTER_SIZE.toLong() - 1L).inv()
+                val alignedSize = rawSize + (rawOff - alignedOff)
                 rawDataEntries.add(
                     RawDataEntry(
-                        rawDataOff = BinaryUtils.readU64BE(rawTable, base),
-                        rawDataSize = BinaryUtils.readU64BE(rawTable, base + 8),
+                        rawDataOff = alignedOff,
+                        rawDataSize = alignedSize,
                         groupIndex = BinaryUtils.readU32BE(rawTable, base + 16).toInt(),
                         nGroups = BinaryUtils.readU32BE(rawTable, base + 20).toInt()
                     )
@@ -479,8 +487,9 @@ object RvzWiaDecoder {
                 val groupStartSector = relGroupIdx.toLong() * sectorsPerGroup.toLong()
                 val sectorsInThisGroup = minOf(sectorsPerGroup.toLong(), pd.nSectors - groupStartSector).toInt()
 
-                val decoded = if (cachedGroupIdx == groupIdx && cachedGroup != null) {
-                    cachedGroup!!
+                val existingCached = cachedGroup
+                val decoded = if (cachedGroupIdx == groupIdx && existingCached != null) {
+                    existingCached
                 } else {
                     val fresh = decodePartitionGroup(
                         source = source,
@@ -588,7 +597,7 @@ object RvzWiaDecoder {
             rvzUnpack(
                 packed = decompressed,
                 startOffset = 0,
-                endOffset = group.rvzPackedSize,
+                endOffset = decompressed.size,
                 targetLen = expectedLen,
                 dataOffset = discByteOffset,
                 prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
@@ -620,11 +629,12 @@ object RvzWiaDecoder {
         val stored = ByteArray(group.storedSize)
         source.readFully(group.dataOff, stored, 0, group.storedSize)
 
-        val numExceptLists = if (header.chunkSize < WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE) {
-            1
-        } else {
-            ((sectorsInGroup + WiiClusterCrypto.SUBGROUP_CLUSTERS - 1) / WiiClusterCrypto.SUBGROUP_CLUSTERS).coerceAtLeast(1)
-        }
+        // Dolphin WiaAndRvz.md spec: chunk_size / 0x200000 exception lists per group (even on
+        // the trailing group of a partition), or 1 when chunk_size < 0x200000 (RVZ small chunks).
+        val numExceptLists = maxOf(
+            1,
+            header.chunkSize / (WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE)
+        )
 
         // For PURGE compression, exception lists sit uncompressed ahead of PURGE segments
         if (group.isCompressed && header.compressionType == COMPRESSION_PURGE) {
@@ -647,15 +657,19 @@ object RvzWiaDecoder {
 
         val (lists, afterExcept) = parseExceptionLists(fullUnpacked, numExceptLists)
         val alignedAfterExcept = (afterExcept + 3) and 3.inv()
-        val expectsUncompressedPadding = !group.isCompressed || header.compressionType == COMPRESSION_NONE
+        // Per Dolphin WiaAndRvz.md: 4-byte alignment padding after wia_except_list_t is ONLY
+        // written for NONE and PURGE compression methods, not for ZSTD/LZMA/LZMA2/BZIP2
+        // (even when an individual RVZ chunk falls back to uncompressed storage).
+        val expectsHeaderMethodPadding =
+            header.compressionType == COMPRESSION_NONE || header.compressionType == COMPRESSION_PURGE
 
         val dataStart = when {
             header.isRvz && group.rvzPackedSize > 0 -> {
-                if (expectsUncompressedPadding) alignedAfterExcept else afterExcept
+                if (expectsHeaderMethodPadding) alignedAfterExcept else afterExcept
             }
             fullUnpacked.size - afterExcept == expectedPayloadBytes -> afterExcept
             fullUnpacked.size - alignedAfterExcept == expectedPayloadBytes -> alignedAfterExcept
-            expectsUncompressedPadding -> alignedAfterExcept
+            expectsHeaderMethodPadding -> alignedAfterExcept
             else -> afterExcept
         }
 
@@ -667,11 +681,11 @@ object RvzWiaDecoder {
         }
 
         val payloads = if (header.isRvz && group.rvzPackedSize > 0) {
-            val endLimit = group.rvzPackedSize
-            if (endLimit > fullUnpacked.size || dataStart > endLimit) {
+            val endLimit = fullUnpacked.size
+            if (dataStart > endLimit) {
                 throw IOException(
                     "RVZ partition group truncated: buffer=${fullUnpacked.size} B, " +
-                        "dataStart=$dataStart, rvzPackedSize=$endLimit"
+                        "dataStart=$dataStart, rvzPackedSize=${group.rvzPackedSize}"
                 )
             }
             rvzUnpack(
@@ -835,11 +849,18 @@ object RvzWiaDecoder {
                 }
             }
             COMPRESSION_ZSTD -> {
-                if (expectedSize != null && expectedSize > 0) {
+                val frameContentSize = try {
+                    val fcs = Zstd.getFrameContentSize(compressed)
+                    if (fcs > 0L && fcs <= 64L * 1024L * 1024L) fcs.toInt() else null
+                } catch (_: Throwable) {
+                    null
+                }
+                val directSize = frameContentSize ?: expectedSize
+                if (directSize != null && directSize > 0) {
                     try {
-                        val out = ByteArray(expectedSize)
-                        val rc = Zstd.decompressByteArray(out, 0, expectedSize, compressed, 0, compressed.size)
-                        if (!Zstd.isError(rc) && rc.toInt() == expectedSize) {
+                        val out = ByteArray(directSize)
+                        val rc = Zstd.decompressByteArray(out, 0, directSize, compressed, 0, compressed.size)
+                        if (!Zstd.isError(rc) && rc.toInt() == directSize) {
                             return out
                         }
                     } catch (_: Throwable) {
@@ -847,7 +868,7 @@ object RvzWiaDecoder {
                     }
                 }
                 ByteArrayInputStream(compressed).use { bis ->
-                    ZstdInputStream(bis).use { readAllBytes(it, expectedSize) }
+                    ZstdInputStream(bis).use { readAllBytes(it, directSize) }
                 }
             }
             else -> throw IOException("Unsupported RVZ/WIA compression algorithm #${header.compressionType}")

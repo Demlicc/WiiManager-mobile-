@@ -435,7 +435,7 @@ class BinaryDiscEngineTest {
         val rawTable = ByteArray(24)
         java.nio.ByteBuffer.wrap(rawTable).order(java.nio.ByteOrder.BIG_ENDIAN).apply {
             putLong(0, 0x80L)
-            putLong(8, chunkSize.toLong())
+            putLong(8, (chunkSize - 0x80).toLong())
             putInt(16, 0) // group_index = 0
             putInt(20, 1) // n_groups = 1
         }
@@ -498,5 +498,113 @@ class BinaryDiscEngineTest {
         assertEquals("RWSPA4", parsedIso.gameId)
         assertEquals("Mario & Sonic Olympic", parsedIso.title)
         assertEquals(0x33.toByte(), isoBytes[0x80])
+    }
+
+    @Test
+    fun rvzWiaDecoder_zstdAndRvzPacked_firstRawRegion0x80To0x50000_exact64KiBThirdGroup() = kotlinx.coroutines.test.runTest {
+        // Reproduces Dolphin RVZ with chunk_size = 128 KiB (0x20000) and first wia_raw_data_t
+        // having raw_data_off = 0x80, raw_data_size = 0x4FF80 (actual span = 0x50000 across 3 groups:
+        // Group 0 = 128 KiB, Group 1 = 128 KiB, Group 2 = 64 KiB = 65536 B).
+        val isoFileSize = 0x50000L
+        val chunkSize = 0x20000 // 128 KiB
+        val seed = ByteArray(com.example.io.WiiLfgGenerator.SEED_BYTES) { (it * 5 + 3).toByte() }
+
+        fun makePackedPrngAndTail(totalBytes: Int, tailLiteralBytes: Int): ByteArray {
+            val prngLen = totalBytes - tailLiteralBytes
+            val packed = ByteArray(4 + seed.size + 4 + tailLiteralBytes)
+            BinaryUtils.writeU32BE(packed, 0, 0x80000000L or prngLen.toLong())
+            seed.copyInto(packed, 4)
+            BinaryUtils.writeU32BE(packed, 4 + seed.size, tailLiteralBytes.toLong())
+            for (i in 0 until tailLiteralBytes) {
+                packed[4 + seed.size + 4 + i] = ((i xor 0x5A) and 0xFF).toByte()
+            }
+            return packed
+        }
+
+        val g0Packed = makePackedPrngAndTail(chunkSize, 1024)
+        val g1Packed = makePackedPrngAndTail(chunkSize, 1024)
+        // Group 2 has 64512 B PRNG + 1024 B literal = 65536 B (exact match for 0x40000..0x50000!)
+        val g2Packed = makePackedPrngAndTail(65536, 1024)
+
+        val g0Zstd = com.github.luben.zstd.Zstd.compress(g0Packed)
+        val g1Zstd = com.github.luben.zstd.Zstd.compress(g1Packed)
+        val g2Zstd = com.github.luben.zstd.Zstd.compress(g2Packed)
+
+        val baos = java.io.ByteArrayOutputStream()
+        baos.write(ByteArray(0x48 + 0xDC))
+        fun align4() { while (baos.size() % 4 != 0) baos.write(0) }
+
+        align4(); val g0Off = baos.size().toLong(); baos.write(g0Zstd)
+        align4(); val g1Off = baos.size().toLong(); baos.write(g1Zstd)
+        align4(); val g2Off = baos.size().toLong(); baos.write(g2Zstd)
+
+        // wia_raw_data_t (compressed with Zstd)
+        val rawTableUncomp = ByteArray(24)
+        java.nio.ByteBuffer.wrap(rawTableUncomp).order(java.nio.ByteOrder.BIG_ENDIAN).apply {
+            putLong(0, 0x80L)
+            putLong(8, 0x4FF80L)
+            putInt(16, 0)
+            putInt(20, 3)
+        }
+        val rawTableZstd = com.github.luben.zstd.Zstd.compress(rawTableUncomp)
+        align4(); val rawOff = baos.size().toLong(); baos.write(rawTableZstd)
+
+        // rvz_group_t (3 entries * 12 bytes = 36 bytes, compressed with Zstd)
+        val groupTableUncomp = ByteArray(36)
+        fun putGroup(idx: Int, off: Long, compSize: Int, packedSize: Int) {
+            val base = idx * 12
+            BinaryUtils.writeU32BE(groupTableUncomp, base, off ushr 2)
+            BinaryUtils.writeU32BE(groupTableUncomp, base + 4, 0x80000000L or compSize.toLong())
+            BinaryUtils.writeU32BE(groupTableUncomp, base + 8, packedSize.toLong())
+        }
+        putGroup(0, g0Off, g0Zstd.size, g0Packed.size)
+        putGroup(1, g1Off, g1Zstd.size, g1Packed.size)
+        putGroup(2, g2Off, g2Zstd.size, g2Packed.size)
+        val groupTableZstd = com.github.luben.zstd.Zstd.compress(groupTableUncomp)
+        align4(); val groupOff = baos.size().toLong(); baos.write(groupTableZstd)
+
+        val archiveBytes = baos.toByteArray()
+        val hdr = java.nio.ByteBuffer.wrap(archiveBytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+        hdr.putInt(0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ)
+        hdr.putInt(0x04, 0x01000000)
+        hdr.putInt(0x08, 0x01000000)
+        hdr.putInt(0x0C, 0xDC)
+        hdr.putLong(0x24, isoFileSize)
+        hdr.putLong(0x2C, archiveBytes.size.toLong())
+        hdr.putInt(0x48, 2) // Wii
+        hdr.putInt(0x4C, com.example.io.RvzWiaDecoder.COMPRESSION_ZSTD)
+        hdr.putInt(0x50, 5)
+        hdr.putInt(0x54, chunkSize)
+        "RWSP8P".toByteArray(Charsets.US_ASCII).copyInto(archiveBytes, 0x58)
+        BinaryUtils.writeU32BE(archiveBytes, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+        "MARIO & SONIC AT THE OLYMPIC GAMES".toByteArray(Charsets.UTF_8).copyInto(archiveBytes, 0x58 + 0x20)
+        hdr.putInt(0xD8, 0) // n_part
+        hdr.putInt(0xDC, 0x30)
+        hdr.putLong(0xE0, 0L)
+        hdr.putInt(0xFC, 1) // n_raw_data
+        hdr.putLong(0x100, rawOff)
+        hdr.putInt(0x108, rawTableZstd.size)
+        hdr.putInt(0x10C, 3) // n_groups
+        hdr.putLong(0x110, groupOff)
+        hdr.putInt(0x118, groupTableZstd.size)
+
+        val outIso = java.io.ByteArrayOutputStream(isoFileSize.toInt())
+        val (parsedHeader, written) = com.example.io.RvzWiaDecoder.streamArchiveToConsumer(
+            source = com.example.io.ByteArrayByteSource(archiveBytes),
+            fallbackFileName = "RWSP8P.rvz"
+        ) { _, bytes, length ->
+            outIso.write(bytes, 0, length)
+        }
+
+        val isoBytes = outIso.toByteArray()
+        assertEquals(isoFileSize, written)
+        assertEquals(isoFileSize.toInt(), isoBytes.size)
+        assertEquals("RWSP8P", parsedHeader.gameId)
+        val parsedIso = DiscHeaderParser.parseNintendoDiscHeader(isoBytes, 0)
+        assertTrue(parsedIso.validMagic)
+        assertEquals("RWSP8P", parsedIso.gameId)
+        // Verify tail literal bytes of Group 2 landed at exact offset 0x4FC00..0x4FFFF
+        assertEquals((0 xor 0x5A).toByte(), isoBytes[0x4FC00])
+        assertEquals((1023 xor 0x5A).toByte(), isoBytes[0x4FFFF])
     }
 }
