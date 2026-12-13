@@ -141,6 +141,7 @@ object RvzWiaDecoder {
         var checkedSubgroups: Int = 0,
         var matchedSubgroups: Int = 0,
         var mismatchedSubgroups: Int = 0,
+        var scrubbedZeroH3Skipped: Int = 0,
         var firstMismatchDetail: String? = null
     )
 
@@ -190,7 +191,13 @@ object RvzWiaDecoder {
 
                 try {
                     val reporter = ThrottledProgressReporter(archive.header.isoFileSize, progressListener)
-                    val written = streamDiscAsIso(source, archive) { _, bytes, length ->
+                    val h3Stats = H3VerificationStats()
+                    val written = streamDiscAsIso(
+                        source = source,
+                        archive = archive,
+                        h3Stats = h3Stats,
+                        strictH3Check = true
+                    ) { _, bytes, length ->
                         writer.write(bytes, 0, length)
                         reporter.update(writer.totalBytesWritten, writer.currentFileName)
                     }
@@ -274,6 +281,7 @@ object RvzWiaDecoder {
                         source = source,
                         archive = archive,
                         h3Stats = h3Stats,
+                        strictH3Check = true,
                         onChunk = emitChunk
                     )
                 }
@@ -288,10 +296,18 @@ object RvzWiaDecoder {
     suspend fun streamArchiveToConsumer(
         source: SeekableByteSource,
         fallbackFileName: String = "",
+        strictH3Check: Boolean = true,
         onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
     ): Pair<WiiDiscHeaderInfo, Long> {
         val archive = readAndVerifyArchive(source, fallbackFileName)
-        val written = streamDiscAsIso(source, archive, h3Stats = null, onChunk = onChunk)
+        val h3Stats = H3VerificationStats()
+        val written = streamDiscAsIso(
+            source = source,
+            archive = archive,
+            h3Stats = h3Stats,
+            strictH3Check = strictH3Check,
+            onChunk = onChunk
+        )
         return archive.header to written
     }
 
@@ -318,6 +334,7 @@ object RvzWiaDecoder {
                     source = source,
                     archive = archive,
                     h3Stats = h3Stats,
+                    strictH3Check = true,
                     onChunk = emitChunk
                 )
             },
@@ -462,6 +479,7 @@ object RvzWiaDecoder {
         source: SeekableByteSource,
         archive: ParsedArchive,
         h3Stats: H3VerificationStats? = null,
+        strictH3Check: Boolean = true,
         onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
     ): Long {
         val header = archive.header
@@ -678,6 +696,7 @@ object RvzWiaDecoder {
                         effectivePartKey = effectiveKey,
                         capturedMeta = matchedMeta,
                         h3Stats = h3Stats,
+                        strictH3Check = strictH3Check,
                         startDiscPos = discPos,
                         totalIsoSize = totalIsoSize,
                         onChunk = wrappedOnChunk
@@ -763,6 +782,7 @@ object RvzWiaDecoder {
         effectivePartKey: ByteArray,
         capturedMeta: CapturedPartitionMeta?,
         h3Stats: H3VerificationStats?,
+        strictH3Check: Boolean,
         startDiscPos: Long,
         totalIsoSize: Long,
         onChunk: (Long, ByteArray, Int) -> Unit
@@ -815,6 +835,7 @@ object RvzWiaDecoder {
             Arrays.fill(subgroupPayloads, 0, subCount * WiiClusterCrypto.PAYLOAD_SIZE, 0.toByte())
 
             var anySectorCovered = false
+            var anyGroupNonEmpty = false
             var subIdx = 0
             while (subIdx < subCount) {
                 val absSector = subgroupStartAbsSector + subIdx.toLong()
@@ -838,6 +859,9 @@ object RvzWiaDecoder {
                     throw IOException(
                         "Partition group index $groupIdx out of bounds (nGroups=${archive.groups.size})"
                     )
+                }
+                if (archive.groups[groupIdx].storedSize > 0) {
+                    anyGroupNonEmpty = true
                 }
 
                 val groupStartInPd = relGroupIdx.toLong() * sectorsPerGroup.toLong()
@@ -935,7 +959,8 @@ object RvzWiaDecoder {
                     outH2Table = subgroupH2Buf
                 )
 
-                // Real-time H3 consistency check: SHA-1(H2) must equal the 20-byte entry in H3[subgroupIdx]
+                // Strict real-time H2-vs-H3 self-test: SHA-1(H2[0x340..0x3DF]) MUST equal H3[subgroupIdx].
+                // Aborts conversion immediately with a clear error message if any active or boot subgroup fails.
                 if (h3Stats != null && h3Table != null && subgroupH2Buf != null && sha1ForH3 != null) {
                     val subgroupIdx = ((subgroupStartAbsSector - partDataStartSector) /
                         WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()).toInt()
@@ -958,14 +983,27 @@ object RvzWiaDecoder {
                                     break
                                 }
                             }
-                            h3Stats.checkedSubgroups++
                             if (matches) {
+                                h3Stats.checkedSubgroups++
                                 h3Stats.matchedSubgroups++
+                            } else if (!anyGroupNonEmpty && subgroupIdx > 0) {
+                                // Scrubbed-origin RVZ: unused all-zero padding subgroup after Cluster 0
+                                h3Stats.scrubbedZeroH3Skipped++
                             } else {
+                                val firstClusterIdx = subgroupIdx * WiiClusterCrypto.SUBGROUP_CLUSTERS
+                                val actualHex = actualH3.take(6).joinToString("") { "%02X".format(it) }
+                                val expectedHex = h3Table.copyOfRange(h3EntryOff, h3EntryOff + 6)
+                                    .joinToString("") { "%02X".format(it) }
+                                val detail = "H2/H3 Mismatch in Cluster $firstClusterIdx " +
+                                    "(Subgroup #$subgroupIdx, Part@0x${capturedMeta.partOff.toString(16)}: " +
+                                    "SHA1(H2)=$actualHex.. != H3=$expectedHex..)"
+                                h3Stats.checkedSubgroups++
                                 h3Stats.mismatchedSubgroups++
                                 if (h3Stats.firstMismatchDetail == null) {
-                                    h3Stats.firstMismatchDetail =
-                                        "Part@0x${capturedMeta.partOff.toString(16)} subgroup #$subgroupIdx"
+                                    h3Stats.firstMismatchDetail = detail
+                                }
+                                if (strictH3Check) {
+                                    throw IOException(detail)
                                 }
                             }
                         }

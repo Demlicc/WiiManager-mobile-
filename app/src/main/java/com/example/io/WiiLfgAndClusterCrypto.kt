@@ -95,8 +95,9 @@ data class WiaHashException(
 )
 
 /**
- * Reconstructs Wii 64-cluster H2 subgroups (H0, H1 over full 0x280 bytes, H2 over 0xA0 bytes),
- * applies `wia_except_list_t` overrides, and encrypts each 0x8000-byte cluster with AES-128-CBC.
+ * Reconstructs Wii 64-cluster H2 subgroups (H0 over 0x400 payload blocks, H1 over 0x26C = 620 B
+ * H0 hashes excluding the 20-byte zero pad, H2 over 0xA0 B H1 tables), applies `wia_except_list_t`
+ * overrides, and encrypts each 0x8000-byte cluster with AES-128-CBC.
  */
 object WiiClusterCrypto {
     const val CLUSTER_SIZE = 0x8000       // 32,768 bytes
@@ -104,7 +105,7 @@ object WiiClusterCrypto {
     const val PAYLOAD_SIZE = 0x7C00       // 31,744 bytes (31 * 0x400)
     const val DATA_BLOCK_SIZE = 0x0400    // 1,024 bytes
     const val H0_BLOCKS = 31
-    const val H0_REGION_SIZE = 0x0280     // 640 bytes (0x000..0x27F: 31*20 + 20 zero pad)
+    const val H0_HASH_SIZE = 0x026C       // 620 bytes (0x000..0x26B: 31*20 H0 hashes; 0x26C..0x27F is 20 B zero pad, EXCLUDED from H1!)
     const val H1_OFFSET = 0x0280
     const val H1_REGION_SIZE = 0x00A0     // 160 bytes (8 * 20; 0x320..0x33F is 32-byte zero pad)
     const val H2_OFFSET = 0x0340
@@ -153,9 +154,9 @@ object WiiClusterCrypto {
      * Builds full H0/H1/H2 hash blocks for up to 64 clusters in a Wii subgroup, applies all
      * `exceptions`, and encrypts every cluster in place inside `outClusters` (`clusterCount * 0x8000`):
      * - H0: 31 * SHA-1 over 0x400 payload at 0x000..0x26B, padding 0x26C..0x27F = 0x00.
-     * - H1: 8 * SHA-1 over full 0x280 bytes (0x000..0x27F) of the 8 clusters per sub-cluster at 0x280..0x31F,
-     *       padding 0x320..0x33F = 0x00.
-     * - H2: 8 * SHA-1 over full 0xA0 bytes (0x280..0x31F) of the 8 sub-clusters at 0x340..0x3DF,
+     * - H1: 8 * SHA-1 over 0x26C bytes (0x000..0x26B, excluding the 20-byte zero pad) of the
+     *       8 clusters per sub-cluster at 0x280..0x31F, padding 0x320..0x33F = 0x00.
+     * - H2: 8 * SHA-1 over 0xA0 bytes (0x280..0x31F) of the 8 sub-clusters at 0x340..0x3DF,
      *       padding 0x3E0..0x3FF = 0x00.
      * - Exceptions (`wia_except_list_t`) applied to exact hash offsets before AES-128-CBC encryption.
      * - AES-128-CBC with `partKey`: hash block 0x000..0x3FF with null IV, payload 0x400..0x7FFF with
@@ -190,7 +191,7 @@ object WiiClusterCrypto {
             }
         }
 
-        // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over full 0x280 bytes (0x000..0x27F)
+        // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over 0x26C bytes (0x000..0x26B, excluding 0x26C..0x27F pad)
         val h1Tables = Array(8) { ByteArray(H1_REGION_SIZE) }
         for (g in 0 until 8) {
             val table = h1Tables[g]
@@ -198,7 +199,7 @@ object WiiClusterCrypto {
                 val c = g * 8 + j
                 if (c < count) {
                     sha1.reset()
-                    sha1.update(outClusters, c * CLUSTER_SIZE, H0_REGION_SIZE)
+                    sha1.update(outClusters, c * CLUSTER_SIZE, H0_HASH_SIZE)
                     val h1 = sha1.digest()
                     System.arraycopy(h1, 0, table, j * 20, 20)
                 }
@@ -299,9 +300,9 @@ object WiiClusterCrypto {
                 if (outDecryptedHeader[b * 20 + k] != expected[k]) return false
             }
         }
-        // Verify H1[clusterIndexInSubgroup % 8] == SHA-1(0x000..0x27F)
+        // Verify H1[clusterIndexInSubgroup % 8] == SHA-1(0x000..0x26B) (exact 620 B, excluding 0x26C..0x27F pad)
         sha1.reset()
-        sha1.update(outDecryptedHeader, 0, H0_REGION_SIZE)
+        sha1.update(outDecryptedHeader, 0, H0_HASH_SIZE)
         val expectedH1 = sha1.digest()
         val h1Slot = (clusterIndexInSubgroup and 7) * 20
         for (k in 0 until 20) {
