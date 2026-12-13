@@ -106,15 +106,60 @@ object WiiClusterCrypto {
     const val H0_BLOCKS = 31
     const val H0_REGION_SIZE = 0x0280     // 640 bytes (0x000..0x27F: 31*20 + 20 zero pad)
     const val H1_OFFSET = 0x0280
-    const val H1_REGION_SIZE = 0x00A0     // 160 bytes (8 * 20)
+    const val H1_REGION_SIZE = 0x00A0     // 160 bytes (8 * 20; 0x320..0x33F is 32-byte zero pad)
     const val H2_OFFSET = 0x0340
-    const val H2_REGION_SIZE = 0x00A0     // 160 bytes (8 * 20)
+    const val H2_REGION_SIZE = 0x00A0     // 160 bytes (8 * 20; 0x3E0..0x3FF is 32-byte zero pad)
     const val PAYLOAD_IV_OFFSET = 0x03D0  // 16 bytes inside encrypted hash header
     const val SUBGROUP_CLUSTERS = 64
 
+    // Retail Wii Common Key (index 0) and Korean Common Key (index 1)
+    private val WII_COMMON_KEY = byteArrayOf(
+        0xEB.toByte(), 0xE4.toByte(), 0x2A.toByte(), 0x22.toByte(),
+        0x5E.toByte(), 0x85.toByte(), 0x93.toByte(), 0xE4.toByte(),
+        0x48.toByte(), 0xD9.toByte(), 0xC5.toByte(), 0x45.toByte(),
+        0x73.toByte(), 0x81.toByte(), 0xAA.toByte(), 0xF7.toByte()
+    )
+    private val WII_KOREAN_KEY = byteArrayOf(
+        0x63.toByte(), 0xB8.toByte(), 0x2B.toByte(), 0xB4.toByte(),
+        0xF4.toByte(), 0x61.toByte(), 0x4E.toByte(), 0x2E.toByte(),
+        0x13.toByte(), 0xF2.toByte(), 0xFE.toByte(), 0xFB.toByte(),
+        0xBA.toByte(), 0x4C.toByte(), 0x9B.toByte(), 0x7E.toByte()
+    )
+
+    const val TICKET_ENC_KEY_OFFSET = 0x1BF
+    const val TICKET_TITLE_ID_OFFSET = 0x1DC
+    const val TICKET_COMMON_KEY_INDEX_OFFSET = 0x1F1
+    const val TICKET_MIN_SIZE = 0x2A4
+
+    /**
+     * Decrypts the 16-byte Wii partition Title Key from an unencrypted partition Ticket using
+     * AES-128-CBC with the Wii Common Key (or Korean Common Key when `ticket[0x1F1] == 1`)
+     * and IV = 8-byte Title ID (`0x1DC..0x1E3`) padded with 8 zero bytes.
+     */
+    fun decryptTitleKeyFromTicket(ticketBytes: ByteArray, ticketOffset: Int = 0): ByteArray {
+        if (ticketOffset < 0 || ticketOffset + TICKET_COMMON_KEY_INDEX_OFFSET + 1 > ticketBytes.size) {
+            throw IOException("Wii partition ticket truncated (need >= 0x1F2 bytes at offset $ticketOffset)")
+        }
+        val commonKeyIndex = ticketBytes[ticketOffset + TICKET_COMMON_KEY_INDEX_OFFSET].toInt() and 0xFF
+        val commonKey = if (commonKeyIndex == 1) WII_KOREAN_KEY else WII_COMMON_KEY
+        val iv = ByteArray(16)
+        System.arraycopy(ticketBytes, ticketOffset + TICKET_TITLE_ID_OFFSET, iv, 0, 8)
+        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(commonKey, "AES"), IvParameterSpec(iv))
+        return cipher.doFinal(ticketBytes, ticketOffset + TICKET_ENC_KEY_OFFSET, 16)
+    }
+
     /**
      * Builds full H0/H1/H2 hash blocks for up to 64 clusters in a Wii subgroup, applies all
-     * `exceptions`, and encrypts every cluster in place inside `outClusters` (`clusterCount * 0x8000`).
+     * `exceptions`, and encrypts every cluster in place inside `outClusters` (`clusterCount * 0x8000`):
+     * - H0: 31 * SHA-1 over 0x400 payload at 0x000..0x26B, padding 0x26C..0x27F = 0x00.
+     * - H1: 8 * SHA-1 over full 0x280 bytes (0x000..0x27F) of the 8 clusters per sub-cluster at 0x280..0x31F,
+     *       padding 0x320..0x33F = 0x00.
+     * - H2: 8 * SHA-1 over full 0xA0 bytes (0x280..0x31F) of the 8 sub-clusters at 0x340..0x3DF,
+     *       padding 0x3E0..0x3FF = 0x00.
+     * - Exceptions (`wia_except_list_t`) applied to exact hash offsets before AES-128-CBC encryption.
+     * - AES-128-CBC with `partKey`: hash block 0x000..0x3FF with null IV, payload 0x400..0x7FFF with
+     *   IV = encrypted bytes 0x3D0..0x3DF.
      */
     fun buildAndEncryptSubgroup(
         decryptedPayloads: ByteArray,
@@ -128,7 +173,8 @@ object WiiClusterCrypto {
 
         val sha1 = MessageDigest.getInstance("SHA-1")
 
-        // 1. Populate decrypted payloads & compute H0 (0x000..0x26B, zero-padded to 0x280)
+        // 1. Zero entire 0x400 hash header (guarantees 0x26C..0x27F, 0x320..0x33F, 0x3E0..0x3FF are 0x00),
+        //    copy decrypted payloads, and compute H0 (31 * 20 bytes at 0x000..0x26B).
         for (c in 0 until count) {
             val clusterBase = c * CLUSTER_SIZE
             val payloadSrc = c * PAYLOAD_SIZE
@@ -143,7 +189,7 @@ object WiiClusterCrypto {
             }
         }
 
-        // 2. Compute H1 (8 groups of 8 clusters): SHA-1 over full 0x280 bytes (0x000..0x27F) of each cluster's H0
+        // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over full 0x280 bytes (0x000..0x27F)
         val h1Tables = Array(8) { ByteArray(H1_REGION_SIZE) }
         for (g in 0 until 8) {
             val table = h1Tables[g]
@@ -164,7 +210,7 @@ object WiiClusterCrypto {
             }
         }
 
-        // 3. Compute H2 (1 table of 8 hashes shared by all 64 clusters): SHA-1 over each 0xA0-byte H1 table
+        // 3. Compute H2 (1 table of 8 hashes shared by all clusters in subgroup): SHA-1 over each 0xA0-byte H1 table
         val h2Table = ByteArray(H2_REGION_SIZE)
         for (g in 0 until 8) {
             sha1.reset()
@@ -176,8 +222,9 @@ object WiiClusterCrypto {
             System.arraycopy(h2Table, 0, outClusters, c * CLUSTER_SIZE + H2_OFFSET, H2_REGION_SIZE)
         }
 
-        // 4. Apply `wia_except_list_t` hash exceptions (offset is within 64 * 0x400 hash area)
+        // 4. Apply `wia_except_list_t` hash exceptions (offset is within 64 * 0x400 hash area) before encryption
         for (exc in exceptions) {
+            if (exc.offset < 0) continue
             val clusterIdx = exc.offset / HASH_BLOCK_SIZE
             val inHeaderOff = exc.offset % HASH_BLOCK_SIZE
             if (clusterIdx in 0 until count && inHeaderOff + 20 <= HASH_BLOCK_SIZE) {
@@ -207,5 +254,61 @@ object WiiClusterCrypto {
                 clusterBase + HASH_BLOCK_SIZE
             )
         }
+    }
+
+    /**
+     * Decrypts a single 0x8000-byte encrypted Wii cluster and verifies its H0, H1 (for `clusterIndexInSubgroup`),
+     * H2, and mandatory zero-padding regions (0x26C..0x27F, 0x320..0x33F, 0x3E0..0x3FF).
+     */
+    fun decryptAndVerifyCluster(
+        encryptedCluster: ByteArray,
+        clusterOffset: Int,
+        clusterIndexInSubgroup: Int,
+        partKey: ByteArray,
+        outDecryptedHeader: ByteArray = ByteArray(HASH_BLOCK_SIZE),
+        outDecryptedPayload: ByteArray = ByteArray(PAYLOAD_SIZE)
+    ): Boolean {
+        if (clusterOffset < 0 || clusterOffset + CLUSTER_SIZE > encryptedCluster.size) return false
+        val keySpec = SecretKeySpec(partKey, "AES")
+        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, IvParameterSpec(ByteArray(16)))
+        cipher.doFinal(encryptedCluster, clusterOffset, HASH_BLOCK_SIZE, outDecryptedHeader, 0)
+
+        val payloadIv = IvParameterSpec(encryptedCluster, clusterOffset + PAYLOAD_IV_OFFSET, 16)
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, payloadIv)
+        cipher.doFinal(encryptedCluster, clusterOffset + HASH_BLOCK_SIZE, PAYLOAD_SIZE, outDecryptedPayload, 0)
+
+        // Verify mandatory zero padding regions
+        for (i in 0x26C until 0x280) if (outDecryptedHeader[i] != 0.toByte()) return false
+        for (i in 0x320 until 0x340) if (outDecryptedHeader[i] != 0.toByte()) return false
+        for (i in 0x3E0 until 0x400) if (outDecryptedHeader[i] != 0.toByte()) return false
+
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        // Verify all 31 H0 hashes
+        for (b in 0 until H0_BLOCKS) {
+            sha1.reset()
+            sha1.update(outDecryptedPayload, b * DATA_BLOCK_SIZE, DATA_BLOCK_SIZE)
+            val expected = sha1.digest()
+            for (k in 0 until 20) {
+                if (outDecryptedHeader[b * 20 + k] != expected[k]) return false
+            }
+        }
+        // Verify H1[clusterIndexInSubgroup % 8] == SHA-1(0x000..0x27F)
+        sha1.reset()
+        sha1.update(outDecryptedHeader, 0, H0_REGION_SIZE)
+        val expectedH1 = sha1.digest()
+        val h1Slot = (clusterIndexInSubgroup and 7) * 20
+        for (k in 0 until 20) {
+            if (outDecryptedHeader[H1_OFFSET + h1Slot + k] != expectedH1[k]) return false
+        }
+        // Verify H2[clusterIndexInSubgroup / 8] == SHA-1(0x280..0x31F)
+        sha1.reset()
+        sha1.update(outDecryptedHeader, H1_OFFSET, H1_REGION_SIZE)
+        val expectedH2 = sha1.digest()
+        val h2Slot = ((clusterIndexInSubgroup ushr 3) and 7) * 20
+        for (k in 0 until 20) {
+            if (outDecryptedHeader[H2_OFFSET + h2Slot + k] != expectedH2[k]) return false
+        }
+        return true
     }
 }

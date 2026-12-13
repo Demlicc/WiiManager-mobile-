@@ -31,6 +31,11 @@ object SplitMergeEngine {
         val totalBytes = sourceParts.sumOf { it.sizeBytes }
         val namingStyle = if (format == DiscFormat.WBFS) SplitNamingStyle.WBFS else SplitNamingStyle.DOT_INDEX
         val ext = format.extension.ifBlank { "iso" }
+        val effectiveMaxSplitBytes = if (format == DiscFormat.WBFS) {
+            WbfsCodec.alignWbfsSplitBytes(maxSplitBytes)
+        } else {
+            maxSplitBytes
+        }
 
         val writer = SplitOutputWriter(
             context = context,
@@ -38,7 +43,7 @@ object SplitMergeEngine {
             baseName = baseFileName,
             extension = ext,
             namingStyle = namingStyle,
-            maxPartBytes = maxSplitBytes
+            maxPartBytes = effectiveMaxSplitBytes
         )
 
         try {

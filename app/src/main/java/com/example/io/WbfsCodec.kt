@@ -21,6 +21,33 @@ data class ConversionResult(
 
 object WbfsCodec {
 
+    data class WiiPartitionSpan(
+        val partOffset: Long,
+        val dataOffset: Long,
+        val dataSize: Long,
+        val partType: Int
+    ) {
+        val headerEndOffset: Long get() = partOffset + dataOffset
+        val endOffset: Long get() = partOffset + dataOffset + dataSize
+    }
+
+    data class WiiPartitionLayout(
+        val updatePartitions: List<WiiPartitionSpan>,
+        val keptPartitions: List<WiiPartitionSpan>
+    )
+
+    /**
+     * Aligns any WBFS split boundary strictly down to a multiple of the 32 KiB Wii sector size
+     * (`0x8000`, also a multiple of 512 B `hd_sec_sz`). For FAT32 4 GiB max (`0xFFFF_FFFF`),
+     * this produces the standard `0xFFFF_8000` (4 GiB - 32 KiB = 4,294,934,528 B) boundary.
+     */
+    fun alignWbfsSplitBytes(requestedBytes: Long): Long {
+        if (requestedBytes == Long.MAX_VALUE) return Long.MAX_VALUE
+        val mask = BinaryUtils.WII_SECTOR_SIZE - 1L // 0x7FFF
+        val aligned = requestedBytes and mask.inv()
+        return maxOf(BinaryUtils.WII_SECTOR_SIZE, aligned)
+    }
+
     /**
      * Converts a raw Wii ISO (or CISO via CisoVirtualStream) to authentic WBFS format
      * (single or FAT32-split .wbfs/.wbf1/.wbf2...) using fixed streaming buffers (no OOM).
@@ -55,9 +82,21 @@ object WbfsCodec {
         val wbfsSecSize = 1 shl wbfsSecShift
         val hdSecShift = 9 // 512 bytes
         val hdSecSize = 1 shl hdSecShift
+        val alignedSplitBytes = alignWbfsSplitBytes(maxSplitBytes)
 
         val totalLogicalBlocks = ((virtualDiscSize + wbfsSecSize - 1L) / wbfsSecSize).toInt()
-        val updateRanges = if (scrubUpdatePartitions) readWiiUpdatePartitionRanges(context, sourceParts) else emptyList()
+        val partitionLayout = readWiiPartitionLayout(context, sourceParts)
+        val scrubbableUpdateOffsets = if (scrubUpdatePartitions) {
+            partitionLayout.updatePartitions
+                .filter { u ->
+                    u.partOffset >= 0x50000L &&
+                        partitionLayout.keptPartitions.none { k -> u.partOffset < k.endOffset && u.endOffset > k.partOffset }
+                }
+                .map { it.partOffset }
+                .toSet()
+        } else {
+            emptySet()
+        }
 
         // Reserve WBFS block 0 for wbfs_head_t (512 B) + wbfs_disc_info_t (256 B header + wlba_table)
         val wlbaTable = IntArray(totalLogicalBlocks)
@@ -70,7 +109,7 @@ object WbfsCodec {
             baseName = baseFileName,
             extension = "wbfs",
             namingStyle = SplitNamingStyle.WBFS,
-            maxPartBytes = maxSplitBytes
+            maxPartBytes = alignedSplitBytes
         )
 
         val reporter = ThrottledProgressReporter(virtualDiscSize, progressListener)
@@ -101,13 +140,26 @@ object WbfsCodec {
                         sectorBuffer.fill(0, bytesInSector, wbfsSecSize)
                     }
 
-                    val inUpdateRegion = updateRanges.any { range ->
-                        logicalOffset >= range.first && (logicalOffset + wbfsSecSize) <= range.last
+                    // If update partitions are scrubbed, remove their entries from the 0x40000 partition table
+                    // inside logical block 0 so IOS never sees dangling partition table references.
+                    if (blockIdx == 0 && scrubbableUpdateOffsets.isNotEmpty()) {
+                        sanitizeWiiPartitionTableInBlockZero(sectorBuffer, scrubbableUpdateOffsets)
                     }
-                    val skipBlock = (scrubUpdatePartitions && inUpdateRegion) ||
-                        (scrubEmptyBlocks && blockIdx > 0 && BinaryUtils.isBufferAllZero(sectorBuffer, wbfsSecSize))
+
+                    val blockStart = logicalOffset
+                    val blockEnd = logicalOffset + wbfsSecSize.toLong()
+                    val protectedBlock = isProtectedEssentialBlock(blockIdx, blockStart, blockEnd, partitionLayout.keptPartitions)
+                    val inUpdateRegion = scrubbableUpdateOffsets.isNotEmpty() &&
+                        canSafelyScrubBlockForUpdate(blockStart, blockEnd, partitionLayout, scrubbableUpdateOffsets)
+                    val skipBlock = !protectedBlock && (
+                        inUpdateRegion ||
+                            (scrubEmptyBlocks && BinaryUtils.isBufferAllZero(sectorBuffer, wbfsSecSize))
+                        )
 
                     if (!skipBlock) {
+                        if (nextPhysicalBlock > 0xFFFF) {
+                            throw IOException("WBFS physical block index exceeded 16-bit wlba_table capacity")
+                        }
                         wlbaTable[blockIdx] = nextPhysicalBlock
                         nextPhysicalBlock++
                         writer.write(sectorBuffer, 0, wbfsSecSize)
@@ -122,6 +174,10 @@ object WbfsCodec {
 
             // Build final authentic wbfs_head_t + wbfs_disc_info_t in blockZero
             val totalWbfsBytes = nextPhysicalBlock.toLong() * wbfsSecSize.toLong()
+            val allocatedBlocks = nextPhysicalBlock - 1
+            if (allocatedBlocks <= 0) {
+                throw IOException("WBFS conversion produced 0 allocated disc blocks")
+            }
             if (writer.totalBytesWritten != totalWbfsBytes) {
                 throw IOException(
                     "WBFS output size mismatch: expected=$totalWbfsBytes B, written=${writer.totalBytesWritten} B"
@@ -150,7 +206,7 @@ object WbfsCodec {
                 outputParts = writer.snapshotParts(),
                 bytesRead = sourceTotalSize,
                 bytesWritten = totalWbfsBytes,
-                allocatedBlocks = nextPhysicalBlock - 1,
+                allocatedBlocks = allocatedBlocks,
                 totalBlocks = totalLogicalBlocks
             )
         } catch (t: Throwable) {
@@ -464,13 +520,14 @@ object WbfsCodec {
         maxSplitBytes: Long,
         progressListener: TransferProgressListener? = null
     ): ConversionResult {
+        val alignedSplitBytes = alignWbfsSplitBytes(maxSplitBytes)
         val writer = SplitOutputWriter(
             context = context,
             targetDir = targetDir,
             baseName = baseFileName,
             extension = "wbfs",
             namingStyle = SplitNamingStyle.WBFS,
-            maxPartBytes = maxSplitBytes
+            maxPartBytes = alignedSplitBytes
         )
         try {
             SplitRandomAccessReader(context, sourceParts).use { reader ->
@@ -538,6 +595,9 @@ object WbfsCodec {
                     }
 
                     if (anyPresent && (wbfsIdx == 0 || !BinaryUtils.isBufferAllZero(sectorBuf, wbfsSecSize))) {
+                        if (nextPhysWbfsBlock > 0xFFFF) {
+                            throw IOException("WBFS physical block index exceeded 16-bit wlba_table capacity")
+                        }
                         wlbaTable[wbfsIdx] = nextPhysWbfsBlock
                         nextPhysWbfsBlock++
                         writer.write(sectorBuf, 0, wbfsSecSize)
@@ -547,6 +607,11 @@ object WbfsCodec {
 
                 writer.close()
                 val totalWbfsBytes = nextPhysWbfsBlock.toLong() * wbfsSecSize.toLong()
+                if (writer.totalBytesWritten != totalWbfsBytes) {
+                    throw IOException(
+                        "WBFS output size mismatch: expected=$totalWbfsBytes B, written=${writer.totalBytesWritten} B"
+                    )
+                }
                 populateWbfsHeaderBlock(
                     blockZero = blockZero,
                     nHdSec = totalWbfsBytes / hdSecSize.toLong(),
@@ -585,8 +650,18 @@ object WbfsCodec {
         wlbaTable: IntArray
     ) {
         val hdSecSize = 1 shl hdSecShift
+        val wbfsSecSize = 1 shl wbfsSecShift
+        val totalPhysBlocks = ((nHdSec * hdSecSize.toLong()) / wbfsSecSize.toLong()).toInt()
         blockZero.fill(0)
+
         // wbfs_head_t (12 bytes + disc_table)
+        // All multi-byte fields are strictly Big-Endian per libwbfs/wit specification:
+        //   0x00..0x03: "WBFS" magic
+        //   0x04..0x07: n_hd_sec (total 512 B sectors across full virtual WBFS including all split parts)
+        //   0x08:       hd_sec_sz_s (9 => 512 B)
+        //   0x09:       wbfs_sec_sz_s (21 => 2 MiB SL, 22 => 4 MiB DL)
+        //   0x0A..0x0B: padding (0x00, 0x00)
+        //   0x0C:       disc_table[0] = 1 (slot 0 occupied)
         BinaryUtils.writeU32BE(blockZero, 0, BinaryUtils.WBFS_MAGIC_BE.toLong())
         BinaryUtils.writeU32BE(blockZero, 4, nHdSec)
         blockZero[8] = hdSecShift.toByte()
@@ -595,15 +670,26 @@ object WbfsCodec {
         blockZero[11] = 0
         blockZero[12] = 1 // Slot 0 occupied
 
-        // wbfs_disc_info_t at hdSecSize
+        // wbfs_disc_info_t at offset hdSecSize (0x200):
+        //   0x200..0x2FF: 256-byte Wii disc header copy
+        //   0x300..:      Big-Endian u16 wlba_table[totalLogicalBlocks]
         System.arraycopy(discHeader, 0, blockZero, hdSecSize, minOf(256, discHeader.size))
         val wlbaStart = hdSecSize + 0x100
         for (i in wlbaTable.indices) {
+            val mapped = wlbaTable[i]
+            if (mapped < 0 || mapped > 0xFFFF || (totalPhysBlocks > 0 && mapped >= totalPhysBlocks)) {
+                throw IOException(
+                    "Invalid WBFS wlba_table[$i]=$mapped (totalPhysicalBlocks=$totalPhysBlocks)"
+                )
+            }
             val pos = wlbaStart + i * 2
             if (pos + 1 < blockZero.size) {
-                BinaryUtils.writeU16BE(blockZero, pos, wlbaTable[i])
+                BinaryUtils.writeU16BE(blockZero, pos, mapped)
             }
         }
+        // Note: libwbfs freeblks bitmap at the tail of blockZero uses 0 = block used, 1 = block free.
+        // Because single-game .wbfs files are trimmed to exact totalPhysBlocks, every block in
+        // [0, totalPhysBlocks) is used (all bits 0), which blockZero.fill(0) guarantees.
     }
 
     internal fun tryPatchWbfsHeaderInPlace(
@@ -613,30 +699,120 @@ object WbfsCodec {
         patchLength: Int
     ): Boolean {
         return try {
+            var allWritten = false
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 java.io.FileOutputStream(pfd.fileDescriptor).channel.use { channel ->
                     val len = minOf(patchLength, headerBytes.size)
                     val bb = ByteBuffer.wrap(headerBytes, 0, len)
                     var pos = 0L
+                    var zeroRetries = 0
                     while (bb.hasRemaining()) {
                         val written = channel.write(bb, pos)
-                        if (written <= 0) break
+                        if (written < 0) return false
+                        if (written == 0) {
+                            zeroRetries++
+                            if (zeroRetries > 16) return false
+                            continue
+                        }
+                        zeroRetries = 0
                         pos += written.toLong()
                     }
                     channel.force(true)
+                    allWritten = (pos == len.toLong())
                 }
             } ?: return false
-            true
+            allWritten
         } catch (_: Exception) {
             false
         }
     }
 
-    private fun readWiiUpdatePartitionRanges(
+    internal fun isProtectedEssentialBlock(
+        blockIdx: Int,
+        blockStart: Long,
+        blockEnd: Long,
+        keptPartitions: List<WiiPartitionSpan>
+    ): Boolean {
+        // Logical block 0 always contains disc header (0x00), partition table (0x40000), region info (0x4E000)
+        if (blockIdx == 0 || blockStart < 0x50000L) return true
+        // Never allow scrubbing any block overlapping a kept partition's unencrypted header
+        // (Ticket, TMD, Cert chain, H3 hash table)
+        return keptPartitions.any { part ->
+            blockStart < part.headerEndOffset && blockEnd > part.partOffset
+        }
+    }
+
+    internal fun canSafelyScrubBlockForUpdate(
+        blockStart: Long,
+        blockEnd: Long,
+        layout: WiiPartitionLayout,
+        scrubbableUpdateOffsets: Set<Long>
+    ): Boolean {
+        if (blockStart < 0x50000L) return false
+        val insideUpdate = layout.updatePartitions.any { u ->
+            u.partOffset in scrubbableUpdateOffsets &&
+                blockStart >= u.partOffset &&
+                blockEnd <= u.endOffset
+        }
+        if (!insideUpdate) return false
+        // Never scrub any block that even partially overlaps a kept partition (Data / Channel / etc.)
+        return layout.keptPartitions.none { k ->
+            blockStart < k.endOffset && blockEnd > k.partOffset
+        }
+    }
+
+    /**
+     * Removes scrubbed update-partition entries from the Wii partition table at `0x40000` inside
+     * logical block 0 so the disc's partition table remains 100% consistent with remaining blocks.
+     */
+    internal fun sanitizeWiiPartitionTableInBlockZero(
+        blockZeroDiscData: ByteArray,
+        removedPartitionOffsets: Set<Long>
+    ): Boolean {
+        if (removedPartitionOffsets.isEmpty() || blockZeroDiscData.size < 0x50000) return false
+        var modified = false
+        for (g in 0 until 4) {
+            val groupEntryPos = 0x40000 + g * 8
+            val count = BinaryUtils.readU32BE(blockZeroDiscData, groupEntryPos).toInt().coerceIn(0, 32)
+            val tableOff = (BinaryUtils.readU32BE(blockZeroDiscData, groupEntryPos + 4) shl 2)
+            if (count == 0 || tableOff < 0x40020L || tableOff + count.toLong() * 8L > blockZeroDiscData.size.toLong()) {
+                continue
+            }
+            val base = tableOff.toInt()
+            val keptEntries = ArrayList<Pair<Long, Long>>(count)
+            for (p in 0 until count) {
+                val rawPartOff = BinaryUtils.readU32BE(blockZeroDiscData, base + p * 8)
+                val rawPartType = BinaryUtils.readU32BE(blockZeroDiscData, base + p * 8 + 4)
+                val byteOff = rawPartOff shl 2
+                if (byteOff !in removedPartitionOffsets) {
+                    keptEntries.add(rawPartOff to rawPartType)
+                }
+            }
+            if (keptEntries.size != count) {
+                modified = true
+                BinaryUtils.writeU32BE(blockZeroDiscData, groupEntryPos, keptEntries.size.toLong())
+                if (keptEntries.isEmpty()) {
+                    BinaryUtils.writeU32BE(blockZeroDiscData, groupEntryPos + 4, 0L)
+                }
+                for (i in keptEntries.indices) {
+                    BinaryUtils.writeU32BE(blockZeroDiscData, base + i * 8, keptEntries[i].first)
+                    BinaryUtils.writeU32BE(blockZeroDiscData, base + i * 8 + 4, keptEntries[i].second)
+                }
+                for (i in keptEntries.size until count) {
+                    BinaryUtils.writeU32BE(blockZeroDiscData, base + i * 8, 0L)
+                    BinaryUtils.writeU32BE(blockZeroDiscData, base + i * 8 + 4, 0L)
+                }
+            }
+        }
+        return modified
+    }
+
+    private fun readWiiPartitionLayout(
         context: Context,
         sourceParts: List<DiscPart>
-    ): List<LongRange> {
-        val ranges = mutableListOf<LongRange>()
+    ): WiiPartitionLayout {
+        val updates = mutableListOf<WiiPartitionSpan>()
+        val kept = mutableListOf<WiiPartitionSpan>()
         runCatching {
             SplitRandomAccessReader(context, sourceParts).use { reader ->
                 if (reader.totalLength < 0x50000L) return@use
@@ -651,19 +827,27 @@ object WbfsCodec {
                     for (p in 0 until count) {
                         val partOff = BinaryUtils.readU32BE(entries, p * 8) shl 2
                         val partType = BinaryUtils.readU32BE(entries, p * 8 + 4).toInt()
-                        if (partType == 1 && partOff > 0L && partOff + 0x2C0L < reader.totalLength) {
-                            val partHdr = ByteArray(0x2C0)
-                            reader.readFully(partOff, partHdr)
-                            val dataSize = BinaryUtils.readU32BE(partHdr, 0x2BC) shl 2
-                            if (dataSize > 0L) {
-                                ranges.add(partOff..(partOff + 0x20000L + dataSize))
-                            }
+                        if (partOff <= 0L || partOff + 0x2C0L > reader.totalLength) continue
+                        val partHdr = ByteArray(0x2C0)
+                        reader.readFully(partOff, partHdr)
+                        val parsedDataOff = BinaryUtils.readU32BE(partHdr, 0x2B8) shl 2
+                        val dataOffset = if (parsedDataOff in 0x2C0L..0x200000L) parsedDataOff else 0x20000L
+                        val dataSize = BinaryUtils.readU32BE(partHdr, 0x2BC) shl 2
+                        if (dataSize > 0L) {
+                            val clampedSize = minOf(dataSize, (reader.totalLength - partOff - dataOffset).coerceAtLeast(0L))
+                            val span = WiiPartitionSpan(
+                                partOffset = partOff,
+                                dataOffset = dataOffset,
+                                dataSize = clampedSize,
+                                partType = partType
+                            )
+                            if (partType == 1) updates.add(span) else kept.add(span)
                         }
                     }
                 }
             }
         }
-        return ranges
+        return WiiPartitionLayout(updatePartitions = updates, keptPartitions = kept)
     }
 
     private fun readExact(input: java.io.InputStream, dest: ByteArray, length: Int) {
