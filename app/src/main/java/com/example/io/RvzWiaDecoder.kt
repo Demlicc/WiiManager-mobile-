@@ -134,7 +134,10 @@ object RvzWiaDecoder {
     private data class DecodedPartitionGroup(
         val payloads: ByteArray,
         val sectorCount: Int,
-        val exceptionLists: List<List<WiaHashException>>
+        val exceptionLists: List<List<WiaHashException>>,
+        val dataStart: Int = 0,
+        val rvzPackedSize: Int = 0,
+        val isCompressed: Boolean = false
     )
 
     internal data class H3VerificationStats(
@@ -836,6 +839,10 @@ object RvzWiaDecoder {
 
             var anySectorCovered = false
             var anyGroupNonEmpty = false
+            var firstGroupCaptured = false
+            var firstGroupDataStart = 0
+            var firstGroupRvzPacked = 0
+            var firstGroupCompressed = false
             var subIdx = 0
             while (subIdx < subCount) {
                 val absSector = subgroupStartAbsSector + subIdx.toLong()
@@ -885,6 +892,12 @@ object RvzWiaDecoder {
                     cachedGroupIdx = groupIdx
                     cachedGroup = fresh
                     fresh
+                }
+                if (!firstGroupCaptured) {
+                    firstGroupCaptured = true
+                    firstGroupDataStart = decoded.dataStart
+                    firstGroupRvzPacked = decoded.rvzPackedSize
+                    firstGroupCompressed = decoded.isCompressed
                 }
 
                 val remainingInPd = (activePd.nSectors - absSectorInPd).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -994,9 +1007,14 @@ object RvzWiaDecoder {
                                 val actualHex = actualH3.take(6).joinToString("") { "%02X".format(it) }
                                 val expectedHex = h3Table.copyOfRange(h3EntryOff, h3EntryOff + 6)
                                     .joinToString("") { "%02X".format(it) }
+                                val first8Hex = (0 until minOf(8, subgroupPayloads.size))
+                                    .joinToString("") { "%02X".format(subgroupPayloads[it]) }
                                 val detail = "H2/H3 Mismatch in Cluster $firstClusterIdx " +
                                     "(Subgroup #$subgroupIdx, Part@0x${capturedMeta.partOff.toString(16)}: " +
-                                    "SHA1(H2)=$actualHex.. != H3=$expectedHex..)"
+                                    "SHA1(H2)=$actualHex.. != H3=$expectedHex.. | " +
+                                    "compType=${header.compressionType}${if (firstGroupCompressed) "c" else "u"}, " +
+                                    "nExc=${subgroupExceptions.size}, dataStart=$firstGroupDataStart, " +
+                                    "rvzPacked=$firstGroupRvzPacked, c0=$first8Hex)"
                                 h3Stats.checkedSubgroups++
                                 h3Stats.mismatchedSubgroups++
                                 if (h3Stats.firstMismatchDetail == null) {
@@ -1097,14 +1115,17 @@ object RvzWiaDecoder {
         val stored = ByteArray(group.storedSize)
         source.readFully(group.dataOff, stored, 0, group.storedSize)
 
-        // Dolphin WiaAndRvz.md spec: chunk_size / 0x200000 exception lists per group (even on
-        // the trailing group of a partition), or 1 when chunk_size < 0x200000 (RVZ small chunks).
-        val numExceptLists = maxOf(
-            1,
-            header.chunkSize / (WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE)
-        )
+        // Dolphin WiaAndRvz.md spec: 1 exception list when chunk_size <= 0x200000 (e.g. 128 KiB),
+        // otherwise chunk_size / 0x200000 exception lists per group.
+        val subgroupDiscBytes = WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE
+        val numExceptLists = if (header.chunkSize <= subgroupDiscBytes) {
+            1
+        } else {
+            header.chunkSize / subgroupDiscBytes
+        }
 
-        // For PURGE compression, exception lists sit uncompressed ahead of PURGE segments
+        // For PURGE compression (method 1), exception lists sit uncompressed ahead of PURGE segments
+        // and ARE 4-byte aligned before the PURGE stream.
         if (group.isCompressed && header.compressionType == COMPRESSION_PURGE) {
             val (lists, afterExcept) = parseExceptionLists(stored, numExceptLists)
             val dataStart = (afterExcept + 3) and 3.inv()
@@ -1113,7 +1134,14 @@ object RvzWiaDecoder {
             }
             val purgeData = stored.copyOfRange(dataStart, stored.size)
             val payloads = decompressPurge(purgeData, expectedPayloadBytes)
-            return DecodedPartitionGroup(payloads, sectorsInGroup, lists)
+            return DecodedPartitionGroup(
+                payloads = payloads,
+                sectorCount = sectorsInGroup,
+                exceptionLists = lists,
+                dataStart = dataStart,
+                rvzPackedSize = group.rvzPackedSize,
+                isCompressed = group.isCompressed
+            )
         }
 
         val fullUnpacked = if (group.isCompressed) {
@@ -1124,11 +1152,11 @@ object RvzWiaDecoder {
 
         val (lists, afterExcept) = parseExceptionLists(fullUnpacked, numExceptLists)
         val alignedAfterExcept = (afterExcept + 3) and 3.inv()
-        // Per Dolphin WIABlob.cpp & WiaAndRvz.md:
-        // In RVZ, bit 31 of rvz_group_t.data_size selects whether THIS group uses header.compressionType
-        // (bit 31 = 1) or falls back to COMPRESSION_NONE (bit 31 = 0, e.g. incompressible PRNG seeds).
-        // 4-byte alignment padding after wia_except_list_t is written whenever the group's EFFECTIVE
-        // compression method is NONE or PURGE.
+        // Per Dolphin WiaAndRvz.md spec:
+        // - Methods 0 (NONE) and 1 (PURGE) pad wia_except_list_t to a 4-byte boundary.
+        //   (In RVZ, bit 31 = 0 means THIS group fell back to method 0 = NONE.)
+        // - Methods 2 (Bzip2), 3 (LZMA), 4 (LZMA2), and 5 (Zstandard) NEVER add 4-byte padding;
+        //   payload / RVZ-packed stream begins immediately after the last byte of wia_except_list_t.
         val effectiveMethod = if (!header.isRvz || group.isCompressed) {
             header.compressionType
         } else {
@@ -1136,28 +1164,12 @@ object RvzWiaDecoder {
         }
         val expectsAlignmentPadding =
             effectiveMethod == COMPRESSION_NONE || effectiveMethod == COMPRESSION_PURGE
-
-        val dataStart = when {
-            header.isRvz && group.rvzPackedSize > 0 -> {
-                when {
-                    expectsAlignmentPadding && fullUnpacked.size - alignedAfterExcept == group.rvzPackedSize -> alignedAfterExcept
-                    !expectsAlignmentPadding && fullUnpacked.size - afterExcept == group.rvzPackedSize -> afterExcept
-                    fullUnpacked.size - alignedAfterExcept == group.rvzPackedSize -> alignedAfterExcept
-                    fullUnpacked.size - afterExcept == group.rvzPackedSize -> afterExcept
-                    expectsAlignmentPadding -> alignedAfterExcept
-                    else -> afterExcept
-                }
-            }
-            fullUnpacked.size - afterExcept == expectedPayloadBytes -> afterExcept
-            fullUnpacked.size - alignedAfterExcept == expectedPayloadBytes -> alignedAfterExcept
-            expectsAlignmentPadding -> alignedAfterExcept
-            else -> afterExcept
-        }
+        val dataStart = if (expectsAlignmentPadding) alignedAfterExcept else afterExcept
 
         if (dataStart !in 0..fullUnpacked.size) {
             throw IOException(
                 "Invalid partition dataStart=$dataStart after parsing $numExceptLists exception list(s) " +
-                    "(buffer size=${fullUnpacked.size})"
+                    "(buffer size=${fullUnpacked.size}, effectiveMethod=$effectiveMethod)"
             )
         }
 
@@ -1169,48 +1181,35 @@ object RvzWiaDecoder {
                         "dataStart=$dataStart, rvzPackedSize=${group.rvzPackedSize}"
                 )
             }
-            // Per Dolphin WiaAndRvz.md: PRNG junk in both raw data and decrypted Wii partitions
-            // resets on 32 KiB (0x8000) boundaries relative to the start of the raw data / partition.
-            try {
-                rvzUnpack(
-                    packed = fullUnpacked,
-                    startOffset = dataStart,
-                    endOffset = endLimit,
-                    targetLen = expectedPayloadBytes,
-                    dataOffset = partitionDataByteOffset,
-                    prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
-                )
-            } catch (primaryError: IOException) {
-                val altStart = if (dataStart == alignedAfterExcept) afterExcept else alignedAfterExcept
-                if (altStart != dataStart && altStart in 0..endLimit) {
-                    try {
-                        rvzUnpack(
-                            packed = fullUnpacked,
-                            startOffset = altStart,
-                            endOffset = endLimit,
-                            targetLen = expectedPayloadBytes,
-                            dataOffset = partitionDataByteOffset,
-                            prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
-                        )
-                    } catch (_: IOException) {
-                        throw primaryError
-                    }
-                } else {
-                    throw primaryError
-                }
-            }
+            // RVZ unpacking runs strictly after wia_except_list_t using the partition's
+            // decrypted data byte offset for 32 KiB (0x8000) LFG-PRNG alignment.
+            rvzUnpack(
+                packed = fullUnpacked,
+                startOffset = dataStart,
+                endOffset = endLimit,
+                targetLen = expectedPayloadBytes,
+                dataOffset = partitionDataByteOffset,
+                prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+            )
         } else {
             val avail = fullUnpacked.size - dataStart
             if (avail < expectedPayloadBytes) {
                 throw IOException(
                     "Partition group payload truncated: available=$avail B, expected=$expectedPayloadBytes B " +
-                        "(dataStart=$dataStart, sectors=$sectorsInGroup)"
+                        "(dataStart=$dataStart, sectors=$sectorsInGroup, effectiveMethod=$effectiveMethod)"
                 )
             }
             fullUnpacked.copyOfRange(dataStart, dataStart + expectedPayloadBytes)
         }
 
-        return DecodedPartitionGroup(payloads, sectorsInGroup, lists)
+        return DecodedPartitionGroup(
+            payloads = payloads,
+            sectorCount = sectorsInGroup,
+            exceptionLists = lists,
+            dataStart = dataStart,
+            rvzPackedSize = group.rvzPackedSize,
+            isCompressed = group.isCompressed
+        )
     }
 
     internal fun parseExceptionLists(

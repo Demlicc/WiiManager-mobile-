@@ -1681,9 +1681,12 @@ class BinaryDiscEngineTest {
             thrown = t
         }
         org.junit.Assert.assertNotNull("Expected immediate abort on H2/H3 mismatch", thrown)
-        assertTrue(
-            "Expected 'H2/H3 Mismatch in Cluster 0' error, got: ${thrown?.message}",
-            thrown?.message?.contains("H2/H3 Mismatch in Cluster 0") == true
-        )
+        val errMsg = thrown?.message.orEmpty()
+        assertTrue("Expected 'H2/H3 Mismatch in Cluster 0' error, got: $errMsg", errMsg.contains("H2/H3 Mismatch in Cluster 0"))
+        assertTrue("Expected compType diagnostic in error, got: $errMsg", errMsg.contains("compType="))
+        assertTrue("Expected nExc diagnostic in error, got: $errMsg", errMsg.contains("nExc="))
+        assertTrue("Expected dataStart diagnostic in error, got: $errMsg", errMsg.contains("dataStart="))
+        assertTrue("Expected rvzPacked diagnostic in error, got: $errMsg", errMsg.contains("rvzPacked="))
+        assertTrue("Expected c0 hex diagnostic in error, got: $errMsg", errMsg.contains("c0="))
     }
 }
