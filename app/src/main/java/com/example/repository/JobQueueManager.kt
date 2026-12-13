@@ -222,6 +222,7 @@ class JobQueueManager(
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
+                        logWbfsBootVerification("ISO→WBFS", backup.gameId, res)
                         "QM1 WBFS created: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                     }
                     convertToWbfsForWii && backup.format == DiscFormat.CISO -> {
@@ -233,6 +234,7 @@ class JobQueueManager(
                             maxSplitBytes = splitBytes,
                             progressListener = listener
                         )
+                        logWbfsBootVerification("CISO→WBFS", backup.gameId, res)
                         "QM1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
                     }
                     convertToWbfsForWii && isRvzOrWia -> {
@@ -249,6 +251,7 @@ class JobQueueManager(
                             fallbackFileName = backup.primaryFileName,
                             progressListener = listener
                         )
+                        logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
                         "QM1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                     }
                     isRvzOrWia -> {
@@ -349,6 +352,7 @@ class JobQueueManager(
                         ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                         progressListener = listener
                     )
+                    logWbfsBootVerification("ISO→WBFS", backup.gameId, res)
                     "Created $folderName/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors)"
                 }
                 JobOperationType.CONVERT_WBFS_TO_ISO -> {
@@ -394,6 +398,7 @@ class JobQueueManager(
                         maxSplitBytes = splitBytes,
                         progressListener = listener
                     )
+                    logWbfsBootVerification("CISO→WBFS", backup.gameId, res)
                     "Created $folderName/$fileBase.wbfs (${res.outputParts.size} part(s))"
                 }
                 JobOperationType.CONVERT_RVZ_TO_ISO -> {
@@ -431,12 +436,7 @@ class JobQueueManager(
                         fallbackFileName = backup.primaryFileName,
                         progressListener = listener
                     )
-                    log(
-                        LogSeverity.INFO,
-                        "RVZ→WBFS",
-                        "WBFS verified for ${backup.gameId}",
-                        "allocated=${res.allocatedBlocks}/${res.totalBlocks}, writtenBytes=${res.bytesWritten} B, parts=${res.outputParts.size}"
-                    )
+                    logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
                     "Created $relSubPath/$fileBase.wbfs (${res.outputParts.size} part(s), " +
                         "${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                 }
@@ -856,6 +856,35 @@ class JobQueueManager(
                 }
             }
         }
+    }
+
+    private fun logWbfsBootVerification(
+        tag: String,
+        gameId: String,
+        res: com.example.io.ConversionResult
+    ) {
+        val check = res.bootVerification
+        if (check == null) {
+            log(
+                LogSeverity.INFO,
+                tag,
+                "WBFS erstellt für $gameId",
+                "allocated=${res.allocatedBlocks}/${res.totalBlocks}, writtenBytes=${res.bytesWritten} B, parts=${res.outputParts.size}"
+            )
+            return
+        }
+        val severity = if (check.allChecksPassed) LogSeverity.SUCCESS else LogSeverity.WARNING
+        val headline = if (check.allChecksPassed) {
+            "WBFS Boot-Check bestanden für $gameId"
+        } else {
+            "WBFS Boot-Check Warnung für $gameId"
+        }
+        log(
+            severity = severity,
+            tag = tag,
+            message = headline,
+            detail = "${check.diagnosticDetail} | Blöcke=${res.allocatedBlocks}/${res.totalBlocks}, Größe=${res.bytesWritten} B, Teile=${res.outputParts.size}"
+        )
     }
 
     private fun updateJob(jobId: String, transform: (BackupJob) -> BackupJob) {

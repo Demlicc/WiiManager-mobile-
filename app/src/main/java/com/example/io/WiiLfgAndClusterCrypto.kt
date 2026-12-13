@@ -166,7 +166,8 @@ object WiiClusterCrypto {
         clusterCount: Int,
         partKey: ByteArray,
         exceptions: List<WiaHashException>,
-        outClusters: ByteArray
+        outClusters: ByteArray,
+        outH2Table: ByteArray? = null
     ) {
         val count = clusterCount.coerceIn(0, SUBGROUP_CLUSTERS)
         if (count == 0) return
@@ -230,6 +231,11 @@ object WiiClusterCrypto {
             if (clusterIdx in 0 until count && inHeaderOff + 20 <= HASH_BLOCK_SIZE) {
                 System.arraycopy(exc.hash20, 0, outClusters, clusterIdx * CLUSTER_SIZE + inHeaderOff, 20)
             }
+        }
+
+        // Capture final pre-encryption H2 table (after hash exceptions) for H3 SHA-1 verification
+        if (outH2Table != null && outH2Table.size >= H2_REGION_SIZE) {
+            System.arraycopy(outClusters, H2_OFFSET, outH2Table, 0, H2_REGION_SIZE)
         }
 
         // 5. AES-128-CBC encrypt every cluster:

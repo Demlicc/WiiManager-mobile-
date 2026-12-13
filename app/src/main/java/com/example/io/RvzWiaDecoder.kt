@@ -12,6 +12,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.security.MessageDigest
 import java.util.Arrays
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -136,6 +137,13 @@ object RvzWiaDecoder {
         val exceptionLists: List<List<WiaHashException>>
     )
 
+    internal data class H3VerificationStats(
+        var checkedSubgroups: Int = 0,
+        var matchedSubgroups: Int = 0,
+        var mismatchedSubgroups: Int = 0,
+        var firstMismatchDetail: String? = null
+    )
+
     internal data class WbfsStreamSummary(
         val header: WiiDiscHeaderInfo,
         val discHeader: ByteArray,
@@ -144,7 +152,9 @@ object RvzWiaDecoder {
         val wbfsSecShift: Int,
         val nextPhysicalBlock: Int,
         val totalLogicalBlocks: Int,
-        val streamedIsoBytes: Long
+        val streamedIsoBytes: Long,
+        val h3CheckedSubgroups: Int = 0,
+        val h3Mismatches: Int = 0
     )
 
     suspend fun convertRvzToIso(
@@ -211,10 +221,12 @@ object RvzWiaDecoder {
     }
 
     /**
-     * Streams a verified Wii RVZ/WIA archive directly into authentic WBFS format
-     * (single or 4 GB FAT32-split `.wbfs` / `.wbf1`) without creating a temporary ISO file.
-     * Verifies exact streamed ISO length, non-empty allocated blocks, total WBFS output size,
-     * and flushes + syncs all output streams before patching the WBFS header.
+     * Unified RVZ/WIA -> 1:1 Disc Stream -> WBFS pipeline.
+     *
+     * Derives every 2 MiB (SL) / 4 MiB (DL) WBFS block strictly from the full 1:1 RVZ-to-ISO
+     * decoder stream (`streamDiscAsIso`) via `WbfsCodec.convertDiscStreamToWbfs` so `raw_data`,
+     * unencrypted partition headers (Ticket, TMD, Certs, H3 hash table), `pd[0]`, and `pd[1]`
+     * (H0/H1/H2 + AES-128-CBC encrypted `0x8000` sectors) land at their exact real disc offsets.
      */
     suspend fun convertRvzToWbfs(
         context: Context,
@@ -224,7 +236,7 @@ object RvzWiaDecoder {
         maxSplitBytes: Long,
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
-        scrubUpdatePartitions: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") scrubUpdatePartitions: Boolean = false,
         fallbackFileName: String = "",
         progressListener: TransferProgressListener? = null
     ): ConversionResult {
@@ -239,88 +251,25 @@ object RvzWiaDecoder {
                     throw IOException("GameCube discs should remain in ISO/CISO format for Nintendont; WBFS is Wii-only.")
                 }
 
-                val isDualLayer = archive.header.isoFileSize > BinaryUtils.WII_SL_SIZE
-                val wbfsSecShift = if (isDualLayer) {
-                    maxOf(requestedSectorShift, 22)
-                } else {
-                    requestedSectorShift.coerceIn(21, 23)
-                }
-                val wbfsSecSize = 1 shl wbfsSecShift
-                val blockZero = ByteArray(wbfsSecSize)
-                val alignedSplitBytes = WbfsCodec.alignWbfsSplitBytes(maxSplitBytes)
-
-                val writer = SplitOutputWriter(
+                val h3Stats = H3VerificationStats()
+                return WbfsCodec.convertDiscStreamToWbfs(
                     context = context,
+                    expectedDiscSize = archive.header.isoFileSize,
+                    sourceBytesRead = source.size,
                     targetDir = targetDir,
-                    baseName = baseFileName,
-                    extension = "wbfs",
-                    namingStyle = SplitNamingStyle.WBFS,
-                    maxPartBytes = alignedSplitBytes
-                )
-
-                val reporter = ThrottledProgressReporter(archive.header.isoFileSize, progressListener)
-
-                try {
-                    // Write placeholder WBFS block 0 (patched via random-write FD after all blocks finish)
-                    writer.write(blockZero, 0, wbfsSecSize)
-
-                    val summary = streamArchiveToWbfsBlocks(
+                    baseFileName = baseFileName,
+                    maxSplitBytes = maxSplitBytes,
+                    requestedSectorShift = requestedSectorShift,
+                    scrubEmptyBlocks = scrubEmptyBlocks,
+                    progressListener = progressListener,
+                    h3StatsProvider = { h3Stats.checkedSubgroups to h3Stats.mismatchedSubgroups }
+                ) { emitChunk ->
+                    streamDiscAsIso(
                         source = source,
                         archive = archive,
-                        requestedSectorShift = requestedSectorShift,
-                        scrubEmptyBlocks = scrubEmptyBlocks,
-                        scrubUpdatePartitions = scrubUpdatePartitions
-                    ) { _, _, blockData, blockLen, streamedDiscBytes ->
-                        writer.write(blockData, 0, blockLen)
-                        reporter.update(
-                            minOf(streamedDiscBytes, archive.header.isoFileSize),
-                            writer.currentFileName
-                        )
-                    }
-
-                    writer.close()
-
-                    val totalWbfsBytes = summary.nextPhysicalBlock.toLong() * (1L shl summary.wbfsSecShift)
-                    val allocatedBlocks = summary.nextPhysicalBlock - 1
-                    if (allocatedBlocks <= 0) {
-                        throw IOException("WBFS conversion produced 0 allocated disc blocks")
-                    }
-                    if (writer.totalBytesWritten != totalWbfsBytes) {
-                        throw IOException(
-                            "WBFS output size mismatch: expected=$totalWbfsBytes B, written=${writer.totalBytesWritten} B"
-                        )
-                    }
-
-                    val hdSecSize = 1 shl summary.hdSecShift
-                    val nHdSec = totalWbfsBytes / hdSecSize.toLong()
-                    WbfsCodec.populateWbfsHeaderBlock(
-                        blockZero = blockZero,
-                        nHdSec = nHdSec,
-                        hdSecShift = summary.hdSecShift,
-                        wbfsSecShift = summary.wbfsSecShift,
-                        discHeader = summary.discHeader,
-                        wlbaTable = summary.wlbaTable
+                        h3Stats = h3Stats,
+                        onChunk = emitChunk
                     )
-
-                    val firstDoc = writer.firstPartDocument()
-                        ?: throw IOException("No WBFS output file was created")
-                    val patchLen = hdSecSize + 256 + summary.wlbaTable.size * 2
-                    val patched = WbfsCodec.tryPatchWbfsHeaderInPlace(context, firstDoc.uri, blockZero, patchLen)
-                    if (!patched) {
-                        throw IOException("Storage provider rejected random-write header patching on ${firstDoc.name}")
-                    }
-
-                    reporter.update(archive.header.isoFileSize, firstDoc.name ?: "$baseFileName.wbfs", force = true)
-                    return ConversionResult(
-                        outputParts = writer.snapshotParts(),
-                        bytesRead = source.size,
-                        bytesWritten = totalWbfsBytes,
-                        allocatedBlocks = allocatedBlocks,
-                        totalBlocks = summary.totalLogicalBlocks
-                    )
-                } catch (t: Throwable) {
-                    writer.cleanupAllCreatedFiles()
-                    throw t
                 }
             }
         }
@@ -336,231 +285,50 @@ object RvzWiaDecoder {
         onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
     ): Pair<WiiDiscHeaderInfo, Long> {
         val archive = readAndVerifyArchive(source, fallbackFileName)
-        val written = streamDiscAsIso(source, archive, onChunk)
+        val written = streamDiscAsIso(source, archive, h3Stats = null, onChunk = onChunk)
         return archive.header to written
     }
 
+    /**
+     * Pure-JVM entry point for the unified RVZ -> 1:1 Disc Stream -> WBFS block pipeline
+     * (delegates directly to `WbfsCodec.streamDiscToWbfsBlocks` fed by `streamDiscAsIso`).
+     */
     internal suspend fun streamArchiveToWbfsConsumer(
         source: SeekableByteSource,
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
-        scrubUpdatePartitions: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") scrubUpdatePartitions: Boolean = false,
         fallbackFileName: String = "",
         onBlockReady: (blockIdx: Int, physBlock: Int, data: ByteArray, length: Int, streamedDiscBytes: Long) -> Unit
     ): WbfsStreamSummary {
         val archive = readAndVerifyArchive(source, fallbackFileName)
-        return streamArchiveToWbfsBlocks(
-            source = source,
-            archive = archive,
+        val h3Stats = H3VerificationStats()
+        val blockSummary = WbfsCodec.streamDiscToWbfsBlocks(
+            expectedDiscSize = archive.header.isoFileSize,
             requestedSectorShift = requestedSectorShift,
             scrubEmptyBlocks = scrubEmptyBlocks,
-            scrubUpdatePartitions = scrubUpdatePartitions,
+            streamDisc = { emitChunk ->
+                streamDiscAsIso(
+                    source = source,
+                    archive = archive,
+                    h3Stats = h3Stats,
+                    onChunk = emitChunk
+                )
+            },
             onBlockReady = onBlockReady
         )
-    }
-
-    private suspend fun streamArchiveToWbfsBlocks(
-        source: SeekableByteSource,
-        archive: ParsedArchive,
-        requestedSectorShift: Int,
-        scrubEmptyBlocks: Boolean,
-        scrubUpdatePartitions: Boolean,
-        onBlockReady: (blockIdx: Int, physBlock: Int, data: ByteArray, length: Int, streamedDiscBytes: Long) -> Unit
-    ): WbfsStreamSummary {
-        val isoFileSize = archive.header.isoFileSize
-        val isDualLayer = isoFileSize > BinaryUtils.WII_SL_SIZE
-        val virtualDiscSize = if (isDualLayer) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
-        val wbfsSecShift = if (isDualLayer) {
-            maxOf(requestedSectorShift, 22)
-        } else {
-            requestedSectorShift.coerceIn(21, 23)
-        }
-        val wbfsSecSize = 1 shl wbfsSecShift
-        val hdSecShift = 9
-        val totalLogicalBlocks = ((virtualDiscSize + wbfsSecSize.toLong() - 1L) / wbfsSecSize.toLong()).toInt()
-        val wlbaTable = IntArray(totalLogicalBlocks)
-        val discHeader = ByteArray(256)
-        val sectorBuffer = ByteArray(wbfsSecSize)
-
-        val partInfoRegion = ByteArray(0x10000)
-        var partitionLayout = WbfsCodec.WiiPartitionLayout(emptyList(), emptyList())
-        var scrubbableUpdateOffsets = emptySet<Long>()
-        var parsedPartitionTable = false
-
-        var sectorFill = 0
-        var currentBlockIdx = 0
-        var nextPhysicalBlock = 1
-
-        fun emitCompletedBlock(streamedBytesSoFar: Long) {
-            if (currentBlockIdx >= totalLogicalBlocks) return
-            val blockStartOff = currentBlockIdx.toLong() * wbfsSecSize.toLong()
-            val blockEndOff = blockStartOff + wbfsSecSize.toLong()
-
-            // When scrubbing update partitions, remove their entries from the 0x40000 partition table
-            // inside logical block 0 BEFORE writing block 0 so the table stays 100% consistent.
-            if (currentBlockIdx == 0 && scrubUpdatePartitions && scrubbableUpdateOffsets.isNotEmpty()) {
-                WbfsCodec.sanitizeWiiPartitionTableInBlockZero(sectorBuffer, scrubbableUpdateOffsets)
-            }
-
-            val protectedBlock = WbfsCodec.isProtectedEssentialBlock(
-                blockIdx = currentBlockIdx,
-                blockStart = blockStartOff,
-                blockEnd = blockEndOff,
-                keptPartitions = partitionLayout.keptPartitions
-            )
-            val inUpdateRegion = scrubUpdatePartitions &&
-                scrubbableUpdateOffsets.isNotEmpty() &&
-                WbfsCodec.canSafelyScrubBlockForUpdate(
-                    blockStart = blockStartOff,
-                    blockEnd = blockEndOff,
-                    layout = partitionLayout,
-                    scrubbableUpdateOffsets = scrubbableUpdateOffsets
-                )
-            val skipBlock = !protectedBlock && (
-                inUpdateRegion ||
-                    (scrubEmptyBlocks && BinaryUtils.isBufferAllZero(sectorBuffer, wbfsSecSize))
-                )
-
-            if (!skipBlock) {
-                if (nextPhysicalBlock > 0xFFFF) {
-                    throw IOException("WBFS physical block index exceeded 16-bit wlba_table capacity")
-                }
-                wlbaTable[currentBlockIdx] = nextPhysicalBlock
-                onBlockReady(currentBlockIdx, nextPhysicalBlock, sectorBuffer, wbfsSecSize, streamedBytesSoFar)
-                nextPhysicalBlock++
-            }
-            currentBlockIdx++
-            sectorFill = 0
-        }
-
-        val writtenIsoBytes = streamDiscAsIso(source, archive) { discOffset, bytes, length ->
-            // Capture 256-byte disc header at disc offset 0x00..0xFF
-            if (discOffset < 256L) {
-                val destOff = discOffset.toInt()
-                val copyLen = minOf(256 - destOff, length)
-                if (copyLen > 0) {
-                    System.arraycopy(bytes, 0, discHeader, destOff, copyLen)
-                }
-            }
-
-            // Always capture Wii partition table region (0x40000..0x4FFFF) so we know both kept
-            // partition headers (Ticket/TMD/Cert/H3 protection) and safe update-partition spans.
-            if (!parsedPartitionTable) {
-                val regionStart = 0x40000L
-                val regionEnd = 0x50000L
-                val chunkEnd = discOffset + length.toLong()
-                val overlapStart = maxOf(discOffset, regionStart)
-                val overlapEnd = minOf(chunkEnd, regionEnd)
-                if (overlapEnd > overlapStart) {
-                    val srcPos = (overlapStart - discOffset).toInt()
-                    val dstPos = (overlapStart - regionStart).toInt()
-                    val copyLen = (overlapEnd - overlapStart).toInt()
-                    System.arraycopy(bytes, srcPos, partInfoRegion, dstPos, copyLen)
-                }
-                if (chunkEnd >= regionEnd) {
-                    partitionLayout = extractWiiPartitionLayout(partInfoRegion, archive)
-                    scrubbableUpdateOffsets = if (scrubUpdatePartitions) {
-                        partitionLayout.updatePartitions
-                            .filter { u ->
-                                u.partOffset >= 0x50000L &&
-                                    partitionLayout.keptPartitions.none { k -> u.partOffset < k.endOffset && u.endOffset > k.partOffset }
-                            }
-                            .map { it.partOffset }
-                            .toSet()
-                    } else {
-                        emptySet()
-                    }
-                    parsedPartitionTable = true
-                }
-            }
-
-            var srcOff = 0
-            while (srcOff < length) {
-                val take = minOf(wbfsSecSize - sectorFill, length - srcOff)
-                System.arraycopy(bytes, srcOff, sectorBuffer, sectorFill, take)
-                sectorFill += take
-                srcOff += take
-                if (sectorFill == wbfsSecSize) {
-                    emitCompletedBlock(discOffset + srcOff.toLong())
-                }
-            }
-        }
-
-        if (writtenIsoBytes != isoFileSize) {
-            throw IOException(
-                "RVZ/WIA stream truncated during WBFS conversion: expected=$isoFileSize B, streamed=$writtenIsoBytes B"
-            )
-        }
-
-        // Flush final partial logical block (e.g., Wii SL ends mid-2 MiB block)
-        if (sectorFill > 0 && currentBlockIdx < totalLogicalBlocks) {
-            sectorBuffer.fill(0, sectorFill, wbfsSecSize)
-            emitCompletedBlock(writtenIsoBytes)
-        }
-
         return WbfsStreamSummary(
             header = archive.header,
-            discHeader = discHeader,
-            wlbaTable = wlbaTable,
-            hdSecShift = hdSecShift,
-            wbfsSecShift = wbfsSecShift,
-            nextPhysicalBlock = nextPhysicalBlock,
-            totalLogicalBlocks = totalLogicalBlocks,
-            streamedIsoBytes = writtenIsoBytes
+            discHeader = blockSummary.discHeader,
+            wlbaTable = blockSummary.wlbaTable,
+            hdSecShift = blockSummary.hdSecShift,
+            wbfsSecShift = blockSummary.wbfsSecShift,
+            nextPhysicalBlock = blockSummary.nextPhysicalBlock,
+            totalLogicalBlocks = blockSummary.totalLogicalBlocks,
+            streamedIsoBytes = blockSummary.streamedDiscBytes,
+            h3CheckedSubgroups = h3Stats.checkedSubgroups,
+            h3Mismatches = h3Stats.mismatchedSubgroups
         )
-    }
-
-    private fun extractWiiPartitionLayout(
-        partInfoRegion: ByteArray,
-        archive: ParsedArchive
-    ): WbfsCodec.WiiPartitionLayout {
-        val updates = mutableListOf<WbfsCodec.WiiPartitionSpan>()
-        val kept = mutableListOf<WbfsCodec.WiiPartitionSpan>()
-        val partitionBounds = archive.partitions.mapNotNull { part ->
-            val starts = listOfNotNull(
-                part.pd0.takeIf { it.nSectors > 0L }?.let { it.firstSector * WiiClusterCrypto.CLUSTER_SIZE.toLong() },
-                part.pd1.takeIf { it.nSectors > 0L }?.let { it.firstSector * WiiClusterCrypto.CLUSTER_SIZE.toLong() }
-            )
-            val ends = listOfNotNull(
-                part.pd0.takeIf { it.nSectors > 0L }?.let { (it.firstSector + it.nSectors) * WiiClusterCrypto.CLUSTER_SIZE.toLong() },
-                part.pd1.takeIf { it.nSectors > 0L }?.let { (it.firstSector + it.nSectors) * WiiClusterCrypto.CLUSTER_SIZE.toLong() }
-            )
-            if (starts.isEmpty() || ends.isEmpty()) null else starts.min()..ends.max()
-        }
-
-        for (g in 0 until 4) {
-            val count = BinaryUtils.readU32BE(partInfoRegion, g * 8).toInt().coerceIn(0, 32)
-            val tableOff = BinaryUtils.readU32BE(partInfoRegion, g * 8 + 4) shl 2
-            val relTableOff = tableOff - 0x40000L
-            if (count == 0 || relTableOff < 0L || relTableOff + count * 8L > partInfoRegion.size.toLong()) continue
-            val base = relTableOff.toInt()
-            for (p in 0 until count) {
-                val partOff = BinaryUtils.readU32BE(partInfoRegion, base + p * 8) shl 2
-                val partType = BinaryUtils.readU32BE(partInfoRegion, base + p * 8 + 4).toInt()
-                if (partOff <= 0L) continue
-                val matched = partitionBounds.firstOrNull { bound ->
-                    bound.first >= partOff && bound.first <= partOff + 0x200000L
-                }
-                val dataOffset = if (matched != null) {
-                    (matched.first - partOff).coerceAtLeast(0x20000L)
-                } else {
-                    0x20000L
-                }
-                val dataSize = if (matched != null) {
-                    (matched.last - matched.first).coerceAtLeast(0L)
-                } else {
-                    0L
-                }
-                val span = WbfsCodec.WiiPartitionSpan(
-                    partOffset = partOff,
-                    dataOffset = dataOffset,
-                    dataSize = dataSize,
-                    partType = partType
-                )
-                if (partType == 1) updates.add(span) else kept.add(span)
-            }
-        }
-        return WbfsCodec.WiiPartitionLayout(updatePartitions = updates, keptPartitions = kept)
     }
 
     private fun readAndVerifyArchive(source: SeekableByteSource, fallbackFileName: String): ParsedArchive {
@@ -666,9 +434,29 @@ object RvzWiaDecoder {
         return ParsedArchive(header, partitions, rawDataEntries, groups)
     }
 
+    private data class PendingPartitionCapture(
+        val partOff: Long,
+        val headerBuf: ByteArray = ByteArray(0x2C0),
+        var headerComplete: Boolean = false,
+        var dataStartOff: Long = 0L,
+        var dataEndOff: Long = 0L,
+        var h3StartOff: Long = 0L,
+        var ticketKey: ByteArray? = null,
+        var h3Table: ByteArray? = null
+    )
+
+    private data class CapturedPartitionMeta(
+        val partOff: Long,
+        val dataStartOff: Long,
+        val dataEndOff: Long,
+        val ticketKey: ByteArray?,
+        val h3Table: ByteArray?
+    )
+
     private suspend fun streamDiscAsIso(
         source: SeekableByteSource,
         archive: ParsedArchive,
+        h3Stats: H3VerificationStats? = null,
         onChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit
     ): Long {
         val header = archive.header
@@ -705,15 +493,17 @@ object RvzWiaDecoder {
         }
         regions.sortBy { it.startOffset }
 
-        // Optional Ticket-derived Title Key fallback if any wia_part_t carries an all-zero part_key
-        val needsTicketKeyFallback = archive.partitions.any { BinaryUtils.isBufferAllZero(it.partKey, 16) }
-        val partTableBuf = if (needsTicketKeyFallback) ByteArray(0x10000) else null
+        // Always capture the Wii partition table (0x40000..0x4FFFF) and each partition's unencrypted
+        // header (Ticket Title Key, data_off, H3 hash table 0x18000 B) as raw_data streams past,
+        // enabling anchored LFG-PRNG offsets, Ticket key fallback, and live SHA-1(H2)==H3 verification.
+        val isWiiDisc = archive.partitions.isNotEmpty()
+        val partTableBuf = if (isWiiDisc) ByteArray(0x10000) else null
         var partTableParsed = false
-        val pendingPartHeaders = HashMap<Long, ByteArray>() // partOff -> 0x2C0 header buffer
-        val ticketKeyByDataStart = HashMap<Long, ByteArray>()
+        val pendingCaptures = HashMap<Long, PendingPartitionCapture>()
+        val capturedPartitions = ArrayList<CapturedPartitionMeta>()
 
-        fun captureChunkForTicketFallback(chunkOffset: Long, chunkBytes: ByteArray, chunkLen: Int) {
-            if (!needsTicketKeyFallback || partTableBuf == null) return
+        fun captureWiiPartitionMetadata(chunkOffset: Long, chunkBytes: ByteArray, chunkLen: Int) {
+            if (!isWiiDisc || partTableBuf == null) return
             val chunkEnd = chunkOffset + chunkLen.toLong()
             if (!partTableParsed) {
                 val overlapStart = maxOf(chunkOffset, 0x40000L)
@@ -733,51 +523,101 @@ object RvzWiaDecoder {
                         val count = BinaryUtils.readU32BE(partTableBuf, g * 8).toInt().coerceIn(0, 32)
                         val tableOff = BinaryUtils.readU32BE(partTableBuf, g * 8 + 4) shl 2
                         val rel = tableOff - 0x40000L
-                        if (count == 0 || rel < 0L || rel + count * 8L > partTableBuf.size.toLong()) continue
+                        if (count == 0 || rel < 0L || rel + count.toLong() * 8L > partTableBuf.size.toLong()) continue
                         val base = rel.toInt()
                         for (p in 0 until count) {
                             val partOff = BinaryUtils.readU32BE(partTableBuf, base + p * 8) shl 2
                             if (partOff >= 0x50000L) {
-                                pendingPartHeaders[partOff] = ByteArray(0x2C0)
+                                pendingCaptures[partOff] = PendingPartitionCapture(partOff = partOff)
                             }
                         }
                     }
                 }
             }
-            if (pendingPartHeaders.isNotEmpty()) {
-                val completedOffsets = ArrayList<Long>()
-                for ((partOff, hdrBuf) in pendingPartHeaders) {
-                    val hdrEnd = partOff + hdrBuf.size.toLong()
-                    val overlapStart = maxOf(chunkOffset, partOff)
-                    val overlapEnd = minOf(chunkEnd, hdrEnd)
-                    if (overlapEnd > overlapStart) {
-                        System.arraycopy(
-                            chunkBytes,
-                            (overlapStart - chunkOffset).toInt(),
-                            hdrBuf,
-                            (overlapStart - partOff).toInt(),
-                            (overlapEnd - overlapStart).toInt()
-                        )
-                    }
-                    if (chunkEnd >= hdrEnd) {
-                        completedOffsets.add(partOff)
-                        runCatching {
-                            val rawDataOff = BinaryUtils.readU32BE(hdrBuf, 0x2B8) shl 2
+            if (pendingCaptures.isNotEmpty()) {
+                val finishedOffsets = ArrayList<Long>()
+                for ((partOff, cap) in pendingCaptures) {
+                    if (!cap.headerComplete) {
+                        val hdrEnd = partOff + cap.headerBuf.size.toLong()
+                        val overlapStart = maxOf(chunkOffset, partOff)
+                        val overlapEnd = minOf(chunkEnd, hdrEnd)
+                        if (overlapEnd > overlapStart) {
+                            System.arraycopy(
+                                chunkBytes,
+                                (overlapStart - chunkOffset).toInt(),
+                                cap.headerBuf,
+                                (overlapStart - partOff).toInt(),
+                                (overlapEnd - overlapStart).toInt()
+                            )
+                        }
+                        if (chunkEnd >= hdrEnd) {
+                            cap.headerComplete = true
+                            val rawH3Off = BinaryUtils.readU32BE(cap.headerBuf, 0x2B4) shl 2
+                            val h3Off = if (rawH3Off in 0x2C0L..0x200000L) rawH3Off else 0x8000L
+                            val rawDataOff = BinaryUtils.readU32BE(cap.headerBuf, 0x2B8) shl 2
                             val dataOff = if (rawDataOff in 0x2C0L..0x200000L) rawDataOff else 0x20000L
-                            val decryptedKey = WiiClusterCrypto.decryptTitleKeyFromTicket(hdrBuf, 0)
-                            ticketKeyByDataStart[partOff + dataOff] = decryptedKey
+                            val dataSize = BinaryUtils.readU32BE(cap.headerBuf, 0x2BC) shl 2
+                            cap.dataStartOff = partOff + dataOff
+                            cap.dataEndOff = cap.dataStartOff + dataSize
+                            cap.h3StartOff = partOff + h3Off
+                            cap.ticketKey = runCatching {
+                                WiiClusterCrypto.decryptTitleKeyFromTicket(cap.headerBuf, 0)
+                            }.getOrNull()
+                            if (h3Stats != null) {
+                                cap.h3Table = ByteArray(0x18000)
+                            }
+                        }
+                    }
+                    if (cap.headerComplete) {
+                        val h3Buf = cap.h3Table
+                        if (h3Buf != null) {
+                            val h3End = cap.h3StartOff + h3Buf.size.toLong()
+                            val overlapStart = maxOf(chunkOffset, cap.h3StartOff)
+                            val overlapEnd = minOf(chunkEnd, h3End)
+                            if (overlapEnd > overlapStart) {
+                                System.arraycopy(
+                                    chunkBytes,
+                                    (overlapStart - chunkOffset).toInt(),
+                                    h3Buf,
+                                    (overlapStart - cap.h3StartOff).toInt(),
+                                    (overlapEnd - overlapStart).toInt()
+                                )
+                            }
+                            if (chunkEnd >= h3End || chunkEnd >= cap.dataStartOff) {
+                                finishedOffsets.add(partOff)
+                                capturedPartitions.add(
+                                    CapturedPartitionMeta(
+                                        partOff = partOff,
+                                        dataStartOff = cap.dataStartOff,
+                                        dataEndOff = cap.dataEndOff,
+                                        ticketKey = cap.ticketKey,
+                                        h3Table = h3Buf
+                                    )
+                                )
+                            }
+                        } else {
+                            finishedOffsets.add(partOff)
+                            capturedPartitions.add(
+                                CapturedPartitionMeta(
+                                    partOff = partOff,
+                                    dataStartOff = cap.dataStartOff,
+                                    dataEndOff = cap.dataEndOff,
+                                    ticketKey = cap.ticketKey,
+                                    h3Table = null
+                                )
+                            )
                         }
                     }
                 }
-                for (done in completedOffsets) {
-                    pendingPartHeaders.remove(done)
+                for (done in finishedOffsets) {
+                    pendingCaptures.remove(done)
                 }
             }
         }
 
         val wrappedOnChunk: (Long, ByteArray, Int) -> Unit = { off, bytes, len ->
-            if (needsTicketKeyFallback) {
-                captureChunkForTicketFallback(off, bytes, len)
+            if (isWiiDisc) {
+                captureWiiPartitionMetadata(off, bytes, len)
             }
             onChunk(off, bytes, len)
         }
@@ -815,8 +655,14 @@ object RvzWiaDecoder {
                     discPos = streamRawRegion(source, archive, region, discPos, totalIsoSize, wrappedOnChunk)
                 }
                 is DiscRegion.Partition -> {
+                    val matchedMeta = capturedPartitions.firstOrNull { meta ->
+                        region.startOffset == meta.dataStartOff ||
+                            (meta.dataEndOff > meta.dataStartOff &&
+                                region.startOffset >= meta.dataStartOff &&
+                                region.startOffset < meta.dataEndOff)
+                    }
                     val effectiveKey = if (BinaryUtils.isBufferAllZero(region.entry.partKey, 16)) {
-                        ticketKeyByDataStart[region.startOffset] ?: region.entry.partKey
+                        matchedMeta?.ticketKey ?: region.entry.partKey
                     } else {
                         region.entry.partKey
                     }
@@ -825,6 +671,8 @@ object RvzWiaDecoder {
                         archive = archive,
                         region = region,
                         effectivePartKey = effectiveKey,
+                        capturedMeta = matchedMeta,
+                        h3Stats = h3Stats,
                         startDiscPos = discPos,
                         totalIsoSize = totalIsoSize,
                         onChunk = wrappedOnChunk
@@ -908,6 +756,8 @@ object RvzWiaDecoder {
         archive: ParsedArchive,
         region: DiscRegion.Partition,
         effectivePartKey: ByteArray,
+        capturedMeta: CapturedPartitionMeta?,
+        h3Stats: H3VerificationStats?,
         startDiscPos: Long,
         totalIsoSize: Long,
         onChunk: (Long, ByteArray, Int) -> Unit
@@ -919,24 +769,43 @@ object RvzWiaDecoder {
         val pd0End = pd0.firstSector + pd0.nSectors
         val pd1Start = pd1.firstSector
         val pd1End = pd1.firstSector + pd1.nSectors
-        val partBaseFirstSector = region.partBaseFirstSector
-        val totalPartSectors = region.partEndSector - partBaseFirstSector
+
+        // Anchor the 64-cluster subgroup grid AND LFG-PRNG decrypted byte offset strictly to the
+        // partition's real data start sector (`(part_off + data_off) / 0x8000`) when captured from
+        // the partition header, falling back to `region.partBaseFirstSector` otherwise.
+        val partDataStartSector = capturedMeta
+            ?.takeIf { it.dataStartOff > 0L && it.dataStartOff % WiiClusterCrypto.CLUSTER_SIZE.toLong() == 0L }
+            ?.let { it.dataStartOff / WiiClusterCrypto.CLUSTER_SIZE.toLong() }
+            ?.takeIf { it <= region.partBaseFirstSector }
+            ?: region.partBaseFirstSector
+        val firstAlignedSubgroupSector = partDataStartSector +
+            ((region.partBaseFirstSector - partDataStartSector) / WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()) *
+            WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()
+        val totalAlignedSectors = region.partEndSector - firstAlignedSubgroupSector
         val sectorsPerGroup = maxOf(1, header.chunkSize / WiiClusterCrypto.CLUSTER_SIZE)
         var discPos = startDiscPos
 
         val subgroupPayloads = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.PAYLOAD_SIZE)
         val encryptedSubgroup = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE)
+        val h3Table = capturedMeta?.h3Table
+        val subgroupH2Buf = if (h3Stats != null && h3Table != null) {
+            ByteArray(WiiClusterCrypto.H2_REGION_SIZE)
+        } else {
+            null
+        }
+        val sha1ForH3 = if (subgroupH2Buf != null) MessageDigest.getInstance("SHA-1") else null
+
         var cachedGroupIdx = -1
         var cachedGroup: DecodedPartitionGroup? = null
 
-        var sectorFromPartBase = 0L
-        while (sectorFromPartBase < totalPartSectors && discPos < totalIsoSize) {
+        var sectorOffsetFromAligned = 0L
+        while (sectorOffsetFromAligned < totalAlignedSectors && discPos < totalIsoSize) {
             currentCoroutineContext().ensureActive()
             val subCount = minOf(
                 WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong(),
-                totalPartSectors - sectorFromPartBase
+                totalAlignedSectors - sectorOffsetFromAligned
             ).toInt()
-            val subgroupStartAbsSector = partBaseFirstSector + sectorFromPartBase
+            val subgroupStartAbsSector = firstAlignedSubgroupSector + sectorOffsetFromAligned
             val subgroupExceptions = ArrayList<WiaHashException>()
             Arrays.fill(subgroupPayloads, 0, subCount * WiiClusterCrypto.PAYLOAD_SIZE, 0.toByte())
 
@@ -951,7 +820,6 @@ object RvzWiaDecoder {
                 }
 
                 if (activePd == null) {
-                    // Unmapped gap sector between pd0 and pd1
                     subIdx++
                     continue
                 }
@@ -970,8 +838,9 @@ object RvzWiaDecoder {
                 val groupStartInPd = relGroupIdx.toLong() * sectorsPerGroup.toLong()
                 val sectorsInThisGroup = minOf(sectorsPerGroup.toLong(), activePd.nSectors - groupStartInPd).toInt()
                 val groupAbsStartSector = activePd.firstSector + groupStartInPd
+                // Exact decrypted byte offset from partition data start (for 0x8000 LFG-PRNG alignment)
                 val partitionDataByteOffset =
-                    (groupAbsStartSector - partBaseFirstSector) * WiiClusterCrypto.PAYLOAD_SIZE.toLong()
+                    (groupAbsStartSector - partDataStartSector) * WiiClusterCrypto.PAYLOAD_SIZE.toLong()
 
                 val existingCached = cachedGroup
                 val decoded = if (cachedGroupIdx == groupIdx && existingCached != null) {
@@ -1038,7 +907,6 @@ object RvzWiaDecoder {
 
             val subgroupBytesLong = subCount.toLong() * WiiClusterCrypto.CLUSTER_SIZE.toLong()
             if (!anySectorCovered) {
-                // Entire 64-cluster subgroup sits in an unmapped gap between pd0 and pd1
                 Arrays.fill(encryptedSubgroup, 0, subgroupBytesLong.toInt(), 0.toByte())
             } else {
                 // Every covered Wii partition subgroup (including data_size == 0 zero-payload groups!)
@@ -1048,8 +916,46 @@ object RvzWiaDecoder {
                     clusterCount = subCount,
                     partKey = effectivePartKey,
                     exceptions = subgroupExceptions,
-                    outClusters = encryptedSubgroup
+                    outClusters = encryptedSubgroup,
+                    outH2Table = subgroupH2Buf
                 )
+
+                // Real-time H3 consistency check: SHA-1(H2) must equal the 20-byte entry in H3[subgroupIdx]
+                if (h3Stats != null && h3Table != null && subgroupH2Buf != null && sha1ForH3 != null) {
+                    val subgroupIdx = ((subgroupStartAbsSector - partDataStartSector) /
+                        WiiClusterCrypto.SUBGROUP_CLUSTERS.toLong()).toInt()
+                    val h3EntryOff = subgroupIdx * 20
+                    if (subgroupIdx >= 0 && h3EntryOff + 20 <= h3Table.size) {
+                        var h3EntryNonZero = false
+                        for (k in 0 until 20) {
+                            if (h3Table[h3EntryOff + k] != 0.toByte()) {
+                                h3EntryNonZero = true
+                                break
+                            }
+                        }
+                        if (h3EntryNonZero) {
+                            sha1ForH3.reset()
+                            val actualH3 = sha1ForH3.digest(subgroupH2Buf)
+                            var matches = true
+                            for (k in 0 until 20) {
+                                if (actualH3[k] != h3Table[h3EntryOff + k]) {
+                                    matches = false
+                                    break
+                                }
+                            }
+                            h3Stats.checkedSubgroups++
+                            if (matches) {
+                                h3Stats.matchedSubgroups++
+                            } else {
+                                h3Stats.mismatchedSubgroups++
+                                if (h3Stats.firstMismatchDetail == null) {
+                                    h3Stats.firstMismatchDetail =
+                                        "Part@0x${capturedMeta.partOff.toString(16)} subgroup #$subgroupIdx"
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             val subgroupStartDiscOff = subgroupStartAbsSector * WiiClusterCrypto.CLUSTER_SIZE.toLong()
@@ -1068,7 +974,7 @@ object RvzWiaDecoder {
                 discPos += writable.toLong()
             }
 
-            sectorFromPartBase += subCount.toLong()
+            sectorOffsetFromAligned += subCount.toLong()
         }
 
         return discPos
