@@ -92,7 +92,8 @@ object WbfsCodec {
                         while (bytesInSector < toRead) {
                             val step = minOf(chunkBufSize, toRead - bytesInSector)
                             val n = input.read(sectorBuffer, bytesInSector, step)
-                            if (n <= 0) break
+                            if (n < 0) break
+                            if (n == 0) continue
                             bytesInSector += n
                         }
                     }
@@ -121,6 +122,11 @@ object WbfsCodec {
 
             // Build final authentic wbfs_head_t + wbfs_disc_info_t in blockZero
             val totalWbfsBytes = nextPhysicalBlock.toLong() * wbfsSecSize.toLong()
+            if (writer.totalBytesWritten != totalWbfsBytes) {
+                throw IOException(
+                    "WBFS output size mismatch: expected=$totalWbfsBytes B, written=${writer.totalBytesWritten} B"
+                )
+            }
             val nHdSec = totalWbfsBytes / hdSecSize.toLong()
             populateWbfsHeaderBlock(
                 blockZero = blockZero,
@@ -245,6 +251,11 @@ object WbfsCodec {
                 }
 
                 writer.close()
+                if (writtenTotal != targetIsoSize || writer.totalBytesWritten != targetIsoSize) {
+                    throw IOException(
+                        "WBFS→ISO size verification failed: expected=$targetIsoSize B, written=${writer.totalBytesWritten} B"
+                    )
+                }
                 reporter.update(targetIsoSize, writer.currentFileName, force = true)
                 return ConversionResult(
                     outputParts = writer.snapshotParts(),
@@ -303,7 +314,8 @@ object WbfsCodec {
                     var got = 0
                     while (got < toRead) {
                         val n = input.read(blockBuf, got, toRead - got)
-                        if (n <= 0) break
+                        if (n < 0) break
+                        if (n == 0) continue
                         got += n
                     }
                     if (got < blockSize) blockBuf.fill(0, got, blockSize)
@@ -564,7 +576,7 @@ object WbfsCodec {
         }
     }
 
-    private fun populateWbfsHeaderBlock(
+    internal fun populateWbfsHeaderBlock(
         blockZero: ByteArray,
         nHdSec: Long,
         hdSecShift: Int,
@@ -594,7 +606,7 @@ object WbfsCodec {
         }
     }
 
-    private fun tryPatchWbfsHeaderInPlace(
+    internal fun tryPatchWbfsHeaderInPlace(
         context: Context,
         uri: Uri,
         headerBytes: ByteArray,
@@ -658,7 +670,8 @@ object WbfsCodec {
         var offset = 0
         while (offset < length) {
             val n = input.read(dest, offset, length - offset)
-            if (n <= 0) throw IOException("Unexpected EOF while reading disc header")
+            if (n < 0) throw IOException("Unexpected EOF while reading disc header")
+            if (n == 0) continue
             offset += n
         }
     }

@@ -98,6 +98,7 @@ fun TinyWiiApp(
     val homebrewState by viewModel.homebrewUiState.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val pendingTargetRequest by viewModel.pendingTargetRequest.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -176,6 +177,23 @@ fun TinyWiiApp(
             pendingCustomDestCallback?.invoke(uri, name)
         }
         pendingCustomDestCallback = null
+    }
+
+    // One-time SAF folder picker triggered automatically ONLY when no default target drive is saved yet
+    val autoTargetDrivePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.onAutoTargetDrivePicked(uri)
+        } else {
+            viewModel.cancelPendingTargetRequest()
+        }
+    }
+
+    LaunchedEffect(pendingTargetRequest) {
+        if (pendingTargetRequest != null) {
+            autoTargetDrivePickerLauncher.launch(null)
+        }
     }
 
     val activeJobsCount = jobs.count { !it.status.isTerminal }
@@ -278,8 +296,8 @@ fun TinyWiiApp(
                             onSearchChange = { viewModel.setHomebrewSearch(it) },
                             onCategoryChange = { viewModel.setHomebrewCategory(it) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
-                            onInstallApp = { app, uri, name ->
-                                viewModel.installHomebrewApp(app, uri, name)
+                            onRequestInstallApp = { app ->
+                                viewModel.requestInstallHomebrewApp(app)
                             },
                             onInstallCustomZip = { slug, url, uri, name ->
                                 viewModel.installCustomHomebrewZip(slug, url, uri, name)

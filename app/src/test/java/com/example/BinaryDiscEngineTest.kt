@@ -707,4 +707,141 @@ class BinaryDiscEngineTest {
         assertEquals(isoFileSize, written)
         assertEquals(isoFileSize.toInt(), outIso.size())
     }
+
+    @Test
+    fun rvzWiaDecoder_64BitWiiSlFull438GbIsoAndDirectWbfsStream_noIntOverflowTruncation() = kotlinx.coroutines.test.runTest {
+        // Regression test for the exact ~100–386 MB truncation bug:
+        // On a 4.38 GiB Wii SL disc (4,699,979,776 B = 0x1_1824_0000), once discPos > 0x1824_0000 (~386 MiB),
+        // (totalIsoSize - discPos) sits in [0x8000_0000..0xFFFF_FFFF], which overflowed to a NEGATIVE Int!
+        val isoFileSize = BinaryUtils.WII_SL_SIZE // 4,699,979,776 L (~4.38 GiB)
+        val chunkSize = 0x20000 // 128 KiB = 4 Wii clusters
+        val partKey = ByteArray(16) { (it + 0x31).toByte() }
+        val payloadBytes = ByteArray(4 * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE) { ((it * 17 + 5) and 0xFF).toByte() }
+        val partGroupData = ByteArray(4 + payloadBytes.size) // 2 B n_exc=0 + 2 B align pad + 4*0x7C00 payload
+        payloadBytes.copyInto(partGroupData, 4)
+
+        val baos = java.io.ByteArrayOutputStream()
+        baos.write(ByteArray(0x48 + 0xDC))
+        fun align4() { while (baos.size() % 4 != 0) baos.write(0) }
+
+        align4(); val partGroupOff = baos.size().toLong(); baos.write(partGroupData)
+
+        // 3 partition regions spanning before and well past the 386 MiB Int-overflow boundary + 2 GiB boundary:
+        // Part 0: 0x0500_0000 (80 MiB), 8 sectors (group 0 = real data, group 1 = zeroed data_size==0)
+        // Part 1: 0x2000_0000 (512 MiB, inside [0x8000_0000..0xFFFF_FFFF] remaining!), 4 sectors (group 2)
+        // Part 2: 0xA000_0000 (2.5 GiB), 4 sectors (group 3)
+        align4(); val partOff = baos.size().toLong()
+        val partTable = ByteArray(3 * 0x30)
+        fun writePart(idx: Int, firstSector: Long, nSectors: Long, groupIndex: Int, nGroups: Int) {
+            val base = idx * 0x30
+            partKey.copyInto(partTable, base)
+            BinaryUtils.writeU32BE(partTable, base + 16, firstSector)
+            BinaryUtils.writeU32BE(partTable, base + 20, nSectors)
+            BinaryUtils.writeU32BE(partTable, base + 24, groupIndex.toLong())
+            BinaryUtils.writeU32BE(partTable, base + 28, nGroups.toLong())
+        }
+        writePart(0, 0x0500_0000L / 0x8000L, 8L, 0, 2)
+        writePart(1, 0x2000_0000L / 0x8000L, 4L, 2, 1)
+        writePart(2, 0xA000_0000L / 0x8000L, 4L, 3, 1)
+        baos.write(partTable)
+
+        // rvz_group_t: 4 groups (groups 0, 2, 3 share partGroupOff; group 1 has data_size == 0!)
+        val groupTable = ByteArray(4 * 12)
+        fun writeGroup(idx: Int, off: Long, size: Int) {
+            val base = idx * 12
+            BinaryUtils.writeU32BE(groupTable, base, off ushr 2)
+            BinaryUtils.writeU32BE(groupTable, base + 4, size.toLong())
+            BinaryUtils.writeU32BE(groupTable, base + 8, 0L)
+        }
+        writeGroup(0, partGroupOff, partGroupData.size)
+        writeGroup(1, 0L, 0) // empty/zeroed group must emit zeroes cleanly without aborting
+        writeGroup(2, partGroupOff, partGroupData.size)
+        writeGroup(3, partGroupOff, partGroupData.size)
+        align4(); val groupOff = baos.size().toLong(); baos.write(groupTable)
+
+        val archiveBytes = baos.toByteArray()
+        val hdr = java.nio.ByteBuffer.wrap(archiveBytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+        hdr.putInt(0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ)
+        hdr.putInt(0x04, 0x01000000)
+        hdr.putInt(0x08, 0x01000000)
+        hdr.putInt(0x0C, 0xDC)
+        hdr.putLong(0x24, isoFileSize)
+        hdr.putLong(0x2C, archiveBytes.size.toLong())
+        hdr.putInt(0x48, 2) // Wii
+        hdr.putInt(0x4C, com.example.io.RvzWiaDecoder.COMPRESSION_NONE)
+        hdr.putInt(0x50, 0)
+        hdr.putInt(0x54, chunkSize)
+        "RMCE01".toByteArray(Charsets.US_ASCII).copyInto(archiveBytes, 0x58)
+        BinaryUtils.writeU32BE(archiveBytes, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+        "Mario Kart Wii".toByteArray(Charsets.UTF_8).copyInto(archiveBytes, 0x58 + 0x20)
+        hdr.putInt(0xD8, 3) // n_part
+        hdr.putInt(0xDC, 0x30)
+        hdr.putLong(0xE0, partOff)
+        hdr.putInt(0xFC, 0) // n_raw_data
+        hdr.putLong(0x100, 0L)
+        hdr.putInt(0x108, 0)
+        hdr.putInt(0x10C, 4) // n_groups
+        hdr.putLong(0x110, groupOff)
+        hdr.putInt(0x118, groupTable.size)
+
+        // 1. Verify full 4.38 GiB ISO streaming writes EVERY byte up to exact isoFileSize and non-zero data past 512 MiB & 2.5 GiB
+        var totalStreamed = 0L
+        var sawNonZeroAt80M = false
+        var sawZeroGroupAt80MPlus128K = true
+        var sawNonZeroAt512M = false
+        var sawNonZeroAt2560M = false
+        val (_, writtenIso) = com.example.io.RvzWiaDecoder.streamArchiveToConsumer(
+            source = com.example.io.ByteArrayByteSource(archiveBytes),
+            fallbackFileName = "RMCE01.rvz"
+        ) { discOffset, bytes, length ->
+            assertEquals(totalStreamed, discOffset)
+            totalStreamed += length.toLong()
+            val end = discOffset + length.toLong()
+            if (discOffset <= 0x0500_0000L && end > 0x0500_0000L) {
+                if (!BinaryUtils.isBufferAllZero(bytes, minOf(length, chunkSize))) sawNonZeroAt80M = true
+            }
+            if (discOffset >= 0x0502_0000L && end <= 0x0504_0000L) {
+                if (!BinaryUtils.isBufferAllZero(bytes, length)) sawZeroGroupAt80MPlus128K = false
+            }
+            if (discOffset <= 0x2000_0000L && end > 0x2000_0000L) {
+                if (!BinaryUtils.isBufferAllZero(bytes, length)) sawNonZeroAt512M = true
+            }
+            if (discOffset <= 0xA000_0000L && end > 0xA000_0000L) {
+                if (!BinaryUtils.isBufferAllZero(bytes, length)) sawNonZeroAt2560M = true
+            }
+        }
+        assertEquals(isoFileSize, writtenIso)
+        assertEquals(isoFileSize, totalStreamed)
+        assertTrue("Expected non-zero partition data at 80 MiB", sawNonZeroAt80M)
+        assertTrue("Expected zeroed group (data_size==0) at 80 MiB + 128 KiB to emit all zeroes", sawZeroGroupAt80MPlus128K)
+        assertTrue("Expected non-zero partition data at 512 MiB (past 386 MiB Int-overflow boundary!)", sawNonZeroAt512M)
+        assertTrue("Expected non-zero partition data at 2.5 GiB (past 2 GiB boundary!)", sawNonZeroAt2560M)
+
+        // 2. Verify direct streaming RVZ -> WBFS allocates exactly the 4 non-empty 2 MiB blocks and preserves valid disc header
+        val emittedLogicalBlocks = mutableListOf<Int>()
+        val wbfsSummary = com.example.io.RvzWiaDecoder.streamArchiveToWbfsConsumer(
+            source = com.example.io.ByteArrayByteSource(archiveBytes),
+            requestedSectorShift = 21, // 2 MiB
+            scrubEmptyBlocks = true,
+            scrubUpdatePartitions = false,
+            fallbackFileName = "RMCE01.rvz"
+        ) { blockIdx, _, _, length, _ ->
+            assertEquals(1 shl 21, length)
+            emittedLogicalBlocks.add(blockIdx)
+        }
+        assertEquals(isoFileSize, wbfsSummary.streamedIsoBytes)
+        assertEquals(
+            listOf(
+                0,
+                (0x0500_0000L / (1L shl 21)).toInt(),
+                (0x2000_0000L / (1L shl 21)).toInt(),
+                (0xA000_0000L / (1L shl 21)).toInt()
+            ),
+            emittedLogicalBlocks
+        )
+        assertEquals(5, wbfsSummary.nextPhysicalBlock) // block 0 header + 4 allocated data blocks
+        val parsedWbfsDiscHead = DiscHeaderParser.parseNintendoDiscHeader(wbfsSummary.discHeader, 0)
+        assertTrue(parsedWbfsDiscHead.validMagic)
+        assertEquals("RMCE01", parsedWbfsDiscHead.gameId)
+    }
 }

@@ -82,7 +82,7 @@ fun HomebrewScreen(
     onSearchChange: (String) -> Unit,
     onCategoryChange: (HomebrewCategory) -> Unit,
     onPickTargetDrive: () -> Unit,
-    onInstallApp: (HomebrewApp, Uri, String) -> Unit,
+    onRequestInstallApp: (HomebrewApp) -> Unit,
     onInstallCustomZip: (String, String, Uri, String) -> Unit,
     onPickCustomDestAndInstall: ((Uri, String) -> Unit) -> Unit,
     onCancelJob: (String) -> Unit = {},
@@ -264,17 +264,7 @@ fun HomebrewScreen(
                             app = app,
                             job = job,
                             onInstall = {
-                                if (targetDriveUri != null) {
-                                    onInstallApp(
-                                        app,
-                                        Uri.parse(targetDriveUri),
-                                        targetDriveName ?: "Target Drive"
-                                    )
-                                } else {
-                                    onPickCustomDestAndInstall { uri, name ->
-                                        onInstallApp(app, uri, name)
-                                    }
-                                }
+                                onRequestInstallApp(app)
                             },
                             onCancel = {
                                 job?.let { onCancelJob(it.id) }

@@ -70,6 +70,22 @@ sealed interface ActiveBackupDialog {
     data class CheatManager(val gameId: String, val gameTitle: String) : ActiveBackupDialog
 }
 
+sealed interface PendingTargetRequest {
+    data class GamesImportOrTransfer(
+        val backups: List<GameBackup>,
+        val isImportFromExternalPicker: Boolean
+    ) : PendingTargetRequest
+
+    data class HomebrewInstall(
+        val app: HomebrewApp
+    ) : PendingTargetRequest
+
+    data class HomebrewCustomZip(
+        val slug: String,
+        val zipUrl: String
+    ) : PendingTargetRequest
+}
+
 data class LibraryUiState(
     val settings: AppSettings = AppSettings(),
     val allBackups: List<GameBackup> = emptyList(),
@@ -142,6 +158,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _homebrewCatalog = MutableStateFlow<HomebrewCatalogState>(HomebrewCatalogState.Loading)
     private val _homebrewSearch = MutableStateFlow("")
     private val _homebrewCategory = MutableStateFlow(HomebrewCategory.ALL)
+    private val _pendingTargetRequest = MutableStateFlow<PendingTargetRequest?>(null)
+    val pendingTargetRequest: StateFlow<PendingTargetRequest?> = _pendingTargetRequest
     private var homebrewLoadedOnce = false
 
     private var scanJob: Job? = null
@@ -437,6 +455,126 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // --- Persisted Default Target Drive Resolution ---
+
+    private suspend fun resolveValidDefaultTarget(): Pair<Uri, String>? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val settings = settingsRepo.settingsFlow.first()
+        val savedUriStr = settings.targetDriveUri
+        if (!savedUriStr.isNullOrBlank()) {
+            val savedUri = runCatching { Uri.parse(savedUriStr) }.getOrNull()
+            if (savedUri != null && SafTreeHelper.hasTreeWritePermission(context, savedUri)) {
+                val resolvedName = settings.targetDriveName?.takeIf { it.isNotBlank() }
+                    ?: SafTreeHelper.getTreeDisplayName(context, savedUri)
+                return@withContext savedUri to resolvedName
+            }
+        }
+
+        // If user already mounted a writable USB/SD folder, adopt and persist it automatically as default target
+        val writableUsbMount = settings.mountedFolders.firstOrNull { folder ->
+            folder.sourceType == StorageSourceType.USB_SD &&
+                runCatching { SafTreeHelper.hasTreeWritePermission(context, Uri.parse(folder.uriString)) }
+                    .getOrDefault(false)
+        }
+        if (writableUsbMount != null) {
+            val usbUri = Uri.parse(writableUsbMount.uriString)
+            SafTreeHelper.takePersistablePermission(context, usbUri)
+            settingsRepo.setTargetDrive(writableUsbMount.uriString, writableUsbMount.displayName)
+            refreshTargetStorageSpace(writableUsbMount.uriString)
+            return@withContext usbUri to writableUsbMount.displayName
+        }
+
+        null
+    }
+
+    private suspend fun persistDefaultTargetDrive(treeUri: Uri, explicitName: String? = null): String {
+        val granted = SafTreeHelper.takePersistablePermission(context, treeUri)
+        val name = explicitName?.takeIf { it.isNotBlank() } ?: SafTreeHelper.getTreeDisplayName(context, treeUri)
+        val detectedSource = SafTreeHelper.detectStorageSourceType(context, treeUri)
+        if (!granted) {
+            jobQueueManager.log(LogSeverity.WARNING, "SAF", "Eingeschränkte URI-Berechtigung für Ziel $name")
+        }
+        settingsRepo.addMountedFolder(
+            MountedFolder(
+                uriString = treeUri.toString(),
+                displayName = name,
+                sourceType = detectedSource
+            )
+        )
+        settingsRepo.setTargetDrive(treeUri.toString(), name)
+        refreshTargetStorageSpace(treeUri.toString())
+        jobQueueManager.log(
+            LogSeverity.SUCCESS,
+            "TARGET",
+            "Standard-Ziel dauerhaft gespeichert: '$name' (${detectedSource.label})"
+        )
+        return name
+    }
+
+    fun onAutoTargetDrivePicked(treeUri: Uri) {
+        val pending = _pendingTargetRequest.value
+        _pendingTargetRequest.value = null
+        viewModelScope.launch {
+            val destName = persistDefaultTargetDrive(treeUri)
+            when (pending) {
+                is PendingTargetRequest.GamesImportOrTransfer -> {
+                    enqueueGamesWithDefaultSettings(
+                        backups = pending.backups,
+                        destRootUri = treeUri,
+                        destRootName = destName,
+                        isImport = pending.isImportFromExternalPicker
+                    )
+                }
+                is PendingTargetRequest.HomebrewInstall -> {
+                    installHomebrewApp(pending.app, treeUri, destName)
+                }
+                is PendingTargetRequest.HomebrewCustomZip -> {
+                    installCustomHomebrewZip(pending.slug, pending.zipUrl, treeUri, destName)
+                }
+                null -> {
+                    _snackbarMessage.value = "Standard-Ziel gespeichert: $destName"
+                }
+            }
+            rescanLibrary()
+        }
+    }
+
+    fun cancelPendingTargetRequest() {
+        _pendingTargetRequest.value = null
+    }
+
+    private suspend fun enqueueGamesWithDefaultSettings(
+        backups: List<GameBackup>,
+        destRootUri: Uri,
+        destRootName: String,
+        isImport: Boolean
+    ) {
+        val settings = settingsRepo.settingsFlow.first()
+        val splitBytes = if (settings.defaultSplitPreset == SplitPreset.CUSTOM) {
+            (settings.customSplitSizeMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
+        } else {
+            settings.defaultSplitPreset.maxBytes
+        }
+        backups.forEach { backup ->
+            jobQueueManager.enqueueTransferOrganized(
+                backup = backup,
+                targetRootUri = destRootUri,
+                targetRootName = destRootName,
+                convertToWbfsForWii = settings.defaultConvertWiiIsoToWbfs,
+                scrubEmptyBlocks = settings.scrubEmptyBlocksOnWbfs,
+                scrubUpdatePartitions = settings.scrubUpdatePartitions,
+                wbfsSectorShift = settings.wbfsSectorShift,
+                splitBytes = splitBytes,
+                settings = settings
+            )
+        }
+        clearSelection()
+        _activeDialog.value = null
+        _detailBackupId.value = null
+        val subFolderHint = if (backups.all { it.system == ConsoleSystem.GAMECUBE }) "games" else "wbfs"
+        val verb = if (isImport) "Import" else "Übertragung"
+        _snackbarMessage.value = "$verb gestartet (${backups.size}) → $destRootName/$subFolderHint/"
+    }
+
     // --- SAF Import from Internal Storage -> USB / SD / Target ---
 
     fun onImportDocumentsPicked(uris: List<Uri>) {
@@ -470,10 +608,22 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 }
-                _activeDialog.value = ActiveBackupDialog.ImportTransfer(
-                    backups = parsedBackups,
-                    isImportFromExternalPicker = true
-                )
+
+                val defaultTarget = resolveValidDefaultTarget()
+                if (defaultTarget != null) {
+                    enqueueGamesWithDefaultSettings(
+                        backups = parsedBackups,
+                        destRootUri = defaultTarget.first,
+                        destRootName = defaultTarget.second,
+                        isImport = true
+                    )
+                } else {
+                    _pendingTargetRequest.value = PendingTargetRequest.GamesImportOrTransfer(
+                        backups = parsedBackups,
+                        isImportFromExternalPicker = true
+                    )
+                    _snackbarMessage.value = "Bitte einmalig Ziel-Laufwerk (USB/SD) auswählen"
+                }
             } catch (e: Exception) {
                 val msg = e.message ?: "Failed to inspect selected files"
                 _snackbarMessage.value = msg
@@ -485,17 +635,31 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun openTransferDialogForSelection() {
         val selected = uiState.value.allBackups.filter { it.id in uiState.value.selectedIds }
         if (selected.isEmpty()) return
-        _activeDialog.value = ActiveBackupDialog.ImportTransfer(
-            backups = selected,
-            isImportFromExternalPicker = false
-        )
+        transferGamesAutomaticallyOrPromptTarget(selected)
     }
 
     fun openTransferDialogForSingle(backup: GameBackup) {
-        _activeDialog.value = ActiveBackupDialog.ImportTransfer(
-            backups = listOf(backup),
-            isImportFromExternalPicker = false
-        )
+        transferGamesAutomaticallyOrPromptTarget(listOf(backup))
+    }
+
+    private fun transferGamesAutomaticallyOrPromptTarget(backups: List<GameBackup>) {
+        viewModelScope.launch {
+            val defaultTarget = resolveValidDefaultTarget()
+            if (defaultTarget != null) {
+                enqueueGamesWithDefaultSettings(
+                    backups = backups,
+                    destRootUri = defaultTarget.first,
+                    destRootName = defaultTarget.second,
+                    isImport = false
+                )
+            } else {
+                _pendingTargetRequest.value = PendingTargetRequest.GamesImportOrTransfer(
+                    backups = backups,
+                    isImportFromExternalPicker = false
+                )
+                _snackbarMessage.value = "Bitte einmalig Ziel-Laufwerk (USB/SD) auswählen"
+            }
+        }
     }
 
     fun confirmImportOrTransfer(
@@ -512,6 +676,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         customFileBaseName: String? = null
     ) {
         val settings = uiState.value.settings
+        if (settings.targetDriveUri == null) {
+            viewModelScope.launch {
+                persistDefaultTargetDrive(destRootUri, destRootName)
+            }
+        }
         val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
             (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
         } else {
@@ -817,11 +986,26 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _homebrewCategory.value = category
     }
 
+    fun requestInstallHomebrewApp(app: HomebrewApp) {
+        viewModelScope.launch {
+            val defaultTarget = resolveValidDefaultTarget()
+            if (defaultTarget != null) {
+                installHomebrewApp(app, defaultTarget.first, defaultTarget.second)
+            } else {
+                _pendingTargetRequest.value = PendingTargetRequest.HomebrewInstall(app)
+                _snackbarMessage.value = "Bitte einmalig Ziel-Laufwerk (USB/SD) für /apps/ auswählen"
+            }
+        }
+    }
+
     fun installHomebrewApp(app: HomebrewApp, destUri: Uri, destName: String) {
-        if (uiState.value.settings.targetDriveUri == null) {
-            viewModelScope.launch {
-                settingsRepo.setTargetDrive(destUri.toString(), destName)
-                refreshTargetStorageSpace(destUri.toString())
+        viewModelScope.launch {
+            val currentSettings = settingsRepo.settingsFlow.first()
+            val hasCurrentValid = currentSettings.targetDriveUri?.let {
+                runCatching { SafTreeHelper.hasTreeWritePermission(context, Uri.parse(it)) }.getOrDefault(false)
+            } == true
+            if (!hasCurrentValid) {
+                persistDefaultTargetDrive(destUri, destName)
             }
         }
         jobQueueManager.enqueueHomebrewInstall(
@@ -830,7 +1014,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             targetRootName = destName,
             ioBufferKb = uiState.value.settings.ioBufferSizeKb
         )
-        _snackbarMessage.value = "Download gestartet: ${app.name} -> $destName"
+        _snackbarMessage.value = "Download gestartet: ${app.name} → $destName/apps/${app.slug}/"
     }
 
     fun installCustomHomebrewZip(slug: String, zipUrl: String, destUri: Uri, destName: String) {
@@ -864,6 +1048,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             if (!granted) {
                 jobQueueManager.log(LogSeverity.WARNING, "SAF", "Eingeschränkte URI-Berechtigung für $name")
             }
+            val currentSettings = settingsRepo.settingsFlow.first()
             // Mount with classified sourceType (INTERNAL vs USB_SD) so both sources never mix
             settingsRepo.addMountedFolder(
                 MountedFolder(
@@ -872,18 +1057,22 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     sourceType = detectedSource
                 )
             )
-            if (alsoSetAsTarget) {
+            val shouldPersistTarget = alsoSetAsTarget ||
+                (detectedSource == StorageSourceType.USB_SD && currentSettings.targetDriveUri == null)
+            if (shouldPersistTarget) {
                 settingsRepo.setTargetDrive(treeUri.toString(), name)
                 refreshTargetStorageSpace(treeUri.toString())
-                if (uiState.value.settings.mountedFolders.none { it.sourceType == StorageSourceType.INTERNAL }) {
+                if (alsoSetAsTarget && currentSettings.mountedFolders.none { it.sourceType == StorageSourceType.INTERNAL }) {
+                    _selectedSourceTab.value = detectedSource
+                } else if (!alsoSetAsTarget) {
                     _selectedSourceTab.value = detectedSource
                 }
                 jobQueueManager.log(
                     LogSeverity.SUCCESS,
                     "TARGET",
-                    "Ziel-Laufwerk gesetzt: '$name' (${detectedSource.label})"
+                    "Standard-Ziel-Laufwerk dauerhaft gesetzt: '$name' (${detectedSource.label})"
                 )
-                _snackbarMessage.value = "Ziel-Laufwerk (${detectedSource.shortBadge}): $name"
+                _snackbarMessage.value = "Standard-Ziel (${detectedSource.shortBadge}): $name"
             } else {
                 _selectedSourceTab.value = detectedSource
                 jobQueueManager.log(
@@ -1065,6 +1254,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         wbfsSectorShift: Int
     ) {
         val settings = uiState.value.settings
+        if (settings.targetDriveUri == null) {
+            viewModelScope.launch {
+                persistDefaultTargetDrive(destDirUri, destDirName)
+            }
+        }
         val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
             (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
         } else {

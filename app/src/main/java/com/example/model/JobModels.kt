@@ -8,6 +8,7 @@ enum class JobOperationType(val label: String) {
     CONVERT_CISO_TO_ISO("CISO → ISO"),
     CONVERT_CISO_TO_WBFS("CISO → WBFS"),
     CONVERT_RVZ_TO_ISO("RVZ / WIA → ISO"),
+    CONVERT_RVZ_TO_WBFS("RVZ / WIA → WBFS"),
     SPLIT_FILE("Split Image"),
     MERGE_PARTS("Merge Split Parts"),
     VERIFY_INTEGRITY("Verify & Hash"),

@@ -111,16 +111,18 @@ class SplitInputStream(
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         if (len == 0) return 0
-        if (!ensureOpenPart()) return -1
-        val toRead = minOf(len.toLong(), currentPartRemaining).toInt()
-        val n = currentStream!!.read(b, off, toRead)
-        if (n > 0) {
-            currentPartRemaining -= n.toLong()
-            return n
+        while (true) {
+            if (!ensureOpenPart()) return -1
+            val toRead = minOf(len.toLong(), currentPartRemaining).toInt()
+            val n = currentStream!!.read(b, off, toRead)
+            if (n > 0) {
+                currentPartRemaining -= n.toLong()
+                return n
+            }
+            if (n == 0) continue
+            // Part ended slightly earlier than metadata reported; advance to next part
+            currentPartRemaining = 0L
         }
-        // Part ended slightly earlier than metadata reported; advance to next part
-        currentPartRemaining = 0L
-        return read(b, off, len)
     }
 
     override fun skip(n: Long): Long {
@@ -213,14 +215,15 @@ class SplitRandomAccessReader(
             val part = mappedParts.firstOrNull { cursor >= it.startOffset && cursor < it.endOffsetExclusive }
                 ?: throw EOFException("No split part covers offset $cursor")
             val localOffset = cursor - part.startOffset
-            val avail = (part.endOffsetExclusive - cursor).toInt()
-            val chunk = minOf(remaining, avail)
+            val availLong = (part.endOffsetExclusive - cursor).coerceAtLeast(0L)
+            val chunk = minOf(remaining.toLong(), availLong).toInt()
 
             val bb = ByteBuffer.wrap(dest, outPos, chunk)
             var localPos = localOffset
             while (bb.hasRemaining()) {
                 val read = part.channel.read(bb, localPos)
                 if (read < 0) throw EOFException("Unexpected EOF in ${part.part.fileName} at $localPos")
+                if (read == 0) continue
                 localPos += read.toLong()
             }
 
@@ -324,6 +327,7 @@ class SplitOutputWriter(
             createdParts[lastIdx] = createdParts[lastIdx].copy(bytesWritten = currentPartBytes)
         }
         runCatching { currentOut?.flush() }
+        runCatching { currentPfd?.fileDescriptor?.sync() }
         runCatching { currentOut?.close() }
         runCatching { currentPfd?.close() }
         currentOut = null
@@ -414,7 +418,8 @@ suspend fun copyStreamWithProgress(
     while (true) {
         currentCoroutineContext().ensureActive()
         val read = input.read(buffer)
-        if (read <= 0) break
+        if (read < 0) break
+        if (read == 0) continue
         output.write(buffer, 0, read)
         processed += read.toLong()
         reporter.update(processed, output.currentFileName)

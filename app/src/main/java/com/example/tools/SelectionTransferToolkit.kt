@@ -33,6 +33,7 @@ object SelectionTransferToolkit {
         val fileBase = Qm1Naming.sanitizeName(customFileBaseName ?: "")
             .ifBlank { Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
 
+        val cleanRoot = targetDriveName.trim().trimEnd('/')
         return if (backup.system == ConsoleSystem.GAMECUBE) {
             val gcName = if (!customFileBaseName.isNullOrBlank()) {
                 fileBase
@@ -41,14 +42,22 @@ object SelectionTransferToolkit {
             } else {
                 "disc${backup.discNumber + 1}"
             }
-            val ext = backup.format.extension.ifBlank { "iso" }
-            "$targetDriveName/games/$folder/$gcName.$ext"
+            val ext = if (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) {
+                "iso"
+            } else {
+                backup.format.extension.ifBlank { "iso" }
+            }
+            val prefix = if (cleanRoot.equals("games", ignoreCase = true)) cleanRoot else "$cleanRoot/games"
+            "$prefix/$folder/$gcName.$ext"
         } else {
+            val isRvzOrWia = backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA
             val outExt = when {
-                convertWiiIsoToWbfs && (backup.format == DiscFormat.ISO || backup.format == DiscFormat.CISO) -> "wbfs"
+                convertWiiIsoToWbfs && (backup.format == DiscFormat.ISO || backup.format == DiscFormat.CISO || isRvzOrWia) -> "wbfs"
+                isRvzOrWia -> "iso"
                 else -> backup.format.extension.ifBlank { "wbfs" }
             }
-            "$targetDriveName/wbfs/$folder/$fileBase.$outExt"
+            val prefix = if (cleanRoot.equals("wbfs", ignoreCase = true)) cleanRoot else "$cleanRoot/wbfs"
+            "$prefix/$folder/$fileBase.$outExt"
         }
     }
 

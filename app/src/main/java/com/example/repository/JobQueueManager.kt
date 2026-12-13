@@ -103,6 +103,15 @@ class JobQueueManager(
         }
     }
 
+    private fun resolveGameBaseSubdir(targetRootName: String, system: ConsoleSystem): List<String> {
+        val cleanRoot = targetRootName.trim().trimEnd('/')
+        return if (system == ConsoleSystem.GAMECUBE) {
+            if (cleanRoot.equals("games", ignoreCase = true)) emptyList() else listOf("games")
+        } else {
+            if (cleanRoot.equals("wbfs", ignoreCase = true)) emptyList() else listOf("wbfs")
+        }
+    }
+
     /**
      * Automatic QM1 layout:
      * - Wii: `<Target>/wbfs/<Full Title> [<GAMEID>]/<GAMEID>.wbfs` (and `.wbf1`, `.wbf2` if split)
@@ -121,19 +130,40 @@ class JobQueueManager(
         customFolderName: String? = null,
         customFileBaseName: String? = null
     ) {
-        val op = if (convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.ISO) {
-            JobOperationType.CONVERT_ISO_TO_WBFS
-        } else {
-            JobOperationType.TRANSFER_ORGANIZED
+        val isRvzOrWia = backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA
+        val op = when {
+            convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.ISO -> {
+                JobOperationType.CONVERT_ISO_TO_WBFS
+            }
+            convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.CISO -> {
+                JobOperationType.CONVERT_CISO_TO_WBFS
+            }
+            convertToWbfsForWii && backup.system == ConsoleSystem.WII && isRvzOrWia -> {
+                JobOperationType.CONVERT_RVZ_TO_WBFS
+            }
+            isRvzOrWia -> {
+                JobOperationType.CONVERT_RVZ_TO_ISO
+            }
+            else -> JobOperationType.TRANSFER_ORGANIZED
         }
         val folderName = Qm1Naming.sanitizeName(customFolderName ?: "")
             .ifBlank { Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
         val fileBase = Qm1Naming.sanitizeName(customFileBaseName ?: "")
             .ifBlank { Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
-        val subPath = if (backup.system == ConsoleSystem.GAMECUBE) {
-            "games/$folderName"
+        val baseSegments = resolveGameBaseSubdir(targetRootName, backup.system)
+        val segments = baseSegments + folderName
+        val subPath = segments.joinToString("/")
+        val outExt = when (op) {
+            JobOperationType.CONVERT_ISO_TO_WBFS,
+            JobOperationType.CONVERT_CISO_TO_WBFS,
+            JobOperationType.CONVERT_RVZ_TO_WBFS -> "wbfs"
+            JobOperationType.CONVERT_RVZ_TO_ISO -> "iso"
+            else -> backup.format.extension.ifBlank { if (backup.system == ConsoleSystem.GAMECUBE) "iso" else "wbfs" }
+        }
+        val displayFileBase = if (backup.system == ConsoleSystem.GAMECUBE && customFileBaseName.isNullOrBlank()) {
+            if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
         } else {
-            "wbfs/$folderName"
+            fileBase
         }
 
         enqueueInternal(
@@ -141,32 +171,42 @@ class JobQueueManager(
             gameId = backup.gameId,
             operation = op,
             sourceSummary = "${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
-            targetSummary = "$targetRootName/$subPath/$fileBase",
-            totalBytes = backup.totalSizeBytes
+            targetSummary = "$targetRootName/$subPath/$displayFileBase.$outExt",
+            totalBytes = if (isRvzOrWia) {
+                backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
+            } else {
+                backup.totalSizeBytes
+            }
         ) { jobId ->
-            val segments = subPath.split("/").filter { it.isNotBlank() }
             val targetDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, segments)
             val listener = createProgressListener(jobId)
 
             if (backup.system == ConsoleSystem.GAMECUBE) {
-                val gcBase = if (!customFileBaseName.isNullOrBlank()) {
-                    fileBase
-                } else if (backup.discNumber == 0) {
-                    "game"
+                if (isRvzOrWia) {
+                    val srcUri = Uri.parse(backup.primaryUriString)
+                    val res = RvzWiaDecoder.convertRvzToIso(
+                        context = context,
+                        sourceUri = srcUri,
+                        targetDir = targetDir,
+                        baseFileName = displayFileBase,
+                        maxSplitBytes = splitBytes,
+                        fallbackFileName = backup.primaryFileName,
+                        progressListener = listener
+                    )
+                    "RVZ/WIA → ISO: $subPath/$displayFileBase.iso (${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
                 } else {
-                    "disc${backup.discNumber + 1}"
+                    val result = SplitMergeEngine.splitOrCopy(
+                        context = context,
+                        sourceParts = backup.parts,
+                        targetDir = targetDir,
+                        baseFileName = displayFileBase,
+                        format = backup.format,
+                        maxSplitBytes = splitBytes,
+                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                        progressListener = listener
+                    )
+                    "Transferred ${result.outputParts.size} file(s) -> $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()}"
                 }
-                val result = SplitMergeEngine.splitOrCopy(
-                    context = context,
-                    sourceParts = backup.parts,
-                    targetDir = targetDir,
-                    baseFileName = gcBase,
-                    format = backup.format,
-                    maxSplitBytes = splitBytes,
-                    ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
-                    progressListener = listener
-                )
-                "Transferred ${result.outputParts.size} file(s) -> $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()}"
             } else {
                 when {
                     convertToWbfsForWii && backup.format == DiscFormat.ISO -> {
@@ -195,6 +235,35 @@ class JobQueueManager(
                         )
                         "QM1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
                     }
+                    convertToWbfsForWii && isRvzOrWia -> {
+                        val srcUri = Uri.parse(backup.primaryUriString)
+                        val res = RvzWiaDecoder.convertRvzToWbfs(
+                            context = context,
+                            sourceUri = srcUri,
+                            targetDir = targetDir,
+                            baseFileName = fileBase,
+                            maxSplitBytes = splitBytes,
+                            requestedSectorShift = wbfsSectorShift,
+                            scrubEmptyBlocks = scrubEmptyBlocks,
+                            scrubUpdatePartitions = scrubUpdatePartitions,
+                            fallbackFileName = backup.primaryFileName,
+                            progressListener = listener
+                        )
+                        "QM1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                    }
+                    isRvzOrWia -> {
+                        val srcUri = Uri.parse(backup.primaryUriString)
+                        val res = RvzWiaDecoder.convertRvzToIso(
+                            context = context,
+                            sourceUri = srcUri,
+                            targetDir = targetDir,
+                            baseFileName = fileBase,
+                            maxSplitBytes = splitBytes,
+                            fallbackFileName = backup.primaryFileName,
+                            progressListener = listener
+                        )
+                        "QM1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
+                    }
                     else -> {
                         val res = SplitMergeEngine.splitOrCopy(
                             context = context,
@@ -215,7 +284,8 @@ class JobQueueManager(
 
     /**
      * Create / Convert backup using automatic QM1 folder + GAMEID file layout:
-     * `<destDir>/<Title> [<GAMEID>]/<GAMEID>.<ext>`
+     * - Wii: `<destDir>/wbfs/<Title> [<GAMEID>]/<GAMEID>.<ext>`
+     * - GameCube: `<destDir>/games/<Title> [<GAMEID>]/game.<ext>`
      * Supports per-job scrubbing & sector-size quick options directly from the Create dialog.
      */
     fun enqueueConversion(
@@ -236,24 +306,32 @@ class JobQueueManager(
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_CISO_TO_ISO
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.WBFS -> JobOperationType.CONVERT_CISO_TO_WBFS
             (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_RVZ_TO_ISO
+            (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && targetFormat == DiscFormat.WBFS -> JobOperationType.CONVERT_RVZ_TO_WBFS
             else -> JobOperationType.NATIVE_TRANSCODE
         }
 
         val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        val fileBase = if (backup.system == ConsoleSystem.GAMECUBE) {
+            if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+        } else {
+            Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        }
+        val baseSegments = resolveGameBaseSubdir(targetDirName, backup.system)
+        val segments = baseSegments + folderName
+        val relSubPath = segments.joinToString("/")
 
         enqueueInternal(
             title = backup.displayTitle,
             gameId = backup.gameId,
             operation = op,
             sourceSummary = "${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
-            targetSummary = "$targetDirName/$folderName/$fileBase.${targetFormat.extension}",
+            targetSummary = "$targetDirName/$relSubPath/$fileBase.${targetFormat.extension}",
             totalBytes = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
         ) { jobId ->
             val gameFolderDir = SafTreeHelper.getOrCreateSubdirectory(
                 context = context,
                 rootTreeUri = targetRootUri,
-                segments = listOf(folderName)
+                segments = segments
             )
             val listener = createProgressListener(jobId)
 
@@ -335,9 +413,32 @@ class JobQueueManager(
                         "ISO size verified for ${res.gameId}",
                         "header isoFileSize=${res.expectedIsoFileSize} B, writtenBytes=${res.totalOutputBytes} B, parts=${res.outputParts.size}"
                     )
-                    "Created $folderName/$fileBase.iso (${res.outputParts.size} part(s), " +
+                    "Created $relSubPath/$fileBase.iso (${res.outputParts.size} part(s), " +
                         "written ${BinaryUtils.formatByteSize(res.totalOutputBytes)} / " +
                         "header ${BinaryUtils.formatByteSize(res.expectedIsoFileSize)})"
+                }
+                JobOperationType.CONVERT_RVZ_TO_WBFS -> {
+                    val srcUri = Uri.parse(backup.primaryUriString)
+                    val res = RvzWiaDecoder.convertRvzToWbfs(
+                        context = context,
+                        sourceUri = srcUri,
+                        targetDir = gameFolderDir,
+                        baseFileName = fileBase,
+                        maxSplitBytes = splitBytes,
+                        requestedSectorShift = wbfsSectorShift,
+                        scrubEmptyBlocks = scrubEmptyBlocks,
+                        scrubUpdatePartitions = scrubUpdatePartitions,
+                        fallbackFileName = backup.primaryFileName,
+                        progressListener = listener
+                    )
+                    log(
+                        LogSeverity.INFO,
+                        "RVZ→WBFS",
+                        "WBFS verified for ${backup.gameId}",
+                        "allocated=${res.allocatedBlocks}/${res.totalBlocks}, writtenBytes=${res.bytesWritten} B, parts=${res.outputParts.size}"
+                    )
+                    "Created $relSubPath/$fileBase.wbfs (${res.outputParts.size} part(s), " +
+                        "${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                 }
                 JobOperationType.NATIVE_TRANSCODE -> {
                     if (!NativeDiscCodec.isAvailable) {

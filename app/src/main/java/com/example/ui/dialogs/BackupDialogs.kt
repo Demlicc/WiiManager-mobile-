@@ -337,7 +337,11 @@ fun ConvertBackupDialog(
                     add(DiscFormat.ISO)
                     if (backup.system != ConsoleSystem.GAMECUBE) add(DiscFormat.WBFS)
                 }
-                DiscFormat.RVZ, DiscFormat.WIA, DiscFormat.GCZ, DiscFormat.NKIT -> {
+                DiscFormat.RVZ, DiscFormat.WIA -> {
+                    if (backup.system != ConsoleSystem.GAMECUBE) add(DiscFormat.WBFS)
+                    add(DiscFormat.ISO)
+                }
+                DiscFormat.GCZ, DiscFormat.NKIT -> {
                     add(DiscFormat.ISO)
                 }
                 DiscFormat.UNKNOWN -> add(DiscFormat.ISO)
@@ -363,13 +367,24 @@ fun ConvertBackupDialog(
         backup.format == DiscFormat.ISO && (selectedFormat == DiscFormat.WBFS || selectedFormat == DiscFormat.CISO) -> true
         backup.format == DiscFormat.WBFS && selectedFormat == DiscFormat.ISO -> true
         backup.format == DiscFormat.CISO && (selectedFormat == DiscFormat.ISO || selectedFormat == DiscFormat.WBFS) -> true
-        (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && selectedFormat == DiscFormat.ISO -> true
+        (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) &&
+            (selectedFormat == DiscFormat.ISO || selectedFormat == DiscFormat.WBFS) -> true
         else -> false
     }
     val needsNative = !isSupportedPureKotlin && !NativeDiscCodec.isAvailable
 
     val folderPreview = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-    val filePreview = "${Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)}.${selectedFormat.extension}"
+    val fileBasePreview = if (backup.system == ConsoleSystem.GAMECUBE) {
+        if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+    } else {
+        Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+    }
+    val filePreview = "$fileBasePreview.${selectedFormat.extension}"
+    val subDirPreview = if (backup.system == ConsoleSystem.GAMECUBE) {
+        if (destName.equals("games", ignoreCase = true)) "" else "games/"
+    } else {
+        if (destName.equals("wbfs", ignoreCase = true)) "" else "wbfs/"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -380,7 +395,7 @@ fun ConvertBackupDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Auto QM1 Output: $destName/$folderPreview/$filePreview",
+                    text = "Auto QM1 Output: $destName/$subDirPreview$folderPreview/$filePreview",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

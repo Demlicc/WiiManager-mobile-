@@ -105,7 +105,14 @@ fun ImportTransferDialog(
     var customFileBaseText by remember(defaultFileBase) { mutableStateOf(defaultFileBase) }
 
     val totalBytes = backups.sumOf { it.totalSizeBytes }
-    val hasWiiIso = backups.any { it.system == ConsoleSystem.WII && (it.format == DiscFormat.ISO || it.format == DiscFormat.CISO) }
+    val hasWiiIso = backups.any {
+        it.system == ConsoleSystem.WII && (
+            it.format == DiscFormat.ISO ||
+                it.format == DiscFormat.CISO ||
+                it.format == DiscFormat.RVZ ||
+                it.format == DiscFormat.WIA
+            )
+    }
 
     val triggerStandardTransfer: () -> Unit = {
         val currentTarget = destUri
@@ -346,7 +353,7 @@ fun ImportTransferDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Wii ISO/CISO → WBFS konvertieren", style = MaterialTheme.typography.bodySmall)
+                                Text("Wii ISO/RVZ/CISO → WBFS konvertieren", style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "Empfohlen für USB Loader GX / WiiFlow",
                                     style = MaterialTheme.typography.labelSmall,
