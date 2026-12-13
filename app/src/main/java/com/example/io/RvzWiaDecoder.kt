@@ -649,27 +649,40 @@ object RvzWiaDecoder {
         }
 
         val fullUnpacked = if (group.isCompressed) {
-            val knownSize = if (header.isRvz && group.rvzPackedSize > 0) group.rvzPackedSize else null
-            decompressBlock(header, stored, knownSize)
+            decompressBlock(header, stored, expectedSize = null)
         } else {
             stored
         }
 
         val (lists, afterExcept) = parseExceptionLists(fullUnpacked, numExceptLists)
         val alignedAfterExcept = (afterExcept + 3) and 3.inv()
-        // Per Dolphin WiaAndRvz.md: 4-byte alignment padding after wia_except_list_t is ONLY
-        // written for NONE and PURGE compression methods, not for ZSTD/LZMA/LZMA2/BZIP2
-        // (even when an individual RVZ chunk falls back to uncompressed storage).
-        val expectsHeaderMethodPadding =
-            header.compressionType == COMPRESSION_NONE || header.compressionType == COMPRESSION_PURGE
+        // Per Dolphin WIABlob.cpp & WiaAndRvz.md:
+        // In RVZ, bit 31 of rvz_group_t.data_size selects whether THIS group uses header.compressionType
+        // (bit 31 = 1) or falls back to COMPRESSION_NONE (bit 31 = 0, e.g. incompressible PRNG seeds).
+        // 4-byte alignment padding after wia_except_list_t is written whenever the group's EFFECTIVE
+        // compression method is NONE or PURGE.
+        val effectiveMethod = if (!header.isRvz || group.isCompressed) {
+            header.compressionType
+        } else {
+            COMPRESSION_NONE
+        }
+        val expectsAlignmentPadding =
+            effectiveMethod == COMPRESSION_NONE || effectiveMethod == COMPRESSION_PURGE
 
         val dataStart = when {
             header.isRvz && group.rvzPackedSize > 0 -> {
-                if (expectsHeaderMethodPadding) alignedAfterExcept else afterExcept
+                when {
+                    expectsAlignmentPadding && fullUnpacked.size - alignedAfterExcept == group.rvzPackedSize -> alignedAfterExcept
+                    !expectsAlignmentPadding && fullUnpacked.size - afterExcept == group.rvzPackedSize -> afterExcept
+                    fullUnpacked.size - alignedAfterExcept == group.rvzPackedSize -> alignedAfterExcept
+                    fullUnpacked.size - afterExcept == group.rvzPackedSize -> afterExcept
+                    expectsAlignmentPadding -> alignedAfterExcept
+                    else -> afterExcept
+                }
             }
             fullUnpacked.size - afterExcept == expectedPayloadBytes -> afterExcept
             fullUnpacked.size - alignedAfterExcept == expectedPayloadBytes -> alignedAfterExcept
-            expectsHeaderMethodPadding -> alignedAfterExcept
+            expectsAlignmentPadding -> alignedAfterExcept
             else -> afterExcept
         }
 

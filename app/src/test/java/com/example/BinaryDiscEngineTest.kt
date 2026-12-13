@@ -607,4 +607,104 @@ class BinaryDiscEngineTest {
         assertEquals((0 xor 0x5A).toByte(), isoBytes[0x4FC00])
         assertEquals((1023 xor 0x5A).toByte(), isoBytes[0x4FFFF])
     }
+
+    @Test
+    fun rvzWiaDecoder_partitionMixedCompressedAndUncompressedFallbackRvzPackedGroups() = kotlinx.coroutines.test.runTest {
+        // Reproduces exact Mario & Sonic RVZ partition failure:
+        // Header compression = ZSTD, chunkSize = 128 KiB (4 Wii sectors = 4 * 0x7C00 = 126976 B).
+        // Group 0 (pd0): incompressible PRNG seeds -> RVZ stores with bit 31 = 0 (effective NONE),
+        //   so wia_except_list_t (2 B: 00 00) IS followed by 2 B alignment padding (00 00),
+        //   then 5 PRNG segments (5 * 72 B = 360 B) -> total stored size = 364 B!
+        // Group 1 (pd0): Zstd-compressed (bit 31 = 1) -> wia_except_list_t (2 B: 00 00) is NOT padded,
+        //   immediately followed by RVZ-packed segments!
+        val chunkSize = 0x20000 // 128 KiB = 4 sectors
+        val sectorsPerGroup = 4
+        val groupPayloadBytes = sectorsPerGroup * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE // 126,976 B
+        val totalSectors = 8L // 2 groups of 4 sectors starting at sector 8 (0x40000)
+        val isoFileSize = (8L + totalSectors) * com.example.io.WiiClusterCrypto.CLUSTER_SIZE.toLong()
+        val partKey = ByteArray(16) { (it + 0x11).toByte() }
+        val seed = ByteArray(com.example.io.WiiLfgGenerator.SEED_BYTES) { (it * 7 + 1).toByte() }
+
+        // Group 0: 2 B n_exceptions=0 + 2 B alignment pad + 5 PRNG segments totaling 126,976 B = 364 B
+        val segSizes = intArrayOf(31744, 31744, 31744, 15872, 15872) // sum = 126,976
+        val g0Stored = ByteArray(4 + segSizes.size * (4 + seed.size)) // 4 + 360 = 364 B!
+        assertEquals(364, g0Stored.size)
+        var pos = 4 // 0..1 = 0x0000 (n_exceptions=0), 2..3 = 0x0000 (4-byte alignment padding)
+        for (sz in segSizes) {
+            BinaryUtils.writeU32BE(g0Stored, pos, 0x80000000L or sz.toLong())
+            pos += 4
+            seed.copyInto(g0Stored, pos)
+            pos += seed.size
+        }
+
+        // Group 1: Zstd-compressed, NO 4-byte padding after 2 B n_exceptions=0
+        val g1Uncomp = ByteArray(2 + 4 + seed.size) // 2 + 72 = 74 B
+        BinaryUtils.writeU32BE(g1Uncomp, 2, 0x80000000L or groupPayloadBytes.toLong())
+        seed.copyInto(g1Uncomp, 6)
+        val g1Zstd = com.github.luben.zstd.Zstd.compress(g1Uncomp)
+
+        val baos = java.io.ByteArrayOutputStream()
+        baos.write(ByteArray(0x48 + 0xDC))
+        fun align4() { while (baos.size() % 4 != 0) baos.write(0) }
+
+        align4(); val g0Off = baos.size().toLong(); baos.write(g0Stored)
+        align4(); val g1Off = baos.size().toLong(); baos.write(g1Zstd)
+
+        align4(); val partOff = baos.size().toLong()
+        val partTable = ByteArray(0x30)
+        partKey.copyInto(partTable, 0)
+        BinaryUtils.writeU32BE(partTable, 16, 8L) // pd0.first_sector = 8 (0x40000)
+        BinaryUtils.writeU32BE(partTable, 20, totalSectors)
+        BinaryUtils.writeU32BE(partTable, 24, 0L) // group_index = 0
+        BinaryUtils.writeU32BE(partTable, 28, 2L) // n_groups = 2
+        baos.write(partTable)
+
+        val groupTableUncomp = ByteArray(24)
+        // Group 0: uncompressed fallback (MSB 0), storedSize = 364, rvzPackedSize = 364
+        BinaryUtils.writeU32BE(groupTableUncomp, 0, g0Off ushr 2)
+        BinaryUtils.writeU32BE(groupTableUncomp, 4, g0Stored.size.toLong())
+        BinaryUtils.writeU32BE(groupTableUncomp, 8, g0Stored.size.toLong())
+        // Group 1: Zstd-compressed (MSB 1), rvzPackedSize = g1Uncomp.size
+        BinaryUtils.writeU32BE(groupTableUncomp, 12, g1Off ushr 2)
+        BinaryUtils.writeU32BE(groupTableUncomp, 16, 0x80000000L or g1Zstd.size.toLong())
+        BinaryUtils.writeU32BE(groupTableUncomp, 20, g1Uncomp.size.toLong())
+        val groupTableZstd = com.github.luben.zstd.Zstd.compress(groupTableUncomp)
+        align4(); val groupOff = baos.size().toLong(); baos.write(groupTableZstd)
+
+        val archiveBytes = baos.toByteArray()
+        val hdr = java.nio.ByteBuffer.wrap(archiveBytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+        hdr.putInt(0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ)
+        hdr.putInt(0x04, 0x01000000)
+        hdr.putInt(0x08, 0x01000000)
+        hdr.putInt(0x0C, 0xDC)
+        hdr.putLong(0x24, isoFileSize)
+        hdr.putLong(0x2C, archiveBytes.size.toLong())
+        hdr.putInt(0x48, 2) // Wii
+        hdr.putInt(0x4C, com.example.io.RvzWiaDecoder.COMPRESSION_ZSTD)
+        hdr.putInt(0x50, 5)
+        hdr.putInt(0x54, chunkSize)
+        "RWSP8P".toByteArray(Charsets.US_ASCII).copyInto(archiveBytes, 0x58)
+        BinaryUtils.writeU32BE(archiveBytes, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+        "MARIO & SONIC".toByteArray(Charsets.UTF_8).copyInto(archiveBytes, 0x58 + 0x20)
+        hdr.putInt(0xD8, 1) // n_part
+        hdr.putInt(0xDC, 0x30)
+        hdr.putLong(0xE0, partOff)
+        hdr.putInt(0xFC, 0) // n_raw_data
+        hdr.putLong(0x100, 0L)
+        hdr.putInt(0x108, 0)
+        hdr.putInt(0x10C, 2) // n_groups
+        hdr.putLong(0x110, groupOff)
+        hdr.putInt(0x118, groupTableZstd.size)
+
+        val outIso = java.io.ByteArrayOutputStream(isoFileSize.toInt())
+        val (_, written) = com.example.io.RvzWiaDecoder.streamArchiveToConsumer(
+            source = com.example.io.ByteArrayByteSource(archiveBytes),
+            fallbackFileName = "RWSP8P.rvz"
+        ) { _, bytes, length ->
+            outIso.write(bytes, 0, length)
+        }
+
+        assertEquals(isoFileSize, written)
+        assertEquals(isoFileSize.toInt(), outIso.size())
+    }
 }
