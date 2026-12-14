@@ -56,7 +56,8 @@ val OnSurfaceDark = Color(0xFFE7EFF6)
 val OnSurfaceVariantDark = Color(0xFF9FB0C2)
 val OutlineDark = Color(0xFF314254)
 
-// Semantic Status Colors
+// Semantic Status & Backdrop Colors
+val BackdropDeepNavy = Color(0xFF030912)
 val StatusWarning = Color(0xFFE09F1F)
 val StatusSuccess = Color(0xFF18A974)
 val StatusWii = Color(0xFF009AC7)

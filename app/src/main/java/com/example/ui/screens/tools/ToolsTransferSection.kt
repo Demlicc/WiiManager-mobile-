@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.FilledTonalButton
@@ -63,7 +63,7 @@ fun ToolsTransferSection(
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
     onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
     onExportGameList: (asCsv: Boolean) -> Unit,
-    onNormalizeAllQm1: () -> Unit
+    onCheckMq1Paths: () -> Unit
 ) {
     var customMbText by remember(settings.customSplitSizeMb) {
         mutableStateOf(settings.customSplitSizeMb.toString())
@@ -332,7 +332,7 @@ fun ToolsTransferSection(
         }
     }
 
-    // 3. Batch- & Original-Manager-Werkzeuge (QM1 Normalisierung, Spieleliste Export, Duplikate)
+    // 3. Batch- & Original-Manager-Werkzeuge (mq1-Pfadprüfung, Spieleliste Export, Duplikate)
     ToolsSectionCard(title = "Bibliotheks- & Batch-Werkzeuge") {
         Text(
             text = "Erfasste Backups: $backupCount • Erkannte Duplikate (gleiche Game ID & Disc): ${duplicateGameIds.size}",
@@ -355,13 +355,13 @@ fun ToolsTransferSection(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilledTonalButton(
-                onClick = onNormalizeAllQm1,
-                enabled = backupCount > 0,
-                modifier = Modifier.testTag("batch_normalize_qm1_button")
+                onClick = onCheckMq1Paths,
+                enabled = backupCount > 0 || !settings.targetDriveUri.isNullOrBlank(),
+                modifier = Modifier.testTag("check_mq1_paths_button")
             ) {
-                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null)
+                Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Alle auf QM1 umbenennen")
+                Text("mq1-Pfade prüfen")
             }
             OutlinedButton(
                 onClick = { onExportGameList(false) },

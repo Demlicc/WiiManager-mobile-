@@ -57,11 +57,11 @@ enum class DiscRegion(val code: Char, val label: String, val shortCode: String) 
 }
 
 /**
- * Automatic QM1-style folder and filename standard:
+ * Automatic mq1-style folder and filename standard:
  * - Folder: `<Full Title> [<GAMEID>]` (e.g. `Mario Kart Wii [RMCE01]`)
  * - File base inside folder: `<GAMEID>` (e.g. `RMCE01.wbfs`, `RMCE01.wbf1`, `RMCE01.iso`)
  */
-object Qm1Naming {
+object Mq1Naming {
     private val ILLEGAL_CHARS = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
 
     fun sanitizeName(input: String): String {

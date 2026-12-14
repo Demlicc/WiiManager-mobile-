@@ -22,7 +22,7 @@ import com.example.model.JobOperationType
 import com.example.model.JobStatus
 import com.example.model.LogEntry
 import com.example.model.LogSeverity
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import com.example.model.WadFileInfo
 import com.example.tools.CheatCodeManager
 import com.example.tools.WadProcessor
@@ -119,7 +119,7 @@ class JobQueueManager(
     }
 
     /**
-     * Automatic QM1 layout:
+     * Automatic mq1 layout:
      * - Wii: `<Target>/wbfs/<Full Title> [<GAMEID>]/<GAMEID>.wbfs` (and `.wbf1`, `.wbf2` if split)
      * - GameCube: `<Target>/games/<Full Title> [<GAMEID>]/game.iso` (or `disc2.iso`)
      */
@@ -152,10 +152,10 @@ class JobQueueManager(
             }
             else -> JobOperationType.TRANSFER_ORGANIZED
         }
-        val folderName = Qm1Naming.sanitizeName(customFolderName ?: "")
-            .ifBlank { Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
-        val fileBase = Qm1Naming.sanitizeName(customFileBaseName ?: "")
-            .ifBlank { Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
+        val folderName = Mq1Naming.sanitizeName(customFolderName ?: "")
+            .ifBlank { Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
+        val fileBase = Mq1Naming.sanitizeName(customFileBaseName ?: "")
+            .ifBlank { Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
         val baseSegments = resolveGameBaseSubdir(targetRootUri, targetRootName, backup.system)
         val segments = baseSegments + folderName
         val subPath = segments.joinToString("/")
@@ -230,7 +230,7 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("ISO→WBFS", backup.gameId, res)
-                        "QM1 WBFS created: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                        "mq1 WBFS created: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                     }
                     convertToWbfsForWii && backup.format == DiscFormat.CISO -> {
                         val res = WbfsCodec.convertCisoToWbfs(
@@ -242,7 +242,7 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("CISO→WBFS", backup.gameId, res)
-                        "QM1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
+                        "mq1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
                     }
                     convertToWbfsForWii && isRvzOrWia -> {
                         val srcUri = Uri.parse(backup.primaryUriString)
@@ -260,7 +260,7 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
-                        "QM1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                        "mq1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
                     }
                     isRvzOrWia -> {
                         val srcUri = Uri.parse(backup.primaryUriString)
@@ -274,7 +274,7 @@ class JobQueueManager(
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
-                        "QM1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
+                        "mq1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
                     }
                     else -> {
                         val res = SplitMergeEngine.splitOrCopy(
@@ -295,7 +295,7 @@ class JobQueueManager(
     }
 
     /**
-     * Create / Convert backup using automatic QM1 folder + GAMEID file layout:
+     * Create / Convert backup using automatic mq1 folder + GAMEID file layout:
      * - Wii: `<destDir>/wbfs/<Title> [<GAMEID>]/<GAMEID>.<ext>`
      * - GameCube: `<destDir>/games/<Title> [<GAMEID>]/game.<ext>`
      * Supports per-job scrubbing & sector-size quick options directly from the Create dialog.
@@ -322,11 +322,11 @@ class JobQueueManager(
             else -> JobOperationType.NATIVE_TRANSCODE
         }
 
-        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+        val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
         val fileBase = if (backup.system == ConsoleSystem.GAMECUBE) {
             if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
         } else {
-            Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+            Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
         }
         val baseSegments = resolveGameBaseSubdir(targetRootUri, targetDirName, backup.system)
         val segments = baseSegments + folderName
@@ -510,8 +510,8 @@ class JobQueueManager(
         splitBytes: Long,
         ioBufferKb: Int
     ) {
-        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+        val fileBase = Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
         enqueueInternal(
             title = backup.displayTitle,
             gameId = backup.gameId,
@@ -541,8 +541,8 @@ class JobQueueManager(
         targetDirName: String,
         ioBufferKb: Int
     ) {
-        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+        val fileBase = Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
         val ext = backup.format.extension.ifBlank { "iso" }
         enqueueInternal(
             title = backup.displayTitle,
@@ -634,7 +634,7 @@ class JobQueueManager(
         chunkBytes: Long,
         ioBufferKb: Int
     ) {
-        val base = Qm1Naming.sanitizeName(wadInfo.fileName.substringBeforeLast('.')).ifBlank { wadInfo.titleIdHex }
+        val base = Mq1Naming.sanitizeName(wadInfo.fileName.substringBeforeLast('.')).ifBlank { wadInfo.titleIdHex }
         enqueueInternal(
             title = "Split WAD: ${wadInfo.fileName}",
             gameId = wadInfo.shortTitleCode,

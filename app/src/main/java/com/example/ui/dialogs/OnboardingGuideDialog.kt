@@ -1,6 +1,7 @@
 package com.example.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,12 +44,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
+import com.example.ui.theme.BackdropDeepNavy
 import com.example.ui.theme.StatusSuccess
 
 private data class OnboardingStepSpec(
@@ -79,7 +86,7 @@ private val onboardingSteps = listOf(
         highlights = listOf(
             "Direkte RVZ/WIA → WBFS & ISO Konvertierung mit bitgenauer H0/H1/H2/H3-Prüfung",
             "Automatisches FAT32-Splitting (4 GiB / 2 GiB) für USB Loader GX & Nintendont",
-            "QM1-konforme Ordner- und Dateinamen unter /wbfs/ bzw. /games/"
+            "mq1-konforme Ordner- und Dateinamen unter /wbfs/ bzw. /games/"
         )
     ),
     OnboardingStepSpec(
@@ -119,12 +126,69 @@ fun OnboardingGuideDialog(
                 .widthIn(max = 520.dp)
                 .testTag("onboarding_guide_dialog")
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            Box(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp)
+                    .fillMaxWidth()
+                    .background(BackdropDeepNavy)
             ) {
+                // Uncropped centered artwork with seamless edge fades into BackdropDeepNavy
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.Center)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.bg_start_onboarding),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to BackdropDeepNavy,
+                                    0.22f to Color.Transparent,
+                                    0.78f to Color.Transparent,
+                                    1.0f to BackdropDeepNavy
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to BackdropDeepNavy,
+                                    0.07f to Color.Transparent,
+                                    0.93f to Color.Transparent,
+                                    1.0f to BackdropDeepNavy
+                                )
+                            )
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    BackdropDeepNavy.copy(alpha = 0.54f),
+                                    BackdropDeepNavy.copy(alpha = 0.42f),
+                                    BackdropDeepNavy.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(22.dp)
+                ) {
                 // Header
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -196,8 +260,8 @@ fun OnboardingGuideDialog(
                 // Active step content card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -353,6 +417,7 @@ fun OnboardingGuideDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

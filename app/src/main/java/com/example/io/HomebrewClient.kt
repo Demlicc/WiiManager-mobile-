@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.model.HomebrewApp
 import com.example.model.HomebrewCategory
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -164,7 +164,7 @@ object HomebrewClient {
         iconFallbackUrl: String? = null,
         progressListener: TransferProgressListener? = null
     ): HomebrewInstallResult = withContext(Dispatchers.IO) {
-        val cleanSlug = Qm1Naming.sanitizeName(appSlug).ifBlank { "homebrew_app" }
+        val cleanSlug = Mq1Naming.sanitizeName(appSlug).ifBlank { "homebrew_app" }
         val trimmedUrl = archiveUrl.trim()
         if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
             throw IOException("Ungültige Download-URL (nur http/https erlaubt): $trimmedUrl")
@@ -713,7 +713,7 @@ object HomebrewClient {
         progressListener: TransferProgressListener?
     ): HomebrewInstallResult {
         val urlName = Uri.parse(sourceUrl).lastPathSegment?.substringBefore('?')
-        val rawName = Qm1Naming.sanitizeName(suggestedFileName ?: urlName ?: "$cleanSlug.wii")
+        val rawName = Mq1Naming.sanitizeName(suggestedFileName ?: urlName ?: "$cleanSlug.wii")
         val ext = rawName.substringAfterLast('.', "").lowercase(Locale.US)
 
         val (targetSegments, outFileName) = when (ext) {

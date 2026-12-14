@@ -6,7 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.example.io.SafTreeHelper
 import com.example.model.CheatEntry
 import com.example.model.GameCheatSet
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -316,7 +316,7 @@ object CheatCodeManager {
         targetRootUri: Uri,
         cheatSet: GameCheatSet
     ): Pair<String, Int> = withContext(Dispatchers.IO) {
-        val cleanId = Qm1Naming.sanitizeName(cheatSet.gameId.uppercase(Locale.US)).ifBlank {
+        val cleanId = Mq1Naming.sanitizeName(cheatSet.gameId.uppercase(Locale.US)).ifBlank {
             throw IOException("Ungültige Game ID für Cheat-Export")
         }
         val gctBytes = compileToGctBytes(cheatSet.entries)

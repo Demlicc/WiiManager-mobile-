@@ -51,7 +51,7 @@ import com.example.model.AppSettings
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
 import com.example.model.GameBackup
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import com.example.model.SplitPreset
 import com.example.tools.SelectionTransferToolkit
 
@@ -89,14 +89,14 @@ fun ImportTransferDialog(
 
     val singleBackup = backups.singleOrNull()
     val defaultFolder = remember(singleBackup) {
-        singleBackup?.let { Qm1Naming.formatGameFolderName(it.displayTitle, it.gameId) } ?: ""
+        singleBackup?.let { Mq1Naming.formatGameFolderName(it.displayTitle, it.gameId) } ?: ""
     }
     val defaultFileBase = remember(singleBackup) {
         singleBackup?.let {
             if (it.system == ConsoleSystem.GAMECUBE) {
                 if (it.discNumber == 0) "game" else "disc${it.discNumber + 1}"
             } else {
-                Qm1Naming.formatGameFileBaseName(it.gameId, it.displayTitle)
+                Mq1Naming.formatGameFileBaseName(it.gameId, it.displayTitle)
             }
         } ?: ""
     }
@@ -207,7 +207,7 @@ fun ImportTransferDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             singleBackup?.let { b ->
-                                val stdPreview = SelectionTransferToolkit.buildQm1TargetPathPreview(
+                                val stdPreview = SelectionTransferToolkit.buildMq1TargetPathPreview(
                                     backup = b,
                                     targetDriveName = destName,
                                     convertWiiIsoToWbfs = settings.defaultConvertWiiIsoToWbfs
@@ -295,14 +295,14 @@ fun ImportTransferDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Ordner- & Dateiname (QM1)", style = MaterialTheme.typography.titleSmall)
+                            Text("Ordner- & Dateiname (mq1)", style = MaterialTheme.typography.titleSmall)
                             TextButton(
                                 onClick = {
                                     customFolderText = defaultFolder
                                     customFileBaseText = defaultFileBase
                                 }
                             ) {
-                                Text("QM1 Reset")
+                                Text("mq1 Reset")
                             }
                         }
                         OutlinedTextField(
@@ -323,7 +323,7 @@ fun ImportTransferDialog(
                                 .fillMaxWidth()
                                 .testTag("import_custom_file_input")
                         )
-                        val customPreview = SelectionTransferToolkit.buildQm1TargetPathPreview(
+                        val customPreview = SelectionTransferToolkit.buildMq1TargetPathPreview(
                             backup = singleBackup,
                             targetDriveName = destName,
                             convertWiiIsoToWbfs = convertToWbfs,
@@ -337,7 +337,7 @@ fun ImportTransferDialog(
                         )
                     } else {
                         Text(
-                            text = "Zielstruktur: QM1 Standard ($destName/wbfs/Titel [ID]/ID.wbfs)",
+                            text = "Zielstruktur: mq1 Standard ($destName/wbfs/Titel [ID]/ID.wbfs)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

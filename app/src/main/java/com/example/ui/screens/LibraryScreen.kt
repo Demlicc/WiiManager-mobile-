@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,7 +66,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,6 +83,7 @@ import com.example.model.LibrarySortOrder
 import com.example.model.StorageSourceType
 import com.example.model.SystemFilter
 import com.example.ui.components.GameBackupCard
+import com.example.ui.theme.BackdropDeepNavy
 import com.example.viewmodel.LibraryUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,13 +113,84 @@ fun LibraryScreen(
     }
 
     var showSortMenu by remember { mutableStateOf(false) }
+    val isEmptyStart = state.settings.mountedFolders.isEmpty()
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .background(BackdropDeepNavy)
     ) {
-        Spacer(Modifier.height(8.dp))
+        // Uncropped centered artwork with seamless edge fade into BackdropDeepNavy
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.bg_start_onboarding),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            // Soft top & bottom fade so image edges melt invisibly into the dark backdrop
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to BackdropDeepNavy,
+                            0.22f to Color.Transparent,
+                            0.78f to Color.Transparent,
+                            1.0f to BackdropDeepNavy
+                        )
+                    )
+            )
+            // Subtle side fade to remove any hard left/right border seam
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to BackdropDeepNavy,
+                            0.07f to Color.Transparent,
+                            0.93f to Color.Transparent,
+                            1.0f to BackdropDeepNavy
+                        )
+                    )
+            )
+        }
+
+        // Readability scrim over the full screen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isEmptyStart) {
+                            listOf(
+                                BackdropDeepNavy.copy(alpha = 0.45f),
+                                BackdropDeepNavy.copy(alpha = 0.28f),
+                                BackdropDeepNavy.copy(alpha = 0.62f)
+                            )
+                        } else {
+                            listOf(
+                                BackdropDeepNavy.copy(alpha = 0.78f),
+                                BackdropDeepNavy.copy(alpha = 0.85f),
+                                BackdropDeepNavy.copy(alpha = 0.93f)
+                            )
+                        }
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(8.dp))
 
         // Top Action Bar: Mount | Import | Target Drive (top-right next to Import) | Rescan
         Row(
@@ -175,6 +250,7 @@ fun LibraryScreen(
         val selectedIndex = if (state.selectedSourceTab == StorageSourceType.INTERNAL) 0 else 1
         PrimaryTabRow(
             selectedTabIndex = selectedIndex,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
@@ -347,8 +423,7 @@ fun LibraryScreen(
                     .fillMaxWidth()
                     .weight(1f)
             )
-            return
-        }
+        } else {
 
         // Search & Sort Row
         Row(
@@ -534,6 +609,8 @@ fun LibraryScreen(
                 }
             }
         }
+        }
+        }
     }
 }
 
@@ -549,7 +626,10 @@ private fun EmptyVaultState(
     ) {
         Card(
             shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)),
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
@@ -557,26 +637,22 @@ private fun EmptyVaultState(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(20.dp)
+                modifier = Modifier.padding(22.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_vault_banner_1797092133253),
-                    contentDescription = stringResource(R.string.banner_illustration_desc),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                )
                 Text(
                     text = stringResource(R.string.empty_library_title),
-                    style = MaterialTheme.typography.headlineSmall
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
                 )
                 Text(
                     text = stringResource(R.string.empty_library_body),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = onMountFolder,
                     modifier = Modifier

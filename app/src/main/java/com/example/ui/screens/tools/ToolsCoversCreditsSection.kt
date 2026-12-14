@@ -184,13 +184,13 @@ fun ToolsCoversCreditsSection(
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Basierend auf TinyWii Backup Manager von QM1 (KiumOne / mq1)",
+                text = "Basierend auf TinyWii Backup Manager von mq1",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
         Text(
-            text = "Diese Android-App portiert die Kernkonzepte des ursprünglichen Desktop-Tools TinyWii Backup Manager von QM1 (KiumOne) auf Android (Storage Access Framework, automatische QM1-Ordnerstruktur, WAD-Splitting, Ocarina-Cheats, Homebrew-Download via Open Shop Channel & GameTDB-Cover).",
+            text = "Diese Android-App portiert die Kernkonzepte des ursprünglichen Desktop-Tools TinyWii Backup Manager von mq1 auf Android (Storage Access Framework, automatische mq1-Ordnerstruktur, WAD-Splitting, Ocarina-Cheats, Homebrew-Download via Open Shop Channel & GameTDB-Cover).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -212,7 +212,7 @@ fun ToolsCoversCreditsSection(
         ) {
             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Original-Projekt von QM1 (KiumOne) öffnen")
+            Text("Original-Projekt von mq1 öffnen")
         }
     }
 
@@ -244,7 +244,7 @@ fun ToolsCoversCreditsSection(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Copyright (C) 2026 TinyWiiAndroid Mitwirkende\nBasierend auf TinyWii Backup Manager von QM1 / KiumOne (mq1)",
+                        text = "Copyright (C) 2026 TinyWiiAndroid Mitwirkende\nBasierend auf TinyWii Backup Manager von mq1",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

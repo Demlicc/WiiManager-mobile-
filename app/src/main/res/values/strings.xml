@@ -15,7 +15,7 @@
     <string name="action_convert">Create / Convert</string>
     <string name="action_split">Split</string>
     <string name="action_merge">Merge</string>
-    <string name="action_rename">Normalize Name</string>
+    <string name="action_rename">mq1-Pfade prüfen</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
     <string name="empty_library_title">No Backup Folders Mounted</string>

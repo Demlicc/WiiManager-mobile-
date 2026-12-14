@@ -55,7 +55,7 @@ fun ToolsSettingsScreen(
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
     onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
     onExportGameList: (asCsv: Boolean) -> Unit,
-    onNormalizeAllQm1: () -> Unit,
+    onCheckMq1Paths: () -> Unit,
     onPickWadFile: () -> Unit,
     onPickWadPartsForMerge: () -> Unit,
     onSelectWad: (WadFileInfo) -> Unit,
@@ -107,7 +107,7 @@ fun ToolsSettingsScreen(
                 onUpdateConversionOptions = onUpdateConversionOptions,
                 onUpdateTransferDefaults = onUpdateTransferDefaults,
                 onExportGameList = onExportGameList,
-                onNormalizeAllQm1 = onNormalizeAllQm1
+                onCheckMq1Paths = onCheckMq1Paths
             )
         }
 

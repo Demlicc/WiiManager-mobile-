@@ -20,16 +20,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.BuildCircle
 import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,9 +69,10 @@ import com.example.model.AppSettings
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
 import com.example.model.GameBackup
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import com.example.model.SplitPreset
 import com.example.model.VerificationState
+import com.example.tools.Mq1PathCheckReport
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.VerificationStatusBadge
 import com.example.ui.theme.StatusSuccess
@@ -92,7 +95,7 @@ fun BackupDetailBottomSheet(
     onOpenCheats: () -> Unit,
     onVerifyHeader: () -> Unit,
     onVerifyFullHash: () -> Unit,
-    onNormalizeRename: () -> Unit,
+    onCheckMq1Path: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -237,7 +240,7 @@ fun BackupDetailBottomSheet(
                 val isGc = backup.system == ConsoleSystem.GAMECUBE
                 val subDir = SafTreeHelper.resolveGameBaseSubdir(targetTreeDocId, targetName, isGc)
                 val subPrefix = if (subDir.isEmpty()) "" else "${subDir.joinToString("/")}/"
-                val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+                val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
                 val targetExt = when {
                     isGc -> "iso"
                     backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA -> "wbfs"
@@ -247,7 +250,7 @@ fun BackupDetailBottomSheet(
                 val fileBase = if (isGc) {
                     if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
                 } else {
-                    Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+                    Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
                 }
                 "$targetName/$subPrefix$folderName/$fileBase.$targetExt"
             }
@@ -345,10 +348,13 @@ fun BackupDetailBottomSheet(
                     Spacer(Modifier.padding(4.dp))
                     Text("Cheats (.gct)")
                 }
-                OutlinedButton(onClick = onNormalizeRename) {
-                    Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null)
+                OutlinedButton(
+                    onClick = onCheckMq1Path,
+                    modifier = Modifier.testTag("detail_check_mq1_path_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
-                    Text("Normalize QM1")
+                    Text("mq1-Pfad prüfen")
                 }
                 OutlinedButton(
                     onClick = onRequestDelete,
@@ -452,11 +458,11 @@ fun ConvertBackupDialog(
     }
     val needsNative = !isSupportedPureKotlin && !NativeDiscCodec.isAvailable
 
-    val folderPreview = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+    val folderPreview = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
     val fileBasePreview = if (backup.system == ConsoleSystem.GAMECUBE) {
         if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
     } else {
-        Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+        Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
     }
     val filePreview = "$fileBasePreview.${selectedFormat.extension}"
     val destTreeDocId = remember(destUri) {
@@ -478,7 +484,7 @@ fun ConvertBackupDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Auto QM1 Output: $destName/$subDirPreview$folderPreview/$filePreview",
+                    text = "Auto mq1 Output: $destName/$subDirPreview$folderPreview/$filePreview",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -770,6 +776,168 @@ fun ConfirmDeleteDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Mq1PathCheckDialog(
+    report: Mq1PathCheckReport,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("mq1_path_check_dialog"),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = when {
+                        report.totalChecked == 0 -> Icons.AutoMirrored.Filled.FactCheck
+                        report.allValid -> Icons.Filled.CheckCircle
+                        else -> Icons.Filled.WarningAmber
+                    },
+                    contentDescription = null,
+                    tint = when {
+                        report.totalChecked == 0 -> MaterialTheme.colorScheme.primary
+                        report.allValid -> StatusSuccess
+                        else -> StatusWarning
+                    }
+                )
+                Text("mq1-Pfadprüfung")
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Ziel: ${report.targetLabel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Nur lesende Prüfung – es wurden keine Dateien oder Ordner umbenannt, verschoben oder neu erstellt.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MonoTagChip(
+                        text = "Geprüft: ${report.totalChecked}",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    MonoTagChip(
+                        text = "Korrekt: ${report.validCount}",
+                        containerColor = StatusSuccess.copy(alpha = 0.18f),
+                        contentColor = StatusSuccess
+                    )
+                    MonoTagChip(
+                        text = "Abweichend: ${report.invalidCount}",
+                        containerColor = if (report.invalidCount > 0) {
+                            StatusWarning.copy(alpha = 0.18f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (report.invalidCount > 0) {
+                            StatusWarning
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                when {
+                    report.totalChecked == 0 -> {
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Auf dem geprüften Laufwerk wurden keine Wii- oder GameCube-Spiele unter /wbfs/ oder /games/ gefunden.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    report.allValid -> {
+                        androidx.compose.material3.Surface(
+                            color = StatusSuccess.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Alle ${report.validCount} geprüften Spiele entsprechen exakt der mq1-/USB-Loader-GX-Struktur (/wbfs/<Titel> [<ID>]/<ID>.wbfs bzw. /games/<Titel> [<ID>]/game.iso).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusSuccess,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    else -> {
+                        HorizontalDivider()
+                        Text(
+                            text = "Fehlerhafte Pfade / Dateinamen (${report.issues.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StatusWarning
+                        )
+                        report.issues.forEach { issue ->
+                            androidx.compose.material3.Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "${issue.title} [${issue.gameId}] (${issue.system.label})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Aktuell: ${issue.currentPath}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Soll (mq1): ${issue.expectedPath}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = issue.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusWarning
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("mq1_path_check_close_button")
+            ) {
+                Text("Schließen")
+            }
         }
     )
 }

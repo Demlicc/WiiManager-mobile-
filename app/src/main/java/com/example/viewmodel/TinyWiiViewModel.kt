@@ -35,6 +35,7 @@ import com.example.repository.BackupLibraryRepository
 import com.example.repository.JobQueueManager
 import com.example.repository.SettingsRepository
 import com.example.tools.CheatCodeManager
+import com.example.tools.Mq1PathCheckReport
 import com.example.tools.SelectionTransferToolkit
 import com.example.tools.WadProcessor
 import java.util.UUID
@@ -67,6 +68,7 @@ sealed interface ActiveBackupDialog {
     data class Merge(val backup: GameBackup) : ActiveBackupDialog
     data class ConfirmDelete(val backups: List<GameBackup>) : ActiveBackupDialog
     data class CheatManager(val gameId: String, val gameTitle: String) : ActiveBackupDialog
+    data class Mq1PathCheck(val report: Mq1PathCheckReport) : ActiveBackupDialog
 }
 
 sealed interface PendingTargetRequest {
@@ -946,26 +948,58 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun normalizeAllBackupsToQm1() {
-        val list = uiState.value.allBackups
-        if (list.isEmpty()) {
-            _snackbarMessage.value = "Keine Backups in der Bibliothek"
+    /**
+     * Strictly read-only mq1 / USB Loader GX path check on the target drive (or scanned library).
+     * Never renames, moves, creates, or modifies any files or folders.
+     */
+    fun checkTargetDriveMq1Paths() {
+        val state = uiState.value
+        val targetUriStr = state.settings.targetDriveUri
+        val targetName = state.settings.targetDriveName ?: "Ziel-Laufwerk"
+        if (targetUriStr.isNullOrBlank() && state.allBackups.isEmpty()) {
+            _snackbarMessage.value = "Bitte zuerst ein Ziel-Laufwerk wählen oder Ordner mounten"
             return
         }
         viewModelScope.launch {
-            var updatedCount = 0
-            val updatedList = list.map { b ->
-                val renamed = libraryRepo.renameBackupNormalized(b)
-                if (renamed != null) {
-                    updatedCount++
-                    renamed
+            _isScanning.value = true
+            _scanStatusText.value = "Prüfe mq1-Pfade auf $targetName (nur lesend)…"
+            try {
+                val backupsToCheck: List<GameBackup>
+                val reportLabel: String
+                val rootNameForCheck: String?
+                if (!targetUriStr.isNullOrBlank()) {
+                    backupsToCheck = libraryRepo.scanTargetDriveReadOnly(
+                        rootUri = Uri.parse(targetUriStr),
+                        displayName = targetName
+                    ) { status -> _scanStatusText.value = "mq1-Check: $status" }
+                    reportLabel = targetName
+                    rootNameForCheck = targetName
                 } else {
-                    b
+                    backupsToCheck = state.allBackups
+                    reportLabel = "Gemountete Bibliothek"
+                    rootNameForCheck = null
                 }
+
+                val report = SelectionTransferToolkit.checkBackupsMq1Paths(
+                    backups = backupsToCheck,
+                    targetLabel = reportLabel,
+                    rootFolderName = rootNameForCheck
+                )
+                val sev = if (report.issues.isEmpty()) LogSeverity.SUCCESS else LogSeverity.WARNING
+                jobQueueManager.log(
+                    sev,
+                    "mq1",
+                    "mq1-Pfad-Check ($reportLabel, nur lesend): ${report.validCount}/${report.totalChecked} korrekt, ${report.invalidCount} abweichend"
+                )
+                _activeDialog.value = ActiveBackupDialog.Mq1PathCheck(report)
+            } catch (e: Exception) {
+                val msg = e.message ?: "mq1-Pfadprüfung fehlgeschlagen"
+                jobQueueManager.log(LogSeverity.ERROR, "mq1", msg)
+                _snackbarMessage.value = msg
+            } finally {
+                _isScanning.value = false
+                _scanStatusText.value = ""
             }
-            _allBackups.value = updatedList
-            jobQueueManager.log(LogSeverity.SUCCESS, "QM1", "Normalized $updatedCount/${list.size} backup(s)")
-            _snackbarMessage.value = "$updatedCount Backup(s) auf QM1-Standard umbenannt"
         }
     }
 
@@ -1351,22 +1385,24 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _snackbarMessage.value = "Merge job queued"
     }
 
-    fun normalizeRename(backup: GameBackup) {
-        viewModelScope.launch {
-            val updated = libraryRepo.renameBackupNormalized(backup)
-            if (updated != null) {
-                _allBackups.update { list -> list.map { if (it.id == backup.id) updated else it } }
-                jobQueueManager.log(
-                    LogSeverity.SUCCESS,
-                    "RENAME",
-                    "Normalized ${backup.primaryFileName} -> ${updated.primaryFileName}"
-                )
-                _snackbarMessage.value = "Normalized to ${updated.primaryFileName}"
+    fun checkSingleBackupMq1Path(backup: GameBackup) {
+        val label = backup.mountDisplayName.ifBlank { backup.sourceType.label }
+        val report = SelectionTransferToolkit.checkBackupsMq1Paths(
+            backups = listOf(backup),
+            targetLabel = label,
+            rootFolderName = backup.mountDisplayName.takeIf { it.isNotBlank() }
+        )
+        val sev = if (report.issues.isEmpty()) LogSeverity.SUCCESS else LogSeverity.WARNING
+        jobQueueManager.log(
+            sev,
+            "mq1",
+            if (report.issues.isEmpty()) {
+                "mq1-Pfad OK: ${backup.displayTitle} [${backup.gameId}] (${backup.relativeFolderLabel}/${backup.primaryFileName})"
             } else {
-                jobQueueManager.log(LogSeverity.ERROR, "RENAME", "Failed to rename ${backup.primaryFileName}")
-                _snackbarMessage.value = "Rename failed (provider restriction or invalid Game ID)"
+                "mq1-Pfad abweichend: ${backup.displayTitle} [${backup.gameId}] — ${report.issues.first().reason}"
             }
-        }
+        )
+        _activeDialog.value = ActiveBackupDialog.Mq1PathCheck(report)
     }
 
     fun confirmDeleteBackups(backups: List<GameBackup>) {

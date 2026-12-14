@@ -9,8 +9,9 @@ import com.example.io.SafTreeHelper
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
 import com.example.model.DiscRegion
+import com.example.model.DiscPart
 import com.example.model.GameBackup
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import com.example.model.SplitPreset
 import com.example.model.StorageSourceType
 import com.example.model.WadTitleCategory
@@ -77,14 +78,14 @@ class BinaryDiscEngineTest {
     }
 
     @Test
-    fun qm1NamingAndFat32SplitLimit_matchStandardSpec() {
+    fun mq1NamingAndFat32SplitLimit_matchStandardSpec() {
         assertEquals(
             "The Legend of Zelda [RMCE01]",
-            Qm1Naming.formatGameFolderName("The Legend of Zelda: ?", "RMCE01")
+            Mq1Naming.formatGameFolderName("The Legend of Zelda: ?", "RMCE01")
         )
         assertEquals(
             "RMCE01",
-            Qm1Naming.formatGameFileBaseName("RMCE01", "Mario Kart Wii")
+            Mq1Naming.formatGameFileBaseName("RMCE01", "Mario Kart Wii")
         )
         assertEquals(4_294_934_528L, SplitPreset.FAT32_4GB.maxBytes)
         assertEquals(0L, SplitPreset.FAT32_4GB.maxBytes % BinaryUtils.WII_SECTOR_SIZE)
@@ -262,11 +263,11 @@ class BinaryDiscEngineTest {
         )
         assertEquals(
             "USB/wbfs/Mario Kart Wii [RMCE01]/RMCE01.wbfs",
-            SelectionTransferToolkit.buildQm1TargetPathPreview(sample, "USB", true)
+            SelectionTransferToolkit.buildMq1TargetPathPreview(sample, "USB", true)
         )
         assertEquals(
             "USB/wbfs/MKW Custom/MKW.wbfs",
-            SelectionTransferToolkit.buildQm1TargetPathPreview(sample, "USB", true, "MKW Custom", "MKW")
+            SelectionTransferToolkit.buildMq1TargetPathPreview(sample, "USB", true, "MKW Custom", "MKW")
         )
         val dups = SelectionTransferToolkit.findDuplicateGameIds(listOf(sample, sample.copy(id = "2")))
         assertEquals(1, dups.size)
@@ -2562,6 +2563,77 @@ class BinaryDiscEngineTest {
         )
         assertEquals("", DiscHeaderParser.sanitizeInternalTitle("\u0000\u0007\uFFFD   "))
         assertEquals("New Super Mario Bros. Wii", DiscHeaderParser.sanitizeInternalTitle("  New Super\u0000Mario Bros. Wii  "))
+    }
+
+    @Test
+    fun mq1PathCheck_readOnlyValidatesWiiAndGameCubePathsAndFlagsSafDuplicates() {
+        val validWiiSplit = GameBackup(
+            id = "wii_ok",
+            gameId = "RMCE01",
+            internalTitle = "Mario Kart Wii",
+            displayTitle = "Mario Kart Wii",
+            makerCode = "01",
+            region = DiscRegion.USA,
+            system = ConsoleSystem.WII,
+            discNumber = 0,
+            discVersion = 0,
+            format = DiscFormat.WBFS,
+            totalSizeBytes = 5_000_000_000L,
+            virtualDiscSizeBytes = 4_699_979_776L,
+            isDualLayer = false,
+            parts = listOf(
+                DiscPart("content://p0", "RMCE01.wbfs", 4_294_934_528L, 0),
+                DiscPart("content://p1", "RMCE01.wbf1", 705_065_472L, 1)
+            ),
+            primaryUriString = "content://p0",
+            parentFolderUriString = "content://folder",
+            rootMountUriString = "content://usb",
+            relativeFolderLabel = "/wbfs/Mario Kart Wii [RMCE01]"
+        )
+        assertNull(SelectionTransferToolkit.checkBackupMq1Path(validWiiSplit, rootFolderName = "USB"))
+
+        val validGc = validWiiSplit.copy(
+            id = "gc_ok",
+            gameId = "GMSE01",
+            internalTitle = "Super Mario Sunshine",
+            displayTitle = "Super Mario Sunshine",
+            system = ConsoleSystem.GAMECUBE,
+            format = DiscFormat.ISO,
+            parts = listOf(DiscPart("content://gc0", "game.iso", 1_459_978_240L, 0)),
+            relativeFolderLabel = "/games/Super Mario Sunshine [GMSE01]"
+        )
+        assertNull(SelectionTransferToolkit.checkBackupMq1Path(validGc, rootFolderName = "USB"))
+
+        val safDupWii = validWiiSplit.copy(
+            id = "wii_dup",
+            parts = listOf(DiscPart("content://dup", "RMCE01 (1).wbfs", 2_000_000_000L, 0))
+        )
+        val safDupIssue = SelectionTransferToolkit.checkBackupMq1Path(safDupWii, rootFolderName = "USB")
+        assertTrue("Expected SAF duplicate suffix to be flagged", safDupIssue != null)
+        assertTrue(safDupIssue!!.reason.contains("(1)"))
+
+        val wrongFolderWii = validWiiSplit.copy(
+            id = "wii_wrong_dir",
+            relativeFolderLabel = "/wbfs/Mario Kart Wii",
+            parts = listOf(DiscPart("content://p0", "RMCE01.wbfs", 2_000_000_000L, 0))
+        )
+        val wrongFolderIssue = SelectionTransferToolkit.checkBackupMq1Path(wrongFolderWii, rootFolderName = "USB")
+        assertTrue("Expected missing [GAMEID] suffix to be flagged", wrongFolderIssue != null)
+
+        val unbootableRvz = validWiiSplit.copy(
+            id = "wii_rvz",
+            format = DiscFormat.RVZ,
+            parts = listOf(DiscPart("content://rvz", "RMCE01.rvz", 1_800_000_000L, 0))
+        )
+        val report = SelectionTransferToolkit.checkBackupsMq1Paths(
+            backups = listOf(validWiiSplit, validGc, safDupWii, wrongFolderWii, unbootableRvz),
+            targetLabel = "USB",
+            rootFolderName = "USB"
+        )
+        assertEquals(5, report.totalChecked)
+        assertEquals(2, report.validCount)
+        assertEquals(3, report.invalidCount)
+        assertFalse(report.allValid)
     }
 }
 

@@ -11,7 +11,6 @@ import com.example.model.DiscPart
 import com.example.model.DiscVerificationReport
 import com.example.model.GameBackup
 import com.example.model.MountedFolder
-import com.example.model.Qm1Naming
 import com.example.model.VerificationState
 import com.example.model.WadFileInfo
 import com.example.tools.WadProcessor
@@ -209,36 +208,49 @@ class BackupLibraryRepository(private val context: Context) {
         allOk
     }
 
-    suspend fun renameBackupNormalized(backup: GameBackup): GameBackup? = withContext(Dispatchers.IO) {
-        if (backup.gameId.length < 4 || backup.gameId.contains('?')) return@withContext null
-        val fileBase = Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
-        val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-        val ext = backup.format.extension.ifBlank { "iso" }
-        val updatedParts = mutableListOf<DiscPart>()
-
-        for (part in backup.parts) {
-            val newPartName = when {
-                backup.format == DiscFormat.WBFS && part.partIndex == 0 -> "$fileBase.wbfs"
-                backup.format == DiscFormat.WBFS -> "$fileBase.wbf${part.partIndex}"
-                backup.parts.size > 1 -> "$fileBase.$ext.${part.partIndex}"
-                else -> "$fileBase.$ext"
-            }
-            val newUri = SafTreeHelper.renameDocument(context, Uri.parse(part.uriString), newPartName)
-                ?: return@withContext null
-            updatedParts.add(part.copy(uriString = newUri.toString(), fileName = newPartName))
+    /**
+     * Strictly read-only recursive scan of a single SAF target drive for mq1 path auditing.
+     * Never renames, moves, creates, or modifies any file or directory.
+     */
+    suspend fun scanTargetDriveReadOnly(
+        rootUri: Uri,
+        displayName: String,
+        onStatusUpdate: (String) -> Unit = {}
+    ): List<GameBackup> = withContext(Dispatchers.IO) {
+        val detectedSource = SafTreeHelper.detectStorageSourceType(context, rootUri)
+        val allFiles = SafTreeHelper.scanTreeRecursively(context, rootUri) { rel ->
+            onStatusUpdate("$displayName: $rel")
         }
-
-        if (backup.relativeFolderLabel != "/" && backup.parentFolderUriString != backup.rootMountUriString) {
-            runCatching {
-                SafTreeHelper.renameDocument(context, Uri.parse(backup.parentFolderUriString), folderName)
+        val grouped = groupDiscFiles(allFiles)
+        val discovered = mutableListOf<GameBackup>()
+        for ((_, nodesWithIndex) in grouped) {
+            ensureActive()
+            val sorted = nodesWithIndex.sortedBy { it.second }
+            val firstNode = sorted.first().first
+            val parts = sorted.map { (node, idx) ->
+                DiscPart(
+                    uriString = node.uri.toString(),
+                    fileName = node.name,
+                    sizeBytes = node.sizeBytes,
+                    partIndex = idx
+                )
             }
+            val backup = DiscHeaderParser.parseBackupGroup(
+                context = context,
+                parts = parts,
+                rootMountUri = rootUri,
+                relativeFolder = firstNode.relativeFolder,
+                parentFolderUri = firstNode.parentUri,
+                lastModifiedMillis = sorted.maxOf { it.first.lastModifiedMillis }
+            ).copy(
+                sourceType = detectedSource,
+                mountDisplayName = displayName
+            )
+            discovered.add(backup)
         }
-
-        val first = updatedParts.first()
-        backup.copy(
-            parts = updatedParts,
-            primaryUriString = first.uriString
-        )
+        discovered
+            .distinctBy { it.primaryUriString }
+            .sortedWith(compareBy<GameBackup> { it.displayTitle.lowercase() }.thenBy { it.gameId })
     }
 
     fun applyVerificationReport(backup: GameBackup, report: DiscVerificationReport): GameBackup {

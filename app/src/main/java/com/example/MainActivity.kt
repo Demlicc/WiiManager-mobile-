@@ -65,6 +65,7 @@ import com.example.ui.dialogs.ConfirmDeleteDialog
 import com.example.ui.dialogs.ConvertBackupDialog
 import com.example.ui.dialogs.ImportTransferDialog
 import com.example.ui.dialogs.MergeBackupDialog
+import com.example.ui.dialogs.Mq1PathCheckDialog
 import com.example.ui.dialogs.OnboardingGuideDialog
 import com.example.ui.dialogs.SplitBackupDialog
 import com.example.ui.screens.HomebrewScreen
@@ -360,7 +361,7 @@ fun TinyWiiApp(
                                 viewModel.updateTransferDefaults(convertWbfs, verifyAfter)
                             },
                             onExportGameList = { asCsv -> viewModel.exportGameListToTarget(asCsv) },
-                            onNormalizeAllQm1 = { viewModel.normalizeAllBackupsToQm1() },
+                            onCheckMq1Paths = { viewModel.checkTargetDriveMq1Paths() },
                             onPickWadFile = { pickWadLauncher.launch(arrayOf("*/*")) },
                             onPickWadPartsForMerge = {
                                 if (uiState.settings.targetDriveUri == null) {
@@ -416,7 +417,7 @@ fun TinyWiiApp(
             onOpenCheats = { viewModel.openCheatManager(backup.gameId, backup.displayTitle) },
             onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
             onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
-            onNormalizeRename = { viewModel.normalizeRename(backup) },
+            onCheckMq1Path = { viewModel.checkSingleBackupMq1Path(backup) },
             onRequestDelete = { viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(listOf(backup))) }
         )
     }
@@ -528,6 +529,11 @@ fun TinyWiiApp(
             backups = dialog.backups,
             onDismiss = { viewModel.openDialog(null) },
             onConfirmDelete = { viewModel.confirmDeleteBackups(dialog.backups) }
+        )
+
+        is ActiveBackupDialog.Mq1PathCheck -> Mq1PathCheckDialog(
+            report = dialog.report,
+            onDismiss = { viewModel.openDialog(null) }
         )
 
         null -> Unit

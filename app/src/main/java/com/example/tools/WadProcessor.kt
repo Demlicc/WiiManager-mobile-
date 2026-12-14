@@ -13,7 +13,7 @@ import com.example.io.TransferProgressListener
 import com.example.io.copyStreamWithProgress
 import com.example.model.DiscPart
 import com.example.model.DiscRegion
-import com.example.model.Qm1Naming
+import com.example.model.Mq1Naming
 import com.example.model.WadContentRecord
 import com.example.model.WadFileInfo
 import com.example.model.WadTitleCategory
@@ -260,7 +260,7 @@ object WadProcessor {
         ioBufferSizeBytes: Int = 262_144,
         progressListener: TransferProgressListener? = null
     ): WadSplitChunkResult = withContext(Dispatchers.IO) {
-        val baseName = Qm1Naming.sanitizeName(sourceFileName.substringBeforeLast('.')).ifBlank { "title" }
+        val baseName = Mq1Naming.sanitizeName(sourceFileName.substringBeforeLast('.')).ifBlank { "title" }
         val effectiveChunkBytes = maxChunkBytes.coerceAtLeast(65_536L)
         val pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
             ?: throw IOException("Cannot open WAD source: $sourceFileName")
@@ -316,7 +316,7 @@ object WadProcessor {
         val sorted = chunkParts.sortedBy { it.partIndex }
         if (sorted.isEmpty()) throw IOException("No WAD chunk parts selected")
         val totalBytes = sorted.sumOf { it.sizeBytes }
-        val cleanBase = Qm1Naming.sanitizeName(mergedBaseName).ifBlank { "merged_title" }
+        val cleanBase = Mq1Naming.sanitizeName(mergedBaseName).ifBlank { "merged_title" }
 
         val writer = SplitOutputWriter(
             context = context,

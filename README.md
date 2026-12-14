@@ -5,7 +5,7 @@
 [![Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-green.svg)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20(Material%203)-blueviolet.svg)](https://developer.android.com/jetpack/compose)
 
-**TinyWii Manager** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **QM1 / KiumOne / mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
+**TinyWii Manager** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
 
 ---
 
@@ -16,7 +16,7 @@
   - [1. RVZ/WIA → WBFS & ISO direkt auf Android (ohne PC)](#1-rvzwia--wbfs--iso-direkt-auf-android-ohne-pc)
   - [2. Performance-Pipeline für USB/SD & SAF](#2-performance-pipeline-für-usbsd--saf)
   - [3. Spielerkennung & Game-Library](#3-spielerkennung--game-library)
-  - [4. Automatische QM1-Ordnerstruktur & FAT32-Splitting](#4-automatische-qm1-ordnerstruktur--fat32-splitting)
+  - [4. Automatische mq1-Ordnerstruktur & FAT32-Splitting](#4-automatische-mq1-ordnerstruktur--fat32-splitting)
   - [5. Homebrew Downloader (Open Shop Channel)](#5-homebrew-downloader-open-shop-channel)
   - [6. WAD-Manager, Ocarina-Cheats & GameTDB-Cover](#6-wad-manager-ocarina-cheats--gametdb-cover)
   - [7. Einstiegs-Guide, Queue & Live-Logs](#7-einstiegs-guide-queue--live-logs)
@@ -56,10 +56,11 @@
 - **Split-Set-Erkennung & Diagnose:** Gruppiert mehrteilige Backups (`.wbfs`/`.wbf1`/`.wbf2`, `.iso.0`/`.iso.1`, `.part0.iso`) automatisch und meldet fehlende Teildateien sofort als Warnung.
 - **Übersichtliche Karten & Detailansicht:** Jede Spielkarte zeigt Titel, Game-ID, Region, Format (inkl. Kompression), Dateigröße, Split-Anzahl, Herkunft (`Intern` vs. `USB/SD`) und Prüfstatus (*Bereit*, *Geprüft*, *Prüfen*, *Defekt*). Die Detailansicht zeigt zusätzlich die automatische Zielpfad-Vorschau, virtuelle Disc-Größe, WBFS-Block-Map und alle Teildateien.
 
-### 4. Automatische QM1-Ordnerstruktur & FAT32-Splitting
-- **Automatische Ablage nach QM1-Standard:**
+### 4. Automatische mq1-Ordnerstruktur & FAT32-Splitting
+- **Automatische Ablage nach mq1-Standard:**
   - **Wii:** `<Ziel>/wbfs/Voller Titel [GAMEID]/GAMEID.wbfs` (bei Split: `.wbf1`, `.wbf2` …)
   - **GameCube:** `<Ziel>/games/Voller Titel [GAMEID]/game.iso` (bzw. `disc2.iso`)
+- **Nur-lesende mq1-Pfadprüfung (*mq1-Pfade prüfen*):** Scannt das Ziel-Laufwerk lesend auf korrekte `/wbfs/`- und `/games/`-Struktur sowie SAF-Duplikate (` (1)`) und zeigt eine klare Übersicht – komplett ohne Dateien umzubenennen oder zu verändern.
 - **FAT32-kompatibles Splitting:** Wählbare Split-Grenzen (**4 GiB FAT32**, **2 GiB**, **1 GiB**, **Kein Split** oder **Benutzerdefiniert in MiB**), exakt an 32-KiB-Sektorgrenzen ausgerichtet.
 - **Scrubbing-Optionen:** Leere Blöcke auslassen (*Scrub Empty Sectors*), Wii-Update-Partition entfernen (*Remove Update Partition*) und WBFS-Blockgröße wählen (2 MiB / 4 MiB / 8 MiB).
 
@@ -71,7 +72,7 @@
 - **WAD-Manager & Splitter:** Inspektion von `.wad`-Paketen (Title-ID, Typ, benötigtes IOS, Inhalte), FAT32-Chunk-Split (`.wad.0`, `.wad.1`), verlustfreies Zusammenfügen (Merge) und Entpacken in Einzelkomponenten.
 - **Ocarina / Gecko Cheat-Manager:** Importiert `.txt`/`.gct`, lädt Gecko-Cheats anhand der Game-ID online, kompiliert binäre `.gct`-Dateien und exportiert direkt nach `/codes/<GAMEID>.gct`.
 - **GameTDB-Cover:** Lädt 3D-Boxart, 2D-Cover und Disc-Artworks automatisch anhand von Game-ID & Region in den lokalen Offline-Cache.
-- **Bibliotheks-Werkzeuge:** Duplikat-Erkennung, Batch-Umbenennung auf QM1-Standard sowie Export als `games_list.txt` oder `games_list.csv`.
+- **Bibliotheks-Werkzeuge:** Duplikat-Erkennung, nur-lesende Prüfung auf mq1-Ordner-/Dateipfade (*mq1-Pfade prüfen*) sowie Export als `games_list.txt` oder `games_list.csv`.
 
 ### 7. Einstiegs-Guide, Queue & Live-Logs
 - **Kurzanleitung beim Erststart:** Ein 3-Schritte-Guide erklärt beim ersten Öffnen die Einrichtung des Ziel-Laufwerks, den Spiele-Import sowie Homebrew, Queue & Logs – und lässt sich unter **Tools → Kurzanleitung** jederzeit erneut öffnen.
@@ -141,7 +142,7 @@ Dieses Projekt steht unter der **GNU General Public License v3.0 (GPL-3.0)**.
 ```text
 TinyWiiAndroid - Android port of TinyWii Backup Manager
 Copyright (C) 2026 TinyWiiAndroid Contributors
-Based on TinyWii Backup Manager by QM1 / KiumOne (mq1)
+Based on TinyWii Backup Manager by mq1
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
@@ -163,7 +164,7 @@ Der vollständige Lizenztext befindet sich in [`LICENSE`](LICENSE) sowie unter [
 
 ## Credits & Danksagung
 
-- **QM1 / KiumOne / mq1:** Für das ursprüngliche Desktop-Tool [TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager) und dessen WBFS-/Ordnerkonventionen.
+- **mq1:** Für das ursprüngliche Desktop-Tool [TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager) und dessen WBFS-/Ordnerkonventionen.
 - **Dolphin Emulator Team & Wiimm (WIT):** Für die offenen Spezifikationen zu RVZ, WIA, WBFS, CISO, WAD und Wii-Partitions-Hashbäumen.
 - **Open Shop Channel (OSC):** Für den freien Wii-Homebrew-Katalog (API v3).
 - **GameTDB:** Für die Spiele-Cover- und Disc-Artwork-Datenbank.
