@@ -1,4 +1,4 @@
-# TinyWii Manager — Wii & GameCube Backup Suite für Android
+# WiiManager-mobile — Wii & GameCube Backup Suite für Android
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-purple.svg)](https://kotlinlang.org)
