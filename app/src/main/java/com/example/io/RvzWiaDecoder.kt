@@ -837,7 +837,10 @@ object RvzWiaDecoder {
         val sha1ForH3 = if (subgroupH2Buf != null) MessageDigest.getInstance("SHA-1") else null
 
         var cachedGroupIdx = -1
+        var cachedGroupPrngAlignment = -1
         var cachedGroup: DecodedPartitionGroup? = null
+        var activePartitionPrngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+        var packedGroupsPassed = 0
 
         data class SubgroupAssemblyInfo(
             val anySectorCovered: Boolean,
@@ -846,6 +849,7 @@ object RvzWiaDecoder {
             val firstGroupRvzPacked: Int,
             val firstGroupCompressed: Boolean,
             val rawExceptionCount: Int,
+            val packedGroupCount: Int,
             val groupTrace: List<String>
         )
 
@@ -854,10 +858,13 @@ object RvzWiaDecoder {
             subCount: Int,
             outPayloads: ByteArray,
             outExceptions: MutableList<WiaHashException>,
+            prngAlignment: Int,
             usePdRelativePrngOffset: Boolean
         ): SubgroupAssemblyInfo {
             outExceptions.clear()
-            Arrays.fill(outPayloads, 0, subCount * WiiClusterCrypto.PAYLOAD_SIZE, 0.toByte())
+            // Always zero the entire 64-sector payload buffer so incomplete final subgroups (< 64 sectors)
+            // never retain stale bytes from the preceding subgroup.
+            Arrays.fill(outPayloads, 0, outPayloads.size, 0.toByte())
 
             var anySectorCovered = false
             var anyGroupNonEmpty = false
@@ -866,6 +873,7 @@ object RvzWiaDecoder {
             var firstGroupRvzPacked = 0
             var firstGroupCompressed = false
             var rawExceptionCount = 0
+            var packedGroupCount = 0
             val groupTrace = ArrayList<String>(16)
 
             var subIdx = 0
@@ -896,6 +904,9 @@ object RvzWiaDecoder {
                 if (groupEntry.storedSize > 0) {
                     anyGroupNonEmpty = true
                 }
+                if (header.isRvz && groupEntry.rvzPackedSize > 0) {
+                    packedGroupCount++
+                }
 
                 val groupStartInPd = relGroupIdx.toLong() * sectorsPerGroup.toLong()
                 val sectorsInThisGroup = minOf(sectorsPerGroup.toLong(), activePd.nSectors - groupStartInPd).toInt()
@@ -905,7 +916,12 @@ object RvzWiaDecoder {
                     (groupAbsStartSector - prngAnchorSector) * WiiClusterCrypto.PAYLOAD_SIZE.toLong()
 
                 val existingCached = cachedGroup
-                val decoded = if (!usePdRelativePrngOffset && cachedGroupIdx == groupIdx && existingCached != null) {
+                val decoded = if (
+                    !usePdRelativePrngOffset &&
+                    cachedGroupIdx == groupIdx &&
+                    cachedGroupPrngAlignment == prngAlignment &&
+                    existingCached != null
+                ) {
                     existingCached
                 } else {
                     val fresh = decodePartitionGroup(
@@ -913,10 +929,12 @@ object RvzWiaDecoder {
                         header = header,
                         group = groupEntry,
                         sectorsInGroup = sectorsInThisGroup,
-                        partitionDataByteOffset = partitionDataByteOffset
+                        partitionDataByteOffset = partitionDataByteOffset,
+                        prngAlignment = prngAlignment
                     )
                     if (!usePdRelativePrngOffset) {
                         cachedGroupIdx = groupIdx
+                        cachedGroupPrngAlignment = prngAlignment
                         cachedGroup = fresh
                     }
                     fresh
@@ -1007,6 +1025,7 @@ object RvzWiaDecoder {
                 firstGroupRvzPacked = firstGroupRvzPacked,
                 firstGroupCompressed = firstGroupCompressed,
                 rawExceptionCount = rawExceptionCount,
+                packedGroupCount = packedGroupCount,
                 groupTrace = groupTrace
             )
         }
@@ -1025,6 +1044,7 @@ object RvzWiaDecoder {
                 subCount = subCount,
                 outPayloads = subgroupPayloads,
                 outExceptions = subgroupExceptions,
+                prngAlignment = activePartitionPrngAlignment,
                 usePdRelativePrngOffset = false
             )
 
@@ -1067,62 +1087,122 @@ object RvzWiaDecoder {
                                     break
                                 }
                             }
-                            if (!matches &&
-                                pd1.nSectors > 0L &&
-                                pd1.firstSector != partDataStartSector &&
-                                subgroupStartAbsSector < pd1End &&
-                                subgroupStartAbsSector + subCount.toLong() > pd1Start
-                            ) {
-                                // Probe pd-relative PRNG offset if pd0/pd1 transition wasn't 32-cluster aligned
-                                val probeResult = runCatching {
-                                    val fallbackPayloads = ByteArray(subCount * WiiClusterCrypto.PAYLOAD_SIZE)
-                                    val fallbackEncrypted = ByteArray(subCount * WiiClusterCrypto.CLUSTER_SIZE)
-                                    val fallbackExceptions = ArrayList<WiaHashException>()
-                                    val fallbackH2 = ByteArray(WiiClusterCrypto.H2_REGION_SIZE)
-                                    assembleSubgroup(
-                                        subgroupStartAbsSector = subgroupStartAbsSector,
-                                        subCount = subCount,
-                                        outPayloads = fallbackPayloads,
-                                        outExceptions = fallbackExceptions,
-                                        usePdRelativePrngOffset = true
+                            if (!matches && (assembly.packedGroupCount > 0 || subCount < WiiClusterCrypto.SUBGROUP_CLUSTERS)) {
+                                // Probe exact spec variants against the 160-bit H3 ground truth:
+                                // - PRNG alignment (0x7C00 payload sector vs 0x8000 disc sector)
+                                // - pd-relative PRNG offset when pd0/pd1 transition isn't 32-cluster aligned
+                                // - Partial final subgroup (< 64 clusters) H1/H2 padding convention
+                                val prngAlignCandidates = if (assembly.packedGroupCount > 0) {
+                                    val altAlign = if (activePartitionPrngAlignment == WiiClusterCrypto.PAYLOAD_SIZE) {
+                                        WiiClusterCrypto.CLUSTER_SIZE
+                                    } else {
+                                        WiiClusterCrypto.PAYLOAD_SIZE
+                                    }
+                                    listOf(activePartitionPrngAlignment, altAlign)
+                                } else {
+                                    listOf(activePartitionPrngAlignment)
+                                }
+                                val pdRelCandidates = if (
+                                    assembly.packedGroupCount > 0 &&
+                                    pd1.nSectors > 0L &&
+                                    pd1.firstSector != partDataStartSector &&
+                                    subgroupStartAbsSector < pd1End &&
+                                    subgroupStartAbsSector + subCount.toLong() > pd1Start
+                                ) {
+                                    listOf(false, true)
+                                } else {
+                                    listOf(false)
+                                }
+                                val partialModeCandidates = if (subCount < WiiClusterCrypto.SUBGROUP_CLUSTERS) {
+                                    listOf(
+                                        PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS,
+                                        PartialSubgroupHashMode.ZERO_MISSING_H1_AND_H2,
+                                        PartialSubgroupHashMode.ZERO_MISSING_H1_ONLY
                                     )
-                                    WiiClusterCrypto.buildAndEncryptSubgroup(
-                                        decryptedPayloads = fallbackPayloads,
-                                        clusterCount = subCount,
-                                        partKey = effectivePartKey,
-                                        exceptions = fallbackExceptions,
-                                        outClusters = fallbackEncrypted,
-                                        outH2Table = fallbackH2
-                                    )
-                                    sha1ForH3.reset()
-                                    val fallbackActualH3 = sha1ForH3.digest(fallbackH2)
-                                    var fallbackMatches = true
-                                    for (k in 0 until 20) {
-                                        if (fallbackActualH3[k] != h3Table[h3EntryOff + k]) {
-                                            fallbackMatches = false
-                                            break
+                                } else {
+                                    listOf(PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS)
+                                }
+
+                                val fallbackPayloads = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.PAYLOAD_SIZE)
+                                val fallbackEncrypted = ByteArray(WiiClusterCrypto.SUBGROUP_CLUSTERS * WiiClusterCrypto.CLUSTER_SIZE)
+                                val fallbackExceptions = ArrayList<WiaHashException>()
+                                val fallbackH2 = ByteArray(WiiClusterCrypto.H2_REGION_SIZE)
+
+                                probeLoop@ for (candAlign in prngAlignCandidates) {
+                                    for (candPdRel in pdRelCandidates) {
+                                        if (candPdRel && candAlign == WiiClusterCrypto.PAYLOAD_SIZE) continue
+                                        val assembled = runCatching {
+                                            if (candAlign == activePartitionPrngAlignment && !candPdRel) {
+                                                System.arraycopy(subgroupPayloads, 0, fallbackPayloads, 0, fallbackPayloads.size)
+                                                fallbackExceptions.clear()
+                                                fallbackExceptions.addAll(subgroupExceptions)
+                                            } else {
+                                                assembleSubgroup(
+                                                    subgroupStartAbsSector = subgroupStartAbsSector,
+                                                    subCount = subCount,
+                                                    outPayloads = fallbackPayloads,
+                                                    outExceptions = fallbackExceptions,
+                                                    prngAlignment = candAlign,
+                                                    usePdRelativePrngOffset = candPdRel
+                                                )
+                                            }
+                                            true
+                                        }.getOrDefault(false)
+                                        if (!assembled) continue
+
+                                        for (candPartialMode in partialModeCandidates) {
+                                            if (
+                                                candAlign == activePartitionPrngAlignment &&
+                                                !candPdRel &&
+                                                candPartialMode == PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS
+                                            ) {
+                                                continue
+                                            }
+                                            val matchedCandidate = runCatching {
+                                                WiiClusterCrypto.buildAndEncryptSubgroup(
+                                                    decryptedPayloads = fallbackPayloads,
+                                                    clusterCount = subCount,
+                                                    partKey = effectivePartKey,
+                                                    exceptions = fallbackExceptions,
+                                                    outClusters = fallbackEncrypted,
+                                                    outH2Table = fallbackH2,
+                                                    partialMode = candPartialMode
+                                                )
+                                                sha1ForH3.reset()
+                                                val fallbackActualH3 = sha1ForH3.digest(fallbackH2)
+                                                var ok = true
+                                                for (k in 0 until 20) {
+                                                    if (fallbackActualH3[k] != h3Table[h3EntryOff + k]) {
+                                                        ok = false
+                                                        break
+                                                    }
+                                                }
+                                                if (ok) fallbackActualH3 else null
+                                            }.getOrNull()
+
+                                            if (matchedCandidate != null) {
+                                                System.arraycopy(fallbackPayloads, 0, subgroupPayloads, 0, fallbackPayloads.size)
+                                                System.arraycopy(fallbackEncrypted, 0, encryptedSubgroup, 0, fallbackEncrypted.size)
+                                                System.arraycopy(fallbackH2, 0, subgroupH2Buf, 0, fallbackH2.size)
+                                                if (candAlign != activePartitionPrngAlignment) {
+                                                    activePartitionPrngAlignment = candAlign
+                                                }
+                                                cachedGroupIdx = -1
+                                                cachedGroupPrngAlignment = -1
+                                                cachedGroup = null
+                                                actualH3 = matchedCandidate
+                                                matches = true
+                                                break@probeLoop
+                                            }
                                         }
                                     }
-                                    if (fallbackMatches) {
-                                        System.arraycopy(fallbackPayloads, 0, subgroupPayloads, 0, fallbackPayloads.size)
-                                        System.arraycopy(fallbackEncrypted, 0, encryptedSubgroup, 0, fallbackEncrypted.size)
-                                        System.arraycopy(fallbackH2, 0, subgroupH2Buf, 0, fallbackH2.size)
-                                        cachedGroupIdx = -1
-                                        cachedGroup = null
-                                        actualH3 = fallbackActualH3
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }.getOrDefault(false)
-                                if (probeResult) {
-                                    matches = true
                                 }
                             }
 
                             if (matches) {
                                 h3Stats.checkedSubgroups++
                                 h3Stats.matchedSubgroups++
+                                packedGroupsPassed += assembly.packedGroupCount
                             } else if (!assembly.anyGroupNonEmpty && subgroupIdx > 0) {
                                 // Scrubbed-origin RVZ: unused all-zero padding subgroup after Cluster 0
                                 h3Stats.scrubbedZeroH3Skipped++
@@ -1144,7 +1224,8 @@ object RvzWiaDecoder {
                                     "compType=${header.compressionType}${if (assembly.firstGroupCompressed) "c" else "u"}, " +
                                     "nExc=${subgroupExceptions.size}$rawExcSuffix, " +
                                     "dataStart=${assembly.firstGroupDataStart}, " +
-                                    "rvzPacked=${assembly.firstGroupRvzPacked}, c0=$first8Hex | " +
+                                    "rvzPacked=${assembly.firstGroupRvzPacked}, c0=$first8Hex, " +
+                                    "sectorsInCluster=$subCount, packedGroupsPassed=$packedGroupsPassed | " +
                                     "pd0=${pd0Start}+${pd0.nSectors}, pd1=${pd1Start}+${pd1.nSectors}, " +
                                     "groups=[${assembly.groupTrace.joinToString(",")}])"
 
@@ -1240,7 +1321,8 @@ object RvzWiaDecoder {
         header: WiiDiscHeaderInfo,
         group: GroupEntry,
         sectorsInGroup: Int,
-        partitionDataByteOffset: Long
+        partitionDataByteOffset: Long,
+        prngAlignment: Int = WiiClusterCrypto.CLUSTER_SIZE
     ): DecodedPartitionGroup {
         val expectedPayloadBytes = sectorsInGroup * WiiClusterCrypto.PAYLOAD_SIZE
         // Dolphin WiaAndRvz.md spec: data_size == 0 in a Wii partition group means EVERY byte of the
@@ -1324,14 +1406,14 @@ object RvzWiaDecoder {
                 )
             }
             // RVZ unpacking runs strictly after wia_except_list_t using the partition's
-            // decrypted data byte offset for 32 KiB (0x8000) LFG-PRNG alignment.
+            // decrypted data byte offset aligned to 0x7C00 payload sectors (or 0x8000 fallback).
             rvzUnpack(
                 packed = fullUnpacked,
                 startOffset = dataStart,
                 endOffset = endLimit,
                 targetLen = expectedPayloadBytes,
                 dataOffset = partitionDataByteOffset,
-                prngAlignment = WiiClusterCrypto.CLUSTER_SIZE
+                prngAlignment = prngAlignment
             )
         } else {
             val avail = fullUnpacked.size - dataStart
@@ -1436,6 +1518,9 @@ object RvzWiaDecoder {
             }
             outPos += segSize
             currentDataOffset += segSize.toLong()
+        }
+        if (outPos != targetLen) {
+            throw IOException("RVZ unpacked byte count mismatch: got $outPos B, expected $targetLen B")
         }
         return output
     }

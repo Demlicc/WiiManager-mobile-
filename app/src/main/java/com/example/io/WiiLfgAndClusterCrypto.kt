@@ -94,6 +94,15 @@ data class WiaHashException(
     val hash20: ByteArray
 )
 
+enum class PartialSubgroupHashMode {
+    /** Pad missing trailing clusters (count..63) with 0x00 payloads and compute H0/H1/H2 across all 64 clusters. */
+    ZERO_PADDED_64_CLUSTERS,
+    /** Leave missing H1 slots zero and leave H2[g] zero for empty 8-cluster groups (g * 8 >= count). */
+    ZERO_MISSING_H1_AND_H2,
+    /** Leave missing H1 slots zero and hash all 8 H1 tables (including all-zero ones) into H2. */
+    ZERO_MISSING_H1_ONLY
+}
+
 /**
  * Reconstructs Wii 64-cluster H2 subgroups (H0 over 0x400 payload blocks, H1 over 0x26C = 620 B
  * H0 hashes excluding the 20-byte zero pad, H2 over 0xA0 B H1 tables), applies `wia_except_list_t`
@@ -133,6 +142,21 @@ object WiiClusterCrypto {
     const val TICKET_MIN_SIZE = 0x2A4
 
     /**
+     * H1 hash of a single all-zero 0x7C00 payload cluster:
+     * SHA-1 over 31 copies of SHA-1(1024 zero bytes) = 0x26C bytes.
+     */
+    private val ZERO_CLUSTER_H1: ByteArray by lazy {
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val zeroBlockHash = sha1.digest(ByteArray(DATA_BLOCK_SIZE))
+        val h0Block = ByteArray(H0_HASH_SIZE)
+        for (b in 0 until H0_BLOCKS) {
+            System.arraycopy(zeroBlockHash, 0, h0Block, b * 20, 20)
+        }
+        sha1.reset()
+        sha1.digest(h0Block)
+    }
+
+    /**
      * Decrypts the 16-byte Wii partition Title Key from an unencrypted partition Ticket using
      * AES-128-CBC with the Wii Common Key (or Korean Common Key when `ticket[0x1F1] == 1`)
      * and IV = 8-byte Title ID (`0x1DC..0x1E3`) padded with 8 zero bytes.
@@ -168,7 +192,8 @@ object WiiClusterCrypto {
         partKey: ByteArray,
         exceptions: List<WiaHashException>,
         outClusters: ByteArray,
-        outH2Table: ByteArray? = null
+        outH2Table: ByteArray? = null,
+        partialMode: PartialSubgroupHashMode = PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS
     ) {
         val count = clusterCount.coerceIn(0, SUBGROUP_CLUSTERS)
         if (count == 0) return
@@ -191,7 +216,8 @@ object WiiClusterCrypto {
             }
         }
 
-        // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over 0x26C bytes (0x000..0x26B, excluding 0x26C..0x27F pad)
+        // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over 0x26C bytes (0x000..0x26B, excluding 0x26C..0x27F pad).
+        //    For incomplete final subgroups (count < 64), ZERO_PADDED_64_CLUSTERS hashes missing clusters as 0x00 payloads.
         val h1Tables = Array(8) { ByteArray(H1_REGION_SIZE) }
         for (g in 0 until 8) {
             val table = h1Tables[g]
@@ -202,6 +228,8 @@ object WiiClusterCrypto {
                     sha1.update(outClusters, c * CLUSTER_SIZE, H0_HASH_SIZE)
                     val h1 = sha1.digest()
                     System.arraycopy(h1, 0, table, j * 20, 20)
+                } else if (partialMode == PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS) {
+                    System.arraycopy(ZERO_CLUSTER_H1, 0, table, j * 20, 20)
                 }
             }
             for (j in 0 until 8) {
@@ -215,6 +243,9 @@ object WiiClusterCrypto {
         // 3. Compute H2 (1 table of 8 hashes shared by all clusters in subgroup): SHA-1 over each 0xA0-byte H1 table
         val h2Table = ByteArray(H2_REGION_SIZE)
         for (g in 0 until 8) {
+            if (partialMode == PartialSubgroupHashMode.ZERO_MISSING_H1_AND_H2 && g * 8 >= count) {
+                continue
+            }
             sha1.reset()
             sha1.update(h1Tables[g], 0, H1_REGION_SIZE)
             val h2 = sha1.digest()

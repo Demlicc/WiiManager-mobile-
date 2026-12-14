@@ -2107,5 +2107,238 @@ class BinaryDiscEngineTest {
         assertEquals("", com.example.io.SafTreeHelper.extractLastPathSegmentFromDocId("1A18-0E32:"))
         assertEquals("WBFS", com.example.io.SafTreeHelper.extractLastPathSegmentFromDocId("1A18-0E32:Wii/WBFS/"))
     }
+
+    @Test
+    fun rvzToWbfs_incompleteFinal52SectorSubgroupWithRvzPackedTailGroup_passesH2H3AndDiagnostics() =
+        kotlinx.coroutines.test.runTest {
+            val chunkSize = 0x20000 // 128 KiB = 4 clusters per RVZ group
+            val sectorsPerGroup = 4
+            val dataPartOff = 0x200000L
+            val dataPartDataOff = 0x220000L
+            val baseSector = dataPartDataOff / com.example.io.WiiClusterCrypto.CLUSTER_SIZE.toLong()
+            val totalSectors = 64 + 52 // Subgroup #0 (64 sectors) + incomplete final Subgroup #1 (52 sectors)
+            val isoSize = (baseSector + totalSectors.toLong() + 16L) * com.example.io.WiiClusterCrypto.CLUSTER_SIZE.toLong()
+
+            val titleKey = ByteArray(16) { (0x41 + it).toByte() }
+            val titleId8 = byteArrayOf(0x00, 0x01, 0x00, 0x00, 'R'.code.toByte(), 'W'.code.toByte(), 'S'.code.toByte(), 'P'.code.toByte())
+            val wiiCommonKey = byteArrayOf(
+                0xEB.toByte(), 0xE4.toByte(), 0x2A.toByte(), 0x22.toByte(),
+                0x5E.toByte(), 0x85.toByte(), 0x93.toByte(), 0xE4.toByte(),
+                0x48.toByte(), 0xD9.toByte(), 0xC5.toByte(), 0x45.toByte(),
+                0x73.toByte(), 0x81.toByte(), 0xAA.toByte(), 0xF7.toByte()
+            )
+            val iv = ByteArray(16).also { System.arraycopy(titleId8, 0, it, 0, 8) }
+            val encCipher = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding")
+            encCipher.init(
+                javax.crypto.Cipher.ENCRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(wiiCommonKey, "AES"),
+                javax.crypto.spec.IvParameterSpec(iv)
+            )
+            val encTitleKey = encCipher.doFinal(titleKey)
+
+            // Subgroup #0: 64 non-zero sectors (ensures reused subgroupPayloads has non-zero tail at sectors 52..63!)
+            val sub0Payloads = ByteArray(64 * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE) { idx ->
+                ((idx * 37 + 11) and 0xFF).toByte()
+            }
+            val sub0Out = ByteArray(64 * com.example.io.WiiClusterCrypto.CLUSTER_SIZE)
+            val sub0H2 = ByteArray(com.example.io.WiiClusterCrypto.H2_REGION_SIZE)
+            com.example.io.WiiClusterCrypto.buildAndEncryptSubgroup(
+                decryptedPayloads = sub0Payloads,
+                clusterCount = 64,
+                partKey = titleKey,
+                exceptions = emptyList(),
+                outClusters = sub0Out,
+                outH2Table = sub0H2
+            )
+            val h3_0 = java.security.MessageDigest.getInstance("SHA-1").digest(sub0H2)
+
+            // Subgroup #1: 52 sectors (13 groups of 4 sectors). Group #12 (sectors 48..51) has
+            // 114,686 literal bytes + 12,290 bytes of 0x7C00-aligned LFG PRNG junk (exact Mario & Sonic layout!).
+            val sub1Payloads = ByteArray(52 * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE)
+            for (c in 0 until 52) {
+                val base = c * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE
+                for (k in 0 until 64) sub1Payloads[base + k] = ((c * 29 + k + 5) and 0xFF).toByte()
+            }
+            val groupPayloadLen = sectorsPerGroup * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE // 126,976 B
+            val literalLen = 114_686 // 3 * 0x7C00 + 19,454 B inside sector 3
+            val junkLen = groupPayloadLen - literalLen // 12,290 B
+            val seedBytes = ByteArray(com.example.io.WiiLfgGenerator.SEED_BYTES) { ((it * 13 + 7) and 0xFF).toByte() }
+            val lastGroupOffset = 48 * com.example.io.WiiClusterCrypto.PAYLOAD_SIZE
+            for (k in 0 until literalLen) {
+                sub1Payloads[lastGroupOffset + k] = ((k * 7 + 3) and 0xFF).toByte()
+            }
+            val expectedLfg = com.example.io.WiiLfgGenerator().apply {
+                initializeFromSeedBytes(seedBytes, 0)
+                // 0x7C00 payload sector alignment: literalLen % 0x7C00 = 19,454
+                forwardBytes(literalLen % com.example.io.WiiClusterCrypto.PAYLOAD_SIZE)
+            }
+            expectedLfg.fillBytes(sub1Payloads, lastGroupOffset + literalLen, junkLen)
+
+            fun buildArchive(
+                partialModeForH3: com.example.io.PartialSubgroupHashMode,
+                corruptSub1H3: Boolean = false
+            ): ByteArray {
+                val sub1Out = ByteArray(52 * com.example.io.WiiClusterCrypto.CLUSTER_SIZE)
+                val sub1H2 = ByteArray(com.example.io.WiiClusterCrypto.H2_REGION_SIZE)
+                com.example.io.WiiClusterCrypto.buildAndEncryptSubgroup(
+                    decryptedPayloads = sub1Payloads,
+                    clusterCount = 52,
+                    partKey = titleKey,
+                    exceptions = emptyList(),
+                    outClusters = sub1Out,
+                    outH2Table = sub1H2,
+                    partialMode = partialModeForH3
+                )
+                val h3_1 = java.security.MessageDigest.getInstance("SHA-1").digest(sub1H2)
+                if (corruptSub1H3) h3_1[0] = (h3_1[0].toInt() xor 0xFF).toByte()
+
+                val raw0All = ByteArray(0x50000)
+                "RWSP8P".toByteArray(Charsets.US_ASCII).copyInto(raw0All, 0)
+                BinaryUtils.writeU32BE(raw0All, 0x18, BinaryUtils.WII_MAGIC.toLong())
+                BinaryUtils.writeU32BE(raw0All, 0x40000, 1L)
+                BinaryUtils.writeU32BE(raw0All, 0x40004, 0x40020L shr 2)
+                BinaryUtils.writeU32BE(raw0All, 0x40020, dataPartOff shr 2)
+                BinaryUtils.writeU32BE(raw0All, 0x40024, 0L)
+                BinaryUtils.writeU32BE(raw0All, 0x4FFFC, 0xC3F81A8EL)
+
+                val raw1PartHeader = ByteArray(0x20000)
+                encTitleKey.copyInto(raw1PartHeader, com.example.io.WiiClusterCrypto.TICKET_ENC_KEY_OFFSET)
+                titleId8.copyInto(raw1PartHeader, com.example.io.WiiClusterCrypto.TICKET_TITLE_ID_OFFSET)
+                BinaryUtils.writeU32BE(raw1PartHeader, 0x2B4, 0x8000L shr 2)
+                BinaryUtils.writeU32BE(raw1PartHeader, 0x2B8, 0x20000L shr 2)
+                BinaryUtils.writeU32BE(raw1PartHeader, 0x2BC, (totalSectors.toLong() * 0x8000L) shr 2)
+                h3_0.copyInto(raw1PartHeader, 0x8000)
+                h3_1.copyInto(raw1PartHeader, 0x8000 + 20)
+
+                val baos = java.io.ByteArrayOutputStream()
+                baos.write(ByteArray(0x48 + 0xDC))
+                fun align4() {
+                    while (baos.size() % 4 != 0) baos.write(0)
+                }
+                val totalGroups = 4 + 16 + 13
+                val groupTable = ByteArray(totalGroups * 12)
+                fun putGroup(idx: Int, off: Long, storedSize: Int, isCompressed: Boolean = false, rvzPacked: Int = 0) {
+                    val base = idx * 12
+                    BinaryUtils.writeU32BE(groupTable, base, off shr 2)
+                    val sizeField = storedSize.toLong() or if (isCompressed) 0x80000000L else 0L
+                    BinaryUtils.writeU32BE(groupTable, base + 4, sizeField)
+                    BinaryUtils.writeU32BE(groupTable, base + 8, rvzPacked.toLong())
+                }
+
+                align4(); var off = baos.size().toLong(); baos.write(raw0All, 0x00000, 0x20000); putGroup(0, off, 0x20000)
+                align4(); off = baos.size().toLong(); baos.write(raw0All, 0x20000, 0x20000); putGroup(1, off, 0x20000)
+                align4(); off = baos.size().toLong(); baos.write(raw0All, 0x40000, 0x10000); putGroup(2, off, 0x10000)
+                align4(); off = baos.size().toLong(); baos.write(raw1PartHeader); putGroup(3, off, raw1PartHeader.size)
+
+                // 16 groups for Subgroup #0 (uncompressed: 4-byte aligned empty exception list + payload)
+                for (g in 0 until 16) {
+                    val stored = ByteArray(4 + groupPayloadLen)
+                    System.arraycopy(sub0Payloads, g * groupPayloadLen, stored, 4, groupPayloadLen)
+                    align4(); off = baos.size().toLong(); baos.write(stored); putGroup(4 + g, off, stored.size)
+                }
+                // 12 normal groups + 1 RVZ-packed final group for Subgroup #1
+                for (g in 0 until 12) {
+                    val stored = ByteArray(4 + groupPayloadLen)
+                    System.arraycopy(sub1Payloads, g * groupPayloadLen, stored, 4, groupPayloadLen)
+                    align4(); off = baos.size().toLong(); baos.write(stored); putGroup(20 + g, off, stored.size)
+                }
+                // Final group #32: 4-byte aligned empty exception list (uncompressed) + RVZ packed stream
+                val packedStream = java.io.ByteArrayOutputStream().apply {
+                    write(ByteArray(4)) // 0 exceptions + 2B align pad for NONE
+                    val hdr4 = ByteArray(4)
+                    BinaryUtils.writeU32BE(hdr4, 0, literalLen.toLong())
+                    write(hdr4)
+                    write(sub1Payloads, lastGroupOffset, literalLen)
+                    BinaryUtils.writeU32BE(hdr4, 0, 0x80000000L or junkLen.toLong())
+                    write(hdr4)
+                    write(seedBytes)
+                }.toByteArray()
+                align4(); off = baos.size().toLong(); baos.write(packedStream)
+                putGroup(32, off, packedStream.size, isCompressed = false, rvzPacked = packedStream.size)
+
+                align4(); val partOffPos = baos.size().toLong()
+                val partTable = ByteArray(0x30)
+                titleKey.copyInto(partTable, 0)
+                BinaryUtils.writeU32BE(partTable, 16, baseSector)
+                BinaryUtils.writeU32BE(partTable, 20, 64L)
+                BinaryUtils.writeU32BE(partTable, 24, 4L)
+                BinaryUtils.writeU32BE(partTable, 28, 16L)
+                BinaryUtils.writeU32BE(partTable, 32, baseSector + 64L)
+                BinaryUtils.writeU32BE(partTable, 36, 52L)
+                BinaryUtils.writeU32BE(partTable, 40, 20L)
+                BinaryUtils.writeU32BE(partTable, 44, 13L)
+                baos.write(partTable)
+
+                align4(); val rawTablePos = baos.size().toLong()
+                val rawTable = ByteArray(48)
+                java.nio.ByteBuffer.wrap(rawTable).order(java.nio.ByteOrder.BIG_ENDIAN).apply {
+                    putLong(0, 0x80L); putLong(8, 0x4FF80L); putInt(16, 0); putInt(20, 3)
+                    putLong(24, dataPartOff); putLong(32, 0x20000L); putInt(40, 3); putInt(44, 1)
+                }
+                baos.write(rawTable)
+                align4(); val groupTablePos = baos.size().toLong(); baos.write(groupTable)
+
+                val archiveBytes = baos.toByteArray()
+                val hdr = java.nio.ByteBuffer.wrap(archiveBytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+                hdr.putInt(0x00, com.example.io.WiiDiscHeaderParser.MAGIC_RVZ)
+                hdr.putInt(0x04, 0x01000000)
+                hdr.putInt(0x08, 0x01000000)
+                hdr.putInt(0x0C, 0xDC)
+                hdr.putLong(0x24, isoSize)
+                hdr.putLong(0x2C, archiveBytes.size.toLong())
+                hdr.putInt(0x48, 2)
+                hdr.putInt(0x4C, com.example.io.RvzWiaDecoder.COMPRESSION_NONE)
+                hdr.putInt(0x50, 0)
+                hdr.putInt(0x54, chunkSize)
+                "RWSP8P".toByteArray(Charsets.US_ASCII).copyInto(archiveBytes, 0x58)
+                BinaryUtils.writeU32BE(archiveBytes, 0x58 + 0x18, BinaryUtils.WII_MAGIC.toLong())
+                hdr.putInt(0xD8, 1); hdr.putInt(0xDC, 0x30); hdr.putLong(0xE0, partOffPos)
+                hdr.putInt(0xFC, 2); hdr.putLong(0x100, rawTablePos); hdr.putInt(0x108, rawTable.size)
+                hdr.putInt(0x10C, totalGroups); hdr.putLong(0x110, groupTablePos); hdr.putInt(0x118, groupTable.size)
+                return archiveBytes
+            }
+
+            // 1. Primary path: ZERO_PADDED_64_CLUSTERS + 0x7C00 LFG alignment -> 2 subgroups verified, 0 mismatches
+            val okArchive = buildArchive(com.example.io.PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS)
+            val okSummary = com.example.io.RvzWiaDecoder.streamArchiveToWbfsConsumer(
+                source = com.example.io.ByteArrayByteSource(okArchive),
+                requestedSectorShift = 21,
+                scrubEmptyBlocks = true,
+                fallbackFileName = "RWSP8P_52tail.rvz"
+            ) { _, _, _, _, _ -> }
+            assertEquals(2, okSummary.h3CheckedSubgroups)
+            assertEquals(0, okSummary.h3Mismatches)
+
+            // 2. Fallback path: ZERO_MISSING_H1_AND_H2 -> also verified via 160-bit H3 ground truth
+            val altArchive = buildArchive(com.example.io.PartialSubgroupHashMode.ZERO_MISSING_H1_AND_H2)
+            val altSummary = com.example.io.RvzWiaDecoder.streamArchiveToWbfsConsumer(
+                source = com.example.io.ByteArrayByteSource(altArchive),
+                requestedSectorShift = 21,
+                scrubEmptyBlocks = true,
+                fallbackFileName = "RWSP8P_52tail_alt.rvz"
+            ) { _, _, _, _, _ -> }
+            assertEquals(2, altSummary.h3CheckedSubgroups)
+            assertEquals(0, altSummary.h3Mismatches)
+
+            // 3. Corrupted H3 fails fast and reports sectorsInCluster=52 and packedGroupsPassed=0
+            val badArchive = buildArchive(
+                com.example.io.PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS,
+                corruptSub1H3 = true
+            )
+            var thrownMsg: String? = null
+            try {
+                com.example.io.RvzWiaDecoder.streamArchiveToWbfsConsumer(
+                    source = com.example.io.ByteArrayByteSource(badArchive),
+                    requestedSectorShift = 21,
+                    scrubEmptyBlocks = true,
+                    fallbackFileName = "RWSP8P_52tail_bad.rvz"
+                ) { _, _, _, _, _ -> }
+            } catch (e: java.io.IOException) {
+                thrownMsg = e.message
+            }
+            org.junit.Assert.assertNotNull("Corrupted H3 must throw IOException", thrownMsg)
+            assertTrue("Diagnostic must include sectorsInCluster=52: $thrownMsg", thrownMsg!!.contains("sectorsInCluster=52"))
+            assertTrue("Diagnostic must include packedGroupsPassed=0: $thrownMsg", thrownMsg.contains("packedGroupsPassed=0"))
+        }
 }
 
