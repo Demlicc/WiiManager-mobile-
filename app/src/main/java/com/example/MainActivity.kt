@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -87,6 +89,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private class OpenWritableDocumentTree : ActivityResultContracts.OpenDocumentTree() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        return super.createIntent(context, input).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TinyWiiApp(
@@ -117,13 +132,13 @@ fun TinyWiiApp(
 
     // SAF Directory Launchers
     val mountFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = false)
     }
 
     val targetDriveLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = true)
     }
@@ -169,7 +184,7 @@ fun TinyWiiApp(
 
     var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
     val customDestLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
             SafTreeHelper.takePersistablePermission(context, uri)
@@ -181,7 +196,7 @@ fun TinyWiiApp(
 
     // One-time SAF folder picker triggered automatically ONLY when no default target drive is saved yet
     val autoTargetDrivePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.onAutoTargetDrivePicked(uri)

@@ -675,36 +675,55 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         customFolderName: String? = null,
         customFileBaseName: String? = null
     ) {
-        val settings = uiState.value.settings
-        if (settings.targetDriveUri == null) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val writable = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                SafTreeHelper.hasTreeWritePermission(context, destRootUri)
+            }
+            if (!writable) {
+                jobQueueManager.log(
+                    LogSeverity.ERROR,
+                    "SAF",
+                    "Keine Schreibrechte für Ziel '$destRootName' ($destRootUri)"
+                )
+                _snackbarMessage.value =
+                    "Keine Schreibrechte für '$destRootName' — bitte Ziel-Ordner (z. B. USB/wbfs) neu auswählen"
+                return@launch
+            }
+            val settings = settingsRepo.settingsFlow.first()
+            val hasCurrentValid = settings.targetDriveUri?.let { saved ->
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { SafTreeHelper.hasTreeWritePermission(context, Uri.parse(saved)) }
+                        .getOrDefault(false)
+                }
+            } == true
+            if (!hasCurrentValid) {
                 persistDefaultTargetDrive(destRootUri, destRootName)
             }
+            val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
+                (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
+            } else {
+                splitPreset.maxBytes
+            }
+            backups.forEach { backup ->
+                jobQueueManager.enqueueTransferOrganized(
+                    backup = backup,
+                    targetRootUri = destRootUri,
+                    targetRootName = destRootName,
+                    convertToWbfsForWii = convertWiiIsoToWbfs,
+                    scrubEmptyBlocks = scrubEmptyBlocks,
+                    scrubUpdatePartitions = scrubUpdatePartitions,
+                    wbfsSectorShift = wbfsSectorShift,
+                    splitBytes = splitBytes,
+                    settings = settings,
+                    customFolderName = if (backups.size == 1) customFolderName else null,
+                    customFileBaseName = if (backups.size == 1) customFileBaseName else null
+                )
+            }
+            clearSelection()
+            _activeDialog.value = null
+            _detailBackupId.value = null
+            _snackbarMessage.value = "Queued ${backups.size} import/transfer job(s) -> $destRootName"
         }
-        val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
-            (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
-        } else {
-            splitPreset.maxBytes
-        }
-        backups.forEach { backup ->
-            jobQueueManager.enqueueTransferOrganized(
-                backup = backup,
-                targetRootUri = destRootUri,
-                targetRootName = destRootName,
-                convertToWbfsForWii = convertWiiIsoToWbfs,
-                scrubEmptyBlocks = scrubEmptyBlocks,
-                scrubUpdatePartitions = scrubUpdatePartitions,
-                wbfsSectorShift = wbfsSectorShift,
-                splitBytes = splitBytes,
-                settings = settings,
-                customFolderName = if (backups.size == 1) customFolderName else null,
-                customFileBaseName = if (backups.size == 1) customFileBaseName else null
-            )
-        }
-        clearSelection()
-        _activeDialog.value = null
-        _detailBackupId.value = null
-        _snackbarMessage.value = "Queued ${backups.size} import/transfer job(s) -> $destRootName"
     }
 
     // --- WAD Manager & WAD Splitting (Tools) ---
@@ -1253,30 +1272,49 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         scrubUpdatePartitions: Boolean,
         wbfsSectorShift: Int
     ) {
-        val settings = uiState.value.settings
-        if (settings.targetDriveUri == null) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val writable = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                SafTreeHelper.hasTreeWritePermission(context, destDirUri)
+            }
+            if (!writable) {
+                jobQueueManager.log(
+                    LogSeverity.ERROR,
+                    "SAF",
+                    "Keine Schreibrechte für Ziel '$destDirName' ($destDirUri)"
+                )
+                _snackbarMessage.value =
+                    "Keine Schreibrechte für '$destDirName' — bitte Ziel-Ordner (z. B. USB/wbfs) neu auswählen"
+                return@launch
+            }
+            val settings = settingsRepo.settingsFlow.first()
+            val hasCurrentValid = settings.targetDriveUri?.let { saved ->
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { SafTreeHelper.hasTreeWritePermission(context, Uri.parse(saved)) }
+                        .getOrDefault(false)
+                }
+            } == true
+            if (!hasCurrentValid) {
                 persistDefaultTargetDrive(destDirUri, destDirName)
             }
+            val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
+                (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
+            } else {
+                splitPreset.maxBytes
+            }
+            jobQueueManager.enqueueConversion(
+                backup = backup,
+                targetFormat = targetFormat,
+                targetRootUri = destDirUri,
+                targetDirName = destDirName,
+                splitBytes = splitBytes,
+                scrubEmptyBlocks = scrubEmptyBlocks,
+                scrubUpdatePartitions = scrubUpdatePartitions,
+                wbfsSectorShift = wbfsSectorShift,
+                settings = settings
+            )
+            _activeDialog.value = null
+            _snackbarMessage.value = "Create queued (${backup.format.name} → ${targetFormat.name})"
         }
-        val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
-            (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
-        } else {
-            splitPreset.maxBytes
-        }
-        jobQueueManager.enqueueConversion(
-            backup = backup,
-            targetFormat = targetFormat,
-            targetRootUri = destDirUri,
-            targetDirName = destDirName,
-            splitBytes = splitBytes,
-            scrubEmptyBlocks = scrubEmptyBlocks,
-            scrubUpdatePartitions = scrubUpdatePartitions,
-            wbfsSectorShift = wbfsSectorShift,
-            settings = settings
-        )
-        _activeDialog.value = null
-        _snackbarMessage.value = "Create queued (${backup.format.name} → ${targetFormat.name})"
     }
 
     fun startSplit(

@@ -2052,5 +2052,60 @@ class BinaryDiscEngineTest {
         assertEquals(1, summary.h3CheckedSubgroups)
         assertEquals(0, summary.h3Mismatches)
     }
+
+    @Test
+    fun safTreeHelper_candidateDocIdsAndBaseSubdirResolution_handleFat32CaseAndVolumeRoots() {
+        assertEquals(
+            listOf("1A18-0E32:wbfs", "1A18-0E32:WBFS", "1A18-0E32:Wbfs"),
+            com.example.io.SafTreeHelper.buildCandidateChildDocumentIds("1A18-0E32:", "wbfs")
+        )
+        assertEquals(
+            listOf(
+                "1A18-0E32:WBFS/MARIO & SONIC [RWSP8P]",
+                "1A18-0E32:WBFS/mario & sonic [rwsp8p]",
+                "1A18-0E32:WBFS/Mario & sonic [rwsp8p]"
+            ),
+            com.example.io.SafTreeHelper.buildCandidateChildDocumentIds(
+                "1A18-0E32:WBFS",
+                "MARIO & SONIC [RWSP8P]"
+            )
+        )
+
+        // Volume root -> needs "wbfs" / "games"
+        assertEquals(
+            listOf("wbfs"),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir("1A18-0E32:", "1A18-0E32", isGameCube = false)
+        )
+        assertEquals(
+            listOf("games"),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir("1A18-0E32:", "1A18-0E32", isGameCube = true)
+        )
+
+        // Already pointing at WBFS / wbfs (via docId or display path) -> no nested wbfs/wbfs
+        assertEquals(
+            emptyList<String>(),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir("1A18-0E32:WBFS", "1A18-0E32", isGameCube = false)
+        )
+        assertEquals(
+            emptyList<String>(),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir("1A18-0E32:wbfs", "USB", isGameCube = false)
+        )
+        assertEquals(
+            emptyList<String>(),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir(null, "1A18-0E32/WBFS/", isGameCube = false)
+        )
+        assertEquals(
+            emptyList<String>(),
+            com.example.io.SafTreeHelper.resolveGameBaseSubdir("1A18-0E32:GAMES", "1A18-0E32", isGameCube = true)
+        )
+
+        // FAT32 trailing dot / space sanitization
+        assertEquals(
+            "MARIO & SONIC [RWSP8P]",
+            com.example.io.SafTreeHelper.sanitizeDirectorySegment("  MARIO & SONIC [RWSP8P]..  ")
+        )
+        assertEquals("", com.example.io.SafTreeHelper.extractLastPathSegmentFromDocId("1A18-0E32:"))
+        assertEquals("WBFS", com.example.io.SafTreeHelper.extractLastPathSegmentFromDocId("1A18-0E32:Wii/WBFS/"))
+    }
 }
 

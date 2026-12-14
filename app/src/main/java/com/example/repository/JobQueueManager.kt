@@ -103,13 +103,19 @@ class JobQueueManager(
         }
     }
 
-    private fun resolveGameBaseSubdir(targetRootName: String, system: ConsoleSystem): List<String> {
-        val cleanRoot = targetRootName.trim().trimEnd('/')
-        return if (system == ConsoleSystem.GAMECUBE) {
-            if (cleanRoot.equals("games", ignoreCase = true)) emptyList() else listOf("games")
-        } else {
-            if (cleanRoot.equals("wbfs", ignoreCase = true)) emptyList() else listOf("wbfs")
-        }
+    private fun resolveGameBaseSubdir(
+        targetRootUri: Uri,
+        targetRootName: String,
+        system: ConsoleSystem
+    ): List<String> {
+        val treeDocId = runCatching {
+            android.provider.DocumentsContract.getTreeDocumentId(targetRootUri)
+        }.getOrNull()
+        return SafTreeHelper.resolveGameBaseSubdir(
+            treeDocId = treeDocId,
+            targetRootName = targetRootName,
+            isGameCube = system == ConsoleSystem.GAMECUBE
+        )
     }
 
     /**
@@ -150,7 +156,7 @@ class JobQueueManager(
             .ifBlank { Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
         val fileBase = Qm1Naming.sanitizeName(customFileBaseName ?: "")
             .ifBlank { Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
-        val baseSegments = resolveGameBaseSubdir(targetRootName, backup.system)
+        val baseSegments = resolveGameBaseSubdir(targetRootUri, targetRootName, backup.system)
         val segments = baseSegments + folderName
         val subPath = segments.joinToString("/")
         val outExt = when (op) {
@@ -319,7 +325,7 @@ class JobQueueManager(
         } else {
             Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
         }
-        val baseSegments = resolveGameBaseSubdir(targetDirName, backup.system)
+        val baseSegments = resolveGameBaseSubdir(targetRootUri, targetDirName, backup.system)
         val segments = baseSegments + folderName
         val relSubPath = segments.joinToString("/")
 

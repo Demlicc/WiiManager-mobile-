@@ -1048,15 +1048,8 @@ object WbfsCodec {
         targetDir: DocumentFile,
         baseFileName: String
     ) {
-        for (idx in 1..9) {
-            runCatching {
-                targetDir.findFile("$baseFileName.wbf$idx")?.let { stale ->
-                    if (stale.isFile) {
-                        SafTreeHelper.deleteDocumentSafely(context, stale.uri)
-                    }
-                }
-            }
-        }
+        val staleNames = (1..9).map { "$baseFileName.wbf$it" }.toSet()
+        SafTreeHelper.deleteMatchingFilesCaseInsensitive(context, targetDir, staleNames)
     }
 
     /**

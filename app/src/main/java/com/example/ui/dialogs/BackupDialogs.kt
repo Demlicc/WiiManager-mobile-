@@ -1,6 +1,7 @@
 package com.example.ui.dialogs
 
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.io.BinaryUtils
 import com.example.io.NativeDiscCodec
+import com.example.io.SafTreeHelper
 import com.example.model.AppSettings
 import com.example.model.ConsoleSystem
 import com.example.model.DiscFormat
@@ -380,11 +382,15 @@ fun ConvertBackupDialog(
         Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
     }
     val filePreview = "$fileBasePreview.${selectedFormat.extension}"
-    val subDirPreview = if (backup.system == ConsoleSystem.GAMECUBE) {
-        if (destName.equals("games", ignoreCase = true)) "" else "games/"
-    } else {
-        if (destName.equals("wbfs", ignoreCase = true)) "" else "wbfs/"
+    val destTreeDocId = remember(destUri) {
+        runCatching { DocumentsContract.getTreeDocumentId(destUri) }.getOrNull()
     }
+    val subDirSegments = SafTreeHelper.resolveGameBaseSubdir(
+        treeDocId = destTreeDocId,
+        targetRootName = destName,
+        isGameCube = backup.system == ConsoleSystem.GAMECUBE
+    )
+    val subDirPreview = if (subDirSegments.isEmpty()) "" else "${subDirSegments.joinToString("/")}/"
 
     AlertDialog(
         onDismissRequest = onDismiss,

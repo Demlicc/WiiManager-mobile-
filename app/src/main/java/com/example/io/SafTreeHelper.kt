@@ -48,6 +48,13 @@ object SafTreeHelper {
     }
 
     fun hasTreeWritePermission(context: Context, treeUri: Uri): Boolean {
+        val persisted = runCatching {
+            context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == treeUri }
+        }.getOrNull()
+        if (persisted != null && !persisted.isWritePermission) {
+            return false
+        }
+
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return false
         if (!rootDoc.exists() || !rootDoc.isDirectory) return false
         if (!rootDoc.canWrite()) return false
@@ -55,12 +62,27 @@ object SafTreeHelper {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return true
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
         val flags = queryDocumentFlags(context, rootDocUri)
-        if (flags != null) {
+        if (flags != null && flags != 0) {
             val canCreate = (flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0
-            val canWrite = (flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0
-            if (!canCreate && !canWrite) return false
+            if (!canCreate) return false
         }
-        return true
+
+        // Verify the tree URI grant is still live (USB OTG unplug/replug can invalidate stale grants)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+        val canQueryChildren = try {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                null,
+                null,
+                null
+            )?.use { true } ?: false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            true
+        }
+        return canQueryChildren
     }
 
     private fun queryDocumentFlags(context: Context, docUri: Uri): Int? {
@@ -226,26 +248,283 @@ object SafTreeHelper {
         return results
     }
 
+    internal fun sanitizeDirectorySegment(rawSegment: String): String {
+        val trimmed = rawSegment.trim().trimEnd('.').trim()
+        return trimmed.ifBlank { rawSegment.trim() }
+    }
+
+    internal fun buildCandidateChildDocumentIds(parentDocId: String, segment: String): List<String> {
+        if (parentDocId.isBlank() || !parentDocId.contains(':') || segment.isBlank()) {
+            return emptyList()
+        }
+        val prefix = if (parentDocId.endsWith(":")) parentDocId else "$parentDocId/"
+        val titleCase = segment.lowercase().replaceFirstChar { it.uppercaseChar() }
+        return listOf(segment, segment.lowercase(), segment.uppercase(), titleCase)
+            .distinct()
+            .map { prefix + it }
+    }
+
+    internal fun extractLastPathSegmentFromDocId(docId: String?): String {
+        val cleaned = docId?.trim()?.trimEnd('/') ?: return ""
+        if (cleaned.isEmpty() || cleaned.endsWith(":")) return ""
+        val afterColon = cleaned.substringAfter(':', cleaned)
+        return afterColon.substringAfterLast('/').trim()
+    }
+
+    internal fun resolveGameBaseSubdir(
+        treeDocId: String?,
+        targetRootName: String,
+        isGameCube: Boolean
+    ): List<String> {
+        val expected = if (isGameCube) "games" else "wbfs"
+        val cleanRootName = targetRootName.trim().trimEnd('/')
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+            .trim()
+        val lastDocSegment = extractLastPathSegmentFromDocId(treeDocId)
+        return if (
+            cleanRootName.equals(expected, ignoreCase = true) ||
+            lastDocSegment.equals(expected, ignoreCase = true)
+        ) {
+            emptyList()
+        } else {
+            listOf(expected)
+        }
+    }
+
+    private fun probeExistingChildDirectory(
+        context: Context,
+        rootTreeUri: Uri,
+        parentDocId: String,
+        segment: String
+    ): SafChildNode? {
+        val candidates = buildCandidateChildDocumentIds(parentDocId, segment)
+        if (candidates.isEmpty()) return null
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        for (candId in candidates) {
+            val candUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, candId)
+            val found = runCatching {
+                context.contentResolver.query(candUri, projection, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val idxId = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val idxName = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val idxMime = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val docId = if (idxId >= 0) cursor.getString(idxId) ?: candId else candId
+                    val name = if (idxName >= 0) cursor.getString(idxName) ?: segment else segment
+                    val mime = if (idxMime >= 0) cursor.getString(idxMime) ?: "" else ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        SafChildNode(
+                            uri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, docId),
+                            docId = docId,
+                            name = name,
+                            isDirectory = true
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findExistingDirectoryCaseInsensitive(
+        context: Context,
+        rootTreeUri: Uri,
+        parentDocUri: Uri,
+        parentDocId: String,
+        segment: String
+    ): SafChildNode? {
+        val children = queryDirectChildrenEntries(context, rootTreeUri, parentDocUri)
+        val matched = children[segment.lowercase()]
+        if (matched != null) {
+            if (!matched.isDirectory) {
+                throw IOException("Pfadkonflikt: '${matched.name}' existiert bereits als Datei")
+            }
+            return matched
+        }
+
+        val probed = probeExistingChildDirectory(context, rootTreeUri, parentDocId, segment)
+        if (probed != null) return probed
+
+        // Fallback via DocumentFile.listFiles() for non-standard document providers
+        val parentDoc = DocumentFile.fromTreeUri(context, parentDocUri)
+        val fallbackDoc = runCatching {
+            parentDoc?.listFiles()?.firstOrNull { child ->
+                child.name?.equals(segment, ignoreCase = true) == true
+            }
+        }.getOrNull()
+        if (fallbackDoc != null) {
+            if (!fallbackDoc.isDirectory) {
+                throw IOException("Pfadkonflikt: '${fallbackDoc.name ?: segment}' existiert bereits als Datei")
+            }
+            val foundId = runCatching { DocumentsContract.getDocumentId(fallbackDoc.uri) }.getOrNull()
+                ?: "$parentDocId/$segment"
+            val normalizedUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, foundId)
+            return SafChildNode(
+                uri = normalizedUri,
+                docId = foundId,
+                name = fallbackDoc.name ?: segment,
+                isDirectory = true
+            )
+        }
+        return null
+    }
+
     fun getOrCreateSubdirectory(
         context: Context,
         rootTreeUri: Uri,
         segments: List<String>
     ): DocumentFile {
-        var current = DocumentFile.fromTreeUri(context, rootTreeUri)
-            ?: throw IOException("Cannot access target SAF tree: $rootTreeUri")
-        for (segment in segments) {
-            if (segment.isBlank()) continue
-            val existing = current.findFile(segment)
-            current = when {
-                existing != null && existing.isDirectory -> existing
-                existing != null && !existing.isDirectory -> {
-                    throw IOException("Path conflict: '$segment' exists as a file")
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(rootTreeUri) }.getOrNull()
+        if (rootDocId == null) {
+            var current = DocumentFile.fromTreeUri(context, rootTreeUri)
+                ?: throw IOException("Kein Zugriff auf Ziel-SAF-Ordner: $rootTreeUri")
+            for (rawSegment in segments) {
+                val segment = sanitizeDirectorySegment(rawSegment)
+                if (segment.isBlank()) continue
+                val existing = current.listFiles().firstOrNull {
+                    it.name?.equals(segment, ignoreCase = true) == true
+                } ?: current.findFile(segment)
+                current = when {
+                    existing != null && existing.isDirectory -> existing
+                    existing != null && !existing.isDirectory -> {
+                        throw IOException("Pfadkonflikt: '${existing.name ?: segment}' existiert bereits als Datei")
+                    }
+                    else -> current.createDirectory(segment)
+                        ?: throw IOException(
+                            "Ordner '$segment' konnte nicht erstellt werden (keine Schreibrechte am Ziel)"
+                        )
                 }
-                else -> current.createDirectory(segment)
-                    ?: throw IOException("Failed to create directory '$segment'")
+            }
+            return current
+        }
+
+        var currentDocId: String = rootDocId
+        var currentDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, currentDocId)
+
+        for (rawSegment in segments) {
+            val segment = sanitizeDirectorySegment(rawSegment)
+            if (segment.isBlank()) continue
+
+            // 1. Case-insensitive lookup (handles FAT32/exFAT 'WBFS' vs 'wbfs', 'GAMES' vs 'games')
+            val existing = findExistingDirectoryCaseInsensitive(
+                context = context,
+                rootTreeUri = rootTreeUri,
+                parentDocUri = currentDocUri,
+                parentDocId = currentDocId,
+                segment = segment
+            )
+            if (existing != null) {
+                currentDocId = existing.docId
+                currentDocUri = existing.uri
+                continue
+            }
+
+            // 2. Create directory directly via DocumentsContract (captures exact exception instead of null)
+            var createError: Throwable? = null
+            var createdUri: Uri? = try {
+                DocumentsContract.createDocument(
+                    context.contentResolver,
+                    currentDocUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    segment
+                )
+            } catch (t: Throwable) {
+                createError = t
+                null
+            }
+
+            // 3. Fallback via TreeDocumentFile.createDirectory()
+            if (createdUri == null) {
+                createdUri = runCatching {
+                    DocumentFile.fromTreeUri(context, currentDocUri)?.createDirectory(segment)?.uri
+                }.onFailure { if (createError == null) createError = it }.getOrNull()
+            }
+
+            if (createdUri != null) {
+                val newDocId = runCatching { DocumentsContract.getDocumentId(createdUri) }.getOrNull()
+                if (newDocId != null) {
+                    currentDocId = newDocId
+                    currentDocUri = DocumentsContract.buildDocumentUriUsingTree(rootTreeUri, newDocId)
+                } else {
+                    currentDocUri = createdUri
+                }
+                continue
+            }
+
+            // 4. Post-failure recovery: on FAT32/exFAT, createDocument may fail with EEXIST if another
+            //    casing or concurrent creation already exists on disk — re-probe before giving up.
+            val recovered = findExistingDirectoryCaseInsensitive(
+                context = context,
+                rootTreeUri = rootTreeUri,
+                parentDocUri = currentDocUri,
+                parentDocId = currentDocId,
+                segment = segment
+            )
+            if (recovered != null) {
+                currentDocId = recovered.docId
+                currentDocUri = recovered.uri
+                continue
+            }
+
+            // 5. Build clear, actionable diagnostic message
+            val parentFlags = queryDocumentFlags(context, currentDocUri)
+            val canCreateFlag = parentFlags == null || parentFlags == 0 ||
+                (parentFlags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0
+            val parentWritable = runCatching {
+                DocumentFile.fromTreeUri(context, currentDocUri)?.canWrite() == true
+            }.getOrDefault(false)
+            val persistedPerm = runCatching {
+                context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == rootTreeUri }
+            }.getOrNull()
+            val reason = when {
+                createError is SecurityException || (persistedPerm != null && !persistedPerm.isWritePermission) ->
+                    "Keine SAF-Schreibberechtigung (USB/SD ggf. neu eingesteckt). Bitte Ziel-Laufwerk in den Einstellungen neu auswählen."
+                !canCreateFlag || !parentWritable ->
+                    "Ziel-Ordner ('$currentDocId') ist schreibgeschützt oder erlaubt keine neuen Unterordner. Bitte den Ordner '$segment' direkt als Ziel auswählen."
+                createError != null ->
+                    "${createError.message ?: createError::class.java.simpleName}. Bitte Schreibrechte am Ziel-Laufwerk prüfen und Ziel ggf. neu wählen."
+                else ->
+                    "Speicher-Provider lehnte das Anlegen unter '$currentDocId' ab. Bitte USB/SD-Schreibrechte prüfen oder den Ordner '$segment' direkt als Ziel auswählen."
+            }
+            throw IOException("Ordner '$segment' konnte nicht erstellt werden: $reason", createError)
+        }
+
+        return DocumentFile.fromTreeUri(context, currentDocUri)
+            ?: throw IOException("Ziel-Ordner konnte nicht als SAF-DocumentFile geöffnet werden: $currentDocUri")
+    }
+
+    fun deleteMatchingFilesCaseInsensitive(
+        context: Context,
+        directory: DocumentFile,
+        targetNames: Set<String>
+    ) {
+        if (targetNames.isEmpty()) return
+        val lowerTargets = targetNames.map { it.lowercase() }.toSet()
+        val children = queryDirectChildrenEntries(context, directory.uri, directory.uri)
+        if (children.isNotEmpty()) {
+            for (key in lowerTargets) {
+                val entry = children[key]
+                if (entry != null && !entry.isDirectory) {
+                    deleteDocumentSafely(context, entry.uri)
+                }
+            }
+            return
+        }
+        runCatching {
+            directory.listFiles().forEach { child ->
+                val name = child.name?.lowercase() ?: return@forEach
+                if (child.isFile && name in lowerTargets) {
+                    deleteDocumentSafely(context, child.uri)
+                }
             }
         }
-        return current
     }
 
     fun createOrReplaceFile(
@@ -254,11 +533,62 @@ object SafTreeHelper {
         fileName: String,
         mimeType: String = "application/octet-stream"
     ): DocumentFile {
-        directory.findFile(fileName)?.let { existing ->
-            if (existing.isFile) existing.delete()
+        // 1. Delete any existing file matching case-insensitively (prevents 'RWSP8P (1).wbfs' on FAT32!)
+        val children = queryDirectChildrenEntries(context, directory.uri, directory.uri)
+        val existingEntry = children[fileName.lowercase()]
+        if (existingEntry != null) {
+            if (existingEntry.isDirectory) {
+                throw IOException("Pfadkonflikt: '${existingEntry.name}' existiert bereits als Ordner")
+            }
+            deleteDocumentSafely(context, existingEntry.uri)
+        } else {
+            runCatching {
+                directory.listFiles().firstOrNull { it.name?.equals(fileName, ignoreCase = true) == true }
+            }.getOrNull()?.let { existing ->
+                if (existing.isDirectory) {
+                    throw IOException("Pfadkonflikt: '${existing.name ?: fileName}' existiert bereits als Ordner")
+                }
+                deleteDocumentSafely(context, existing.uri)
+            }
         }
-        return directory.createFile(mimeType, fileName)
-            ?: throw IOException("Failed to create output file '$fileName' in '${directory.name}'")
+
+        // 2. Create file directly via DocumentsContract with MIME fallback + DocumentFile fallback
+        val resolver = context.contentResolver
+        var createError: Throwable? = null
+        val createdUri = try {
+            DocumentsContract.createDocument(resolver, directory.uri, mimeType, fileName)
+        } catch (t: Throwable) {
+            createError = t
+            null
+        } ?: try {
+            if (mimeType != "*/*") {
+                DocumentsContract.createDocument(resolver, directory.uri, "*/*", fileName)
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            if (createError == null) createError = t
+            null
+        } ?: runCatching {
+            directory.createFile(mimeType, fileName)?.uri
+        }.onFailure { if (createError == null) createError = it }.getOrNull()
+
+        if (createdUri == null) {
+            val detail = createError?.message ?: "Zielmedium schreibgeschützt oder Berechtigung abgelaufen"
+            throw IOException(
+                "Ausgabedatei '$fileName' konnte in '${directory.name ?: "Ziel"}' nicht erstellt werden ($detail)",
+                createError
+            )
+        }
+
+        val normalizedUri = runCatching {
+            val docId = DocumentsContract.getDocumentId(createdUri)
+            DocumentsContract.buildDocumentUriUsingTree(directory.uri, docId)
+        }.getOrDefault(createdUri)
+
+        return DocumentFile.fromTreeUri(context, normalizedUri)
+            ?: DocumentFile.fromSingleUri(context, createdUri)
+            ?: throw IOException("Erstellte Datei '$fileName' konnte nicht geöffnet werden")
     }
 
     /**
