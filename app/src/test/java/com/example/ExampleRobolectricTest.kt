@@ -7,7 +7,6 @@ import com.example.io.CoverArtManager
 import com.example.io.CoverArtType
 import com.example.io.HomebrewClient
 import com.example.model.HomebrewCategory
-import com.example.muzei.TinyWiiCoverArtProvider
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -72,7 +71,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `cover cache index feeds Muzei artwork list`() = runBlocking {
+    fun `cover cache index stores and reads cached cover records`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val coverDir = CoverArtManager.getCoversDir(context)
         val fakeCover = File(coverDir, "RMCE01_${CoverArtType.COVER_3D.apiDir}.png")
@@ -90,10 +89,7 @@ class ExampleRobolectricTest {
             )
         )
 
-        val artworks = TinyWiiCoverArtProvider.buildArtworkList(context)
-        assertEquals(1, artworks.size)
-        assertEquals("Mario Kart Wii", artworks.first().title)
-        assertEquals("RMCE01", artworks.first().token)
-        assertTrue(artworks.first().byline?.contains("RMCE01") == true)
+        val records = CoverArtManager.readCachedIndex(context)
+        assertTrue(records.any { it.gameId == "RMCE01" && it.title == "Mario Kart Wii" })
     }
 }

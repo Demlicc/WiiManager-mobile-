@@ -21,9 +21,10 @@ data class AppSettings(
     val scrubEmptyBlocksOnWbfs: Boolean = true,
     val scrubUpdatePartitions: Boolean = false,
     val wbfsSectorShift: Int = 21, // 1 << 21 = 2 MiB (Single Layer standard)
-    val ioBufferSizeKb: Int = 512,
+    val ioBufferSizeKb: Int = 4096, // 4 MiB high-throughput streaming buffer
     val defaultConvertWiiIsoToWbfs: Boolean = true,
-    val defaultVerifyAfterTransfer: Boolean = false
+    val defaultVerifyAfterTransfer: Boolean = false,
+    val hasSeenOnboarding: Boolean = false
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {

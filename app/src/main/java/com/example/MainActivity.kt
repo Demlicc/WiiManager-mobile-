@@ -59,13 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.io.SafTreeHelper
-import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.ui.dialogs.BackupDetailBottomSheet
 import com.example.ui.dialogs.CheatManagerDialog
 import com.example.ui.dialogs.ConfirmDeleteDialog
 import com.example.ui.dialogs.ConvertBackupDialog
 import com.example.ui.dialogs.ImportTransferDialog
 import com.example.ui.dialogs.MergeBackupDialog
+import com.example.ui.dialogs.OnboardingGuideDialog
 import com.example.ui.dialogs.SplitBackupDialog
 import com.example.ui.screens.HomebrewScreen
 import com.example.ui.screens.LibraryScreen
@@ -114,6 +114,7 @@ fun TinyWiiApp(
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val pendingTargetRequest by viewModel.pendingTargetRequest.collectAsStateWithLifecycle()
+    val showOnboardingGuide by viewModel.showOnboardingGuide.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -379,12 +380,7 @@ fun TinyWiiApp(
                                 viewModel.openCheatManager(gid, title)
                             },
                             onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
-                            onSyncMuzei = { viewModel.syncCoversToMuzei() },
-                            onOpenMuzei = {
-                                runCatching {
-                                    context.startActivity(TinyWiiCoverArtProvider.createOpenMuzeiIntent(context))
-                                }
-                            }
+                            onOpenOnboardingGuide = { viewModel.openOnboardingGuide() }
                         )
                     }
                 }
@@ -392,20 +388,27 @@ fun TinyWiiApp(
         }
     }
 
+    // First-Launch / Re-openable Onboarding Guide
+    if (showOnboardingGuide) {
+        OnboardingGuideDialog(
+            targetDriveName = uiState.settings.targetDriveName,
+            onPickTargetDriveNow = {
+                viewModel.dismissOnboardingGuide()
+                targetDriveLauncher.launch(null)
+            },
+            onDismiss = { viewModel.dismissOnboardingGuide() }
+        )
+    }
+
     // Detail Sheet
     uiState.detailBackup?.let { backup ->
         BackupDetailBottomSheet(
             backup = backup,
+            settings = uiState.settings,
             coverFilePath = uiState.coverPaths[backup.gameId],
             discArtFilePath = uiState.discArtPaths[backup.gameId],
             onDismiss = { viewModel.openDetail(null) },
             onRefreshArtwork = { viewModel.fetchDetailArtwork(backup, forceRefresh = true) },
-            onOpenMuzei = {
-                viewModel.syncCoversToMuzei()
-                runCatching {
-                    context.startActivity(TinyWiiCoverArtProvider.createOpenMuzeiIntent(context))
-                }
-            },
             onTransferToTarget = { viewModel.openTransferDialogForSingle(backup) },
             onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
             onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.documentfile.provider.DocumentFile
 import com.example.model.DiscPart
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.EOFException
 import java.io.FileInputStream
@@ -16,34 +18,65 @@ import java.nio.channels.FileChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+const val DEFAULT_STREAM_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MiB
+const val MAX_STREAM_BUFFER_BYTES = 8 * 1024 * 1024     // 8 MiB
+const val MIN_STREAM_BUFFER_BYTES = 256 * 1024          // 256 KiB
+
 interface TransferProgressListener {
     fun onProgress(bytesProcessed: Long, totalBytes: Long, speedBytesPerSec: Double, etaSeconds: Long?, currentFile: String)
 }
 
+/**
+ * Throttles UI progress callbacks to 350 ms intervals and computes a smooth sliding-window
+ * moving average throughput (over the last ~6 samples / ~2 s) to prevent speed spikes & UI churn.
+ */
 class ThrottledProgressReporter(
     private val totalBytes: Long,
     private val listener: TransferProgressListener?,
-    private val minIntervalMs: Long = 100L
+    private val minIntervalMs: Long = 350L
 ) {
     private val startTimeNs = System.nanoTime()
     private var lastReportNs = 0L
-    private var lastBytes = 0L
+
+    // Sliding ring buffer of recent (timestampNs, bytesProcessed) samples for steady moving average
+    private val windowSize = 6
+    private val sampleTimesNs = LongArray(windowSize)
+    private val sampleBytes = LongArray(windowSize)
+    private var sampleCount = 0
+    private var sampleCursor = 0
     private var smoothedSpeed = 0.0
 
     fun update(bytesProcessed: Long, currentFile: String, force: Boolean = false) {
         if (listener == null) return
         val now = System.nanoTime()
-        val elapsedSinceLastMs = (now - lastReportNs) / 1_000_000L
-        if (!force && elapsedSinceLastMs < minIntervalMs) return
-
-        val deltaNs = (now - lastReportNs).coerceAtLeast(1L)
-        val instantSpeed = if (lastReportNs == 0L) {
-            val totalElapsedSec = ((now - startTimeNs).coerceAtLeast(1L)) / 1_000_000_000.0
-            bytesProcessed / totalElapsedSec
-        } else {
-            ((bytesProcessed - lastBytes).coerceAtLeast(0L) * 1_000_000_000.0) / deltaNs
+        if (!force && lastReportNs != 0L) {
+            val elapsedSinceLastMs = (now - lastReportNs) / 1_000_000L
+            if (elapsedSinceLastMs < minIntervalMs) return
         }
-        smoothedSpeed = if (smoothedSpeed <= 0.0) instantSpeed else (smoothedSpeed * 0.65 + instantSpeed * 0.35)
+
+        val windowSpeed = if (sampleCount == 0) {
+            val totalElapsedNs = (now - startTimeNs).coerceAtLeast(1L)
+            (bytesProcessed.coerceAtLeast(0L) * 1_000_000_000.0) / totalElapsedNs.toDouble()
+        } else {
+            val oldestIdx = if (sampleCount < windowSize) 0 else sampleCursor
+            val oldestTime = sampleTimesNs[oldestIdx]
+            val oldestBytes = sampleBytes[oldestIdx]
+            val deltaNs = (now - oldestTime).coerceAtLeast(1L)
+            val deltaBytes = (bytesProcessed - oldestBytes).coerceAtLeast(0L)
+            (deltaBytes * 1_000_000_000.0) / deltaNs.toDouble()
+        }
+
+        sampleTimesNs[sampleCursor] = now
+        sampleBytes[sampleCursor] = bytesProcessed
+        sampleCursor = (sampleCursor + 1) % windowSize
+        if (sampleCount < windowSize) sampleCount++
+
+        smoothedSpeed = if (smoothedSpeed <= 0.0) {
+            windowSpeed
+        } else {
+            smoothedSpeed * 0.45 + windowSpeed * 0.55
+        }
+
         val remainingBytes = (totalBytes - bytesProcessed).coerceAtLeast(0L)
         val etaSeconds = if (smoothedSpeed > 1024.0 && totalBytes > 0L) {
             (remainingBytes / smoothedSpeed).toLong()
@@ -51,22 +84,25 @@ class ThrottledProgressReporter(
             null
         }
         lastReportNs = now
-        lastBytes = bytesProcessed
         listener.onProgress(bytesProcessed, totalBytes, smoothedSpeed, etaSeconds, currentFile)
     }
 }
 
 /**
- * Virtual contiguous InputStream spanning 1..N split DiscPart URIs without loading files into RAM.
+ * Virtual contiguous buffered InputStream spanning 1..N split DiscPart URIs without loading files into RAM.
+ * Uses a 4–8 MiB read buffer to minimize SAF/USB syscall overhead.
  */
 class SplitInputStream(
     private val context: Context,
-    private val parts: List<DiscPart>
+    private val parts: List<DiscPart>,
+    bufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES
 ) : InputStream() {
 
+    private val readBufferBytes = bufferSizeBytes.coerceIn(MIN_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
     private var partIndex = 0
     private var currentPfd: ParcelFileDescriptor? = null
-    private var currentStream: FileInputStream? = null
+    private var currentRawStream: FileInputStream? = null
+    private var currentStream: BufferedInputStream? = null
     private var currentPartRemaining = 0L
     private var closed = false
 
@@ -84,8 +120,10 @@ class SplitInputStream(
             val uri = Uri.parse(part.uriString)
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: throw IOException("Unable to open read descriptor for ${part.fileName}")
+            val raw = FileInputStream(pfd.fileDescriptor)
             currentPfd = pfd
-            currentStream = FileInputStream(pfd.fileDescriptor)
+            currentRawStream = raw
+            currentStream = BufferedInputStream(raw, readBufferBytes)
             currentPartRemaining = if (part.sizeBytes > 0L) part.sizeBytes else pfd.statSize.coerceAtLeast(0L)
             partIndex++
             if (currentPartRemaining == 0L) {
@@ -97,8 +135,10 @@ class SplitInputStream(
 
     private fun closeCurrentPart() {
         runCatching { currentStream?.close() }
+        runCatching { currentRawStream?.close() }
         runCatching { currentPfd?.close() }
         currentStream = null
+        currentRawStream = null
         currentPfd = null
         currentPartRemaining = 0L
     }
@@ -254,7 +294,9 @@ enum class SplitNamingStyle {
 }
 
 /**
- * Streaming split-aware writer that tracks every created SAF document for atomic cleanup on failure/cancel.
+ * Streaming split-aware writer backed by a large (4–8 MiB) BufferedOutputStream so SAF/USB writes
+ * coalesce into large sequential bursts with ZERO mid-loop flush()/fd.sync() calls (flushed & synced
+ * exactly once when closing each output file). Tracks every created SAF document for atomic cleanup.
  */
 class SplitOutputWriter(
     private val context: Context,
@@ -262,16 +304,19 @@ class SplitOutputWriter(
     private val baseName: String,
     private val extension: String,
     private val namingStyle: SplitNamingStyle,
-    private val maxPartBytes: Long
+    private val maxPartBytes: Long,
+    bufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES
 ) : Closeable {
 
     data class WrittenPart(val file: DocumentFile, val fileName: String, val bytesWritten: Long)
 
+    private val writeBufferBytes = bufferSizeBytes.coerceIn(1024 * 1024, MAX_STREAM_BUFFER_BYTES)
     private val createdParts = ArrayList<WrittenPart>()
     private var currentIndex = 0
     private var currentDoc: DocumentFile? = null
     private var currentPfd: ParcelFileDescriptor? = null
-    private var currentOut: FileOutputStream? = null
+    private var currentRawOut: FileOutputStream? = null
+    private var currentOut: BufferedOutputStream? = null
     private var currentPartBytes = 0L
 
     var totalBytesWritten: Long = 0L
@@ -312,10 +357,12 @@ class SplitOutputWriter(
         val doc = SafTreeHelper.createOrReplaceFile(context, targetDir, fileName)
         val pfd = context.contentResolver.openFileDescriptor(doc.uri, "w")
             ?: throw IOException("Cannot open write descriptor for $fileName")
-        val out = FileOutputStream(pfd.fileDescriptor)
+        val rawOut = FileOutputStream(pfd.fileDescriptor)
+        val bufferedOut = BufferedOutputStream(rawOut, writeBufferBytes)
         currentDoc = doc
         currentPfd = pfd
-        currentOut = out
+        currentRawOut = rawOut
+        currentOut = bufferedOut
         currentPartBytes = 0L
         createdParts.add(WrittenPart(doc, fileName, 0L))
         currentIndex++
@@ -329,8 +376,10 @@ class SplitOutputWriter(
         runCatching { currentOut?.flush() }
         runCatching { currentPfd?.fileDescriptor?.sync() }
         runCatching { currentOut?.close() }
+        runCatching { currentRawOut?.close() }
         runCatching { currentPfd?.close() }
         currentOut = null
+        currentRawOut = null
         currentPfd = null
     }
 
@@ -364,6 +413,49 @@ class SplitOutputWriter(
             remaining -= chunk
             currentPartBytes += chunk.toLong()
             totalBytesWritten += chunk.toLong()
+        }
+    }
+
+    /**
+     * Attempts direct zero-copy FileChannel.transferTo into the active output channel for pure copy/split/merge.
+     * Returns the number of bytes transferred (>= 0), or -1L if the provider does not support transferTo.
+     */
+    fun tryTransferFromChannel(sourceChannel: FileChannel, sourcePosition: Long, requestedBytes: Long): Long {
+        if (requestedBytes <= 0L) return 0L
+        if (currentOut == null || currentPartBytes >= maxPartBytes) {
+            openNextPart()
+        }
+        val spaceInPart = if (maxPartBytes == Long.MAX_VALUE) {
+            requestedBytes
+        } else {
+            (maxPartBytes - currentPartBytes).coerceAtLeast(0L)
+        }
+        val toTransfer = minOf(requestedBytes, spaceInPart)
+        if (toTransfer <= 0L) return 0L
+        return try {
+            // Ensure BufferedOutputStream has no unflushed bytes ahead of direct channel writes
+            currentOut?.flush()
+            val outChannel = currentRawOut?.channel ?: return -1L
+            val transferred = sourceChannel.transferTo(sourcePosition, toTransfer, outChannel)
+            if (transferred > 0L) {
+                currentPartBytes += transferred
+                totalBytesWritten += transferred
+                transferred
+            } else {
+                -1L
+            }
+        } catch (ioe: IOException) {
+            if (isFileTooLargeError(ioe)) {
+                throw IOException(
+                    "Dateisystem-Limit erreicht (EFBIG / FAT32 max. 4 GiB) bei '$currentFileName' " +
+                        "nach ${BinaryUtils.formatByteSize(currentPartBytes)}. " +
+                        "Bitte FAT32-Splitting (4 GiB) aktivieren oder ein exFAT/NTFS-Laufwerk wählen.",
+                    ioe
+                )
+            }
+            -1L
+        } catch (_: Throwable) {
+            -1L
         }
     }
 
@@ -412,7 +504,8 @@ suspend fun copyStreamWithProgress(
     totalBytes: Long,
     progressListener: TransferProgressListener?
 ) {
-    val buffer = ByteArray(bufferSizeBytes.coerceIn(65_536, 1_048_576))
+    val effectiveBufSize = bufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
+    val buffer = ByteArray(effectiveBufSize)
     val reporter = ThrottledProgressReporter(totalBytes, progressListener)
     var processed = 0L
     while (true) {
@@ -423,6 +516,74 @@ suspend fun copyStreamWithProgress(
         output.write(buffer, 0, read)
         processed += read.toLong()
         reporter.update(processed, output.currentFileName)
+    }
+    reporter.update(processed, output.currentFileName, force = true)
+}
+
+/**
+ * High-throughput pure copy / split / merge across 1..N source DiscParts using FileChannel.transferTo
+ * in 4–8 MiB chunks with seamless fallback to a 4–8 MiB reusable ByteArray buffer loop.
+ */
+suspend fun copyPartsWithProgress(
+    context: Context,
+    sourceParts: List<DiscPart>,
+    output: SplitOutputWriter,
+    bufferSizeBytes: Int,
+    totalBytes: Long,
+    progressListener: TransferProgressListener?
+) {
+    val chunkBytes = bufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
+    val reporter = ThrottledProgressReporter(totalBytes, progressListener)
+    var fallbackBuffer: ByteArray? = null
+    var allowTransferTo = true
+    var processed = 0L
+
+    for (part in sourceParts) {
+        currentCoroutineContext().ensureActive()
+        val uri = Uri.parse(part.uriString)
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IOException("Unable to open read descriptor for ${part.fileName}")
+        pfd.use { descriptor ->
+            FileInputStream(descriptor.fileDescriptor).use { fis ->
+                val srcChannel = fis.channel
+                val partSize = if (part.sizeBytes > 0L) {
+                    part.sizeBytes
+                } else {
+                    runCatching { srcChannel.size() }.getOrDefault(descriptor.statSize.coerceAtLeast(0L))
+                }
+                var pos = 0L
+                while (pos < partSize) {
+                    currentCoroutineContext().ensureActive()
+                    val step = minOf(chunkBytes.toLong(), partSize - pos)
+                    if (allowTransferTo) {
+                        val transferred = output.tryTransferFromChannel(srcChannel, pos, step)
+                        if (transferred > 0L) {
+                            pos += transferred
+                            processed += transferred
+                            reporter.update(processed, output.currentFileName)
+                            continue
+                        }
+                        // Fallback cleanly if SAF FUSE provider rejects transferTo
+                        allowTransferTo = false
+                    }
+                    val buf = fallbackBuffer ?: ByteArray(chunkBytes).also { fallbackBuffer = it }
+                    val bb = ByteBuffer.wrap(buf, 0, step.toInt())
+                    var readPos = pos
+                    while (bb.hasRemaining()) {
+                        val n = srcChannel.read(bb, readPos)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        readPos += n.toLong()
+                    }
+                    val got = bb.position()
+                    if (got <= 0) break
+                    output.write(buf, 0, got)
+                    pos += got.toLong()
+                    processed += got.toLong()
+                    reporter.update(processed, output.currentFileName)
+                }
+            }
+        }
     }
     reporter.update(processed, output.currentFileName, force = true)
 }

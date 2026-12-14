@@ -5,7 +5,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
-        <package android:name="net.nurik.roman.muzei" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -32,18 +31,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <provider
-            android:name=".muzei.TinyWiiCoverArtProvider"
-            android:authorities="${applicationId}.muzei"
-            android:description="@string/muzei_source_description"
-            android:exported="true"
-            android:label="@string/muzei_source_title"
-            android:permission="com.google.android.apps.muzei.permission.ACCESS_PROVIDER">
-            <intent-filter>
-                <action android:name="com.google.android.apps.muzei.api.provider.MuzeiArtProvider" />
-            </intent-filter>
-        </provider>
     </application>
 
 </manifest>

@@ -45,44 +45,69 @@ object DiscHeaderParser {
         val totalSize = parts.sumOf { it.sizeBytes }
         val meta = parseFromUri(context, Uri.parse(primary.uriString), primary.fileName, totalSize)
 
-        val fallbackTitle = primary.fileName
-            .substringBeforeLast('.')
-            .replace(Regex("\\[[A-Z0-9]{6}]"), "")
-            .trim()
-            .ifBlank { primary.fileName }
+        val resolvedGameId = meta.gameId
+            .takeIf { it.length >= 4 }
+            ?: extractGameIdFromPath(primary.fileName, relativeFolder)
+            ?: WiiDiscHeaderParser.generateStableIdFromName(primary.fileName)
 
-        val displayTitle = meta.internalTitle.ifBlank { fallbackTitle }
+        val resolvedRegion = if (meta.region != DiscRegion.UNKNOWN) {
+            meta.region
+        } else {
+            DiscRegion.fromGameId(resolvedGameId)
+        }
+
+        val resolvedSystem = if (meta.system != ConsoleSystem.UNKNOWN) {
+            meta.system
+        } else {
+            inferSystemFromContext(meta.format, primary.fileName, relativeFolder, resolvedGameId)
+        }
+
+        val resolvedMakerCode = meta.makerCode.ifBlank {
+            if (resolvedGameId.length >= 6) resolvedGameId.substring(4, 6) else ""
+        }
+
+        val cleanInternalTitle = sanitizeInternalTitle(meta.internalTitle)
+        val fallbackTitle = extractCleanTitleFromPath(primary.fileName, relativeFolder, resolvedGameId)
+        val displayTitle = cleanInternalTitle.ifBlank { fallbackTitle }
+
         val issues = meta.issues.toMutableList()
+        if (totalSize <= 0L) {
+            issues.add("Empty file (0 B)")
+        }
 
-        // Verify split part index continuity (e.g., .wbfs, .wbf1, .wbf2)
-        for (i in parts.indices) {
-            if (parts[i].partIndex != i) {
-                issues.add("Missing split part at index $i")
-                break
+        // Verify split part index continuity (e.g., .wbfs, .wbf1, .wbf2 or .iso.0, .iso.1)
+        if (parts.isNotEmpty() && parts.first().partIndex > 0) {
+            issues.add("Missing split part #0 (primary file missing, found #${parts.first().partIndex} first)")
+        } else {
+            for (i in parts.indices) {
+                if (parts[i].partIndex != i) {
+                    issues.add("Missing split part #$i")
+                    break
+                }
             }
         }
 
         val state = when {
-            issues.any { it.contains("corrupt", ignoreCase = true) || it.contains("Missing split", ignoreCase = true) } ->
-                VerificationState.WARNING
+            issues.any {
+                it.contains("corrupt", ignoreCase = true) ||
+                    it.contains("Missing split", ignoreCase = true) ||
+                    it.contains("Truncated", ignoreCase = true) ||
+                    it.contains("Empty file", ignoreCase = true)
+            } -> VerificationState.WARNING
             meta.headerValid -> VerificationState.HEADER_OK
             else -> VerificationState.WARNING
         }
 
         val uniqueId = "${rootMountUri}|${primary.uriString}"
 
-        val resolvedGameId = meta.gameId.ifBlank {
-            WiiDiscHeaderParser.generateStableIdFromName(primary.fileName)
-        }
-
         return GameBackup(
             id = uniqueId,
             gameId = resolvedGameId,
-            internalTitle = meta.internalTitle,
+            internalTitle = cleanInternalTitle,
             displayTitle = displayTitle,
-            makerCode = meta.makerCode,
-            region = meta.region,
-            system = meta.system,
+            makerCode = resolvedMakerCode,
+            region = resolvedRegion,
+            system = resolvedSystem,
             discNumber = meta.discNumber,
             discVersion = meta.discVersion,
             format = meta.format,
@@ -103,6 +128,97 @@ object DiscHeaderParser {
             lastModifiedMillis = lastModifiedMillis,
             issues = issues
         )
+    }
+
+    private val bracketGameIdRegex = Regex("\\[([A-Za-z0-9]{6})]")
+    private val bareGameIdRegex = Regex("^[A-Za-z][A-Za-z0-9]{5}$")
+    private val multiExtensionRegex = Regex(
+        "\\.(?:nkit\\.(?:iso|gcz)|part\\d+\\.(?:iso|wbfs|ciso|gcz|wia|rvz)|(?:iso|ciso|gcz|wia|rvz)\\.\\d+|wbf\\d+|wbfs|iso|ciso|gcz|wia|rvz)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val genericFolderNames = setOf(
+        "", "/", "wbfs", "games", "roms", "wii", "gamecube", "gc", "iso", "rvz", "wia",
+        "downloads", "download", "internal", "usb", "sd", "internal / picked"
+    )
+    private val genericFileNames = setOf("game", "disc1", "disc2", "disc3", "backup", "rom", "image")
+
+    fun extractGameIdFromPath(fileName: String, relativeFolder: String): String? {
+        bracketGameIdRegex.find(fileName)?.groupValues?.getOrNull(1)?.let { return it.uppercase() }
+        bracketGameIdRegex.find(relativeFolder)?.groupValues?.getOrNull(1)?.let { return it.uppercase() }
+        val stem = fileName.replace(multiExtensionRegex, "").trim()
+        if (bareGameIdRegex.matches(stem)) {
+            return stem.uppercase()
+        }
+        return null
+    }
+
+    fun extractCleanTitleFromPath(
+        fileName: String,
+        relativeFolder: String,
+        resolvedGameId: String = ""
+    ): String {
+        val rawFileStem = fileName
+            .replace(multiExtensionRegex, "")
+            .replace(bracketGameIdRegex, "")
+            .replace('_', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val isGenericFile = rawFileStem.isBlank() ||
+            rawFileStem.lowercase() in genericFileNames ||
+            (resolvedGameId.isNotBlank() && rawFileStem.equals(resolvedGameId, ignoreCase = true))
+
+        if (isGenericFile) {
+            val folderSegment = relativeFolder
+                .split('/', '\\')
+                .map { it.trim() }
+                .lastOrNull { seg ->
+                    val low = seg.lowercase()
+                    low.isNotEmpty() && low !in genericFolderNames
+                }
+            if (!folderSegment.isNullOrBlank()) {
+                val cleanFolder = folderSegment
+                    .replace(bracketGameIdRegex, "")
+                    .replace('_', ' ')
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (cleanFolder.isNotBlank()) return cleanFolder
+            }
+        }
+
+        return rawFileStem.ifBlank { fileName }
+    }
+
+    fun sanitizeInternalTitle(raw: String): String {
+        val cleaned = raw
+            .map { ch -> if (ch.code in 0x20..0x7E || ch.code >= 0xA0) ch else ' ' }
+            .joinToString("")
+            .replace('\uFFFD', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (cleaned.any { it.isLetterOrDigit() }) cleaned else ""
+    }
+
+    private fun inferSystemFromContext(
+        format: DiscFormat,
+        fileName: String,
+        relativeFolder: String,
+        gameId: String
+    ): ConsoleSystem {
+        if (format == DiscFormat.WBFS) return ConsoleSystem.WII
+        val lowerPath = "$relativeFolder/$fileName".lowercase()
+        if (lowerPath.contains("/games/") || lowerPath.startsWith("games/") ||
+            fileName.equals("game.iso", ignoreCase = true) ||
+            fileName.equals("disc2.iso", ignoreCase = true)
+        ) {
+            return ConsoleSystem.GAMECUBE
+        }
+        val firstChar = gameId.firstOrNull()?.uppercaseChar()
+        return when (firstChar) {
+            'R', 'S', 'W' -> ConsoleSystem.WII
+            'G', 'D', 'P', 'U' -> ConsoleSystem.GAMECUBE
+            else -> ConsoleSystem.UNKNOWN
+        }
     }
 
     fun parseFromUri(
@@ -530,7 +646,8 @@ object DiscHeaderParser {
         val discVersion = buf[baseOffset + 7].toInt() and 0xFF
         val wiiMagic = BinaryUtils.readI32BE(buf, baseOffset + 0x18)
         val gcMagic = BinaryUtils.readI32BE(buf, baseOffset + 0x1C)
-        val title = BinaryUtils.readNullTerminatedAscii(buf, baseOffset + 0x20, 64)
+        val rawTitle = BinaryUtils.readNullTerminatedAscii(buf, baseOffset + 0x20, 64)
+        val title = sanitizeInternalTitle(rawTitle)
 
         val system = when {
             wiiMagic == BinaryUtils.WII_MAGIC -> ConsoleSystem.WII
@@ -540,8 +657,8 @@ object DiscHeaderParser {
         val validMagic = system != ConsoleSystem.UNKNOWN
         return DiscHeaderSlice(
             system = system,
-            gameId = rawGameId,
-            makerCode = makerCode,
+            gameId = rawGameId.uppercase(),
+            makerCode = makerCode.uppercase(),
             title = title,
             discNumber = discNumber,
             discVersion = discVersion,

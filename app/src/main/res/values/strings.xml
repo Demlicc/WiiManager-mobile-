@@ -22,8 +22,6 @@
     <string name="empty_library_body">Mount an SD card, USB OTG drive, or local folder via Storage Access Framework, or import Wii/GameCube files directly from internal storage.</string>
     <string name="search_placeholder">Search title, Game ID, or region…</string>
     <string name="banner_illustration_desc">Optical discs, SD card, and USB drive storage illustration</string>
-    <string name="muzei_source_title">TinyWii Game Covers</string>
-    <string name="muzei_source_description">Displays cached Wii &amp; GameCube cover art from your TinyWii Backup Library in Muzei Live Wallpaper.</string>
     <string name="credits_original_url">https://github.com/mq1/TinyWiiBackupManager</string>
     <string name="credits_license_title">Lizenz &amp; Open Source</string>
     <string name="credits_license_badge">GPL-3.0</string>

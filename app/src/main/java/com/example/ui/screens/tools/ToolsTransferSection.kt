@@ -303,9 +303,19 @@ fun ToolsTransferSection(
             }
         }
 
-        Text("Fixed Stream I/O Buffer", style = MaterialTheme.typography.titleSmall)
+        Text("Stream-I/O-Puffer (USB/SD)", style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = "Empfohlen: 4–8 MiB für konstanten Durchsatz ohne USB/SAF-Einbrüche",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(128, 256, 512, 1024).forEach { kb ->
+            listOf(
+                1024 to "1 MiB",
+                2048 to "2 MiB",
+                4096 to "4 MiB",
+                8192 to "8 MiB"
+            ).forEach { (kb, label) ->
                 FilterChip(
                     selected = settings.ioBufferSizeKb == kb,
                     onClick = {
@@ -316,7 +326,7 @@ fun ToolsTransferSection(
                             kb
                         )
                     },
-                    label = { Text("$kb KiB") }
+                    label = { Text(label) }
                 )
             }
         }

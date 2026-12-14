@@ -9,8 +9,13 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class WbfsBootVerification(
     val wbfsMagicOk: Boolean,
@@ -125,12 +130,20 @@ object WbfsCodec {
      * - Physical block indices in `wlba_table` strictly start at `1` (never `0`, since `0` = unused
      *   and physical block `0` is the WBFS header itself).
      */
+    private data class PooledWbfsBlock(
+        val data: ByteArray,
+        val length: Int,
+        val streamedDiscBytes: Long
+    )
+
     internal suspend fun streamDiscToWbfsBlocks(
         expectedDiscSize: Long,
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
-        streamDisc: suspend (emitChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long,
-        onBlockReady: (blockIdx: Int, physBlock: Int, data: ByteArray, length: Int, streamedDiscBytes: Long) -> Unit
+        acquireBlockBuffer: (suspend () -> ByteArray)? = null,
+        releaseBlockBuffer: ((ByteArray) -> Unit)? = null,
+        streamDisc: suspend (emitChunk: suspend (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long,
+        onBlockReady: suspend (blockIdx: Int, physBlock: Int, data: ByteArray, length: Int, streamedDiscBytes: Long) -> Unit
     ): WbfsStreamBlockSummary {
         val isDualLayer = expectedDiscSize > BinaryUtils.WII_SL_SIZE
         val virtualDiscSize = if (isDualLayer) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
@@ -144,13 +157,13 @@ object WbfsCodec {
         val totalLogicalBlocks = ((virtualDiscSize + wbfsSecSize.toLong() - 1L) / wbfsSecSize.toLong()).toInt()
         val wlbaTable = IntArray(totalLogicalBlocks)
         val discHeader = ByteArray(256)
-        val sectorBuffer = ByteArray(wbfsSecSize)
+        var sectorBuffer = acquireBlockBuffer?.invoke() ?: ByteArray(wbfsSecSize)
 
         var sectorFill = 0
         var currentBlockIdx = 0
         var nextPhysicalBlock = 1 // Strictly starts at 1 (block 0 is WBFS header; 0 in wlba_table = unused)
 
-        fun emitCompletedBlock(streamedBytesSoFar: Long) {
+        suspend fun emitCompletedBlock(streamedBytesSoFar: Long) {
             if (currentBlockIdx >= totalLogicalBlocks) return
             val mustKeep = currentBlockIdx == 0 ||
                 !scrubEmptyBlocks ||
@@ -160,54 +173,62 @@ object WbfsCodec {
                     throw IOException("WBFS physical block index exceeded 16-bit wlba_table capacity")
                 }
                 wlbaTable[currentBlockIdx] = nextPhysicalBlock
-                onBlockReady(currentBlockIdx, nextPhysicalBlock, sectorBuffer, wbfsSecSize, streamedBytesSoFar)
+                val handoffBuffer = sectorBuffer
+                onBlockReady(currentBlockIdx, nextPhysicalBlock, handoffBuffer, wbfsSecSize, streamedBytesSoFar)
                 nextPhysicalBlock++
+                if (acquireBlockBuffer != null) {
+                    sectorBuffer = acquireBlockBuffer.invoke()
+                }
             }
             currentBlockIdx++
             sectorFill = 0
         }
 
-        val streamedBytes = streamDisc { discOffset, bytes, length ->
-            if (discOffset < 256L) {
-                val destOff = discOffset.toInt()
-                val copyLen = minOf(256 - destOff, length)
-                if (copyLen > 0) {
-                    System.arraycopy(bytes, 0, discHeader, destOff, copyLen)
+        try {
+            val streamedBytes = streamDisc { discOffset, bytes, length ->
+                if (discOffset < 256L) {
+                    val destOff = discOffset.toInt()
+                    val copyLen = minOf(256 - destOff, length)
+                    if (copyLen > 0) {
+                        System.arraycopy(bytes, 0, discHeader, destOff, copyLen)
+                    }
+                }
+                var srcOff = 0
+                while (srcOff < length) {
+                    val take = minOf(wbfsSecSize - sectorFill, length - srcOff)
+                    System.arraycopy(bytes, srcOff, sectorBuffer, sectorFill, take)
+                    sectorFill += take
+                    srcOff += take
+                    if (sectorFill == wbfsSecSize) {
+                        emitCompletedBlock(discOffset + srcOff.toLong())
+                    }
                 }
             }
-            var srcOff = 0
-            while (srcOff < length) {
-                val take = minOf(wbfsSecSize - sectorFill, length - srcOff)
-                System.arraycopy(bytes, srcOff, sectorBuffer, sectorFill, take)
-                sectorFill += take
-                srcOff += take
-                if (sectorFill == wbfsSecSize) {
-                    emitCompletedBlock(discOffset + srcOff.toLong())
-                }
-            }
-        }
 
-        if (expectedDiscSize > 0L && streamedBytes != expectedDiscSize) {
-            throw IOException(
-                "1:1 disc stream truncated during WBFS conversion: expected=$expectedDiscSize B, streamed=$streamedBytes B"
+            if (expectedDiscSize > 0L && streamedBytes != expectedDiscSize) {
+                throw IOException(
+                    "1:1 disc stream truncated during WBFS conversion: expected=$expectedDiscSize B, streamed=$streamedBytes B"
+                )
+            }
+
+            // Flush final partial logical block (e.g., Wii SL ends mid-2 MiB block)
+            if (sectorFill > 0 && currentBlockIdx < totalLogicalBlocks) {
+                sectorBuffer.fill(0, sectorFill, wbfsSecSize)
+                emitCompletedBlock(streamedBytes)
+            }
+
+            return WbfsStreamBlockSummary(
+                discHeader = discHeader,
+                wlbaTable = wlbaTable,
+                hdSecShift = hdSecShift,
+                wbfsSecShift = wbfsSecShift,
+                nextPhysicalBlock = nextPhysicalBlock,
+                totalLogicalBlocks = totalLogicalBlocks,
+                streamedDiscBytes = streamedBytes
             )
+        } finally {
+            releaseBlockBuffer?.invoke(sectorBuffer)
         }
-
-        // Flush final partial logical block (e.g., Wii SL ends mid-2 MiB block)
-        if (sectorFill > 0 && currentBlockIdx < totalLogicalBlocks) {
-            sectorBuffer.fill(0, sectorFill, wbfsSecSize)
-            emitCompletedBlock(streamedBytes)
-        }
-
-        return WbfsStreamBlockSummary(
-            discHeader = discHeader,
-            wlbaTable = wlbaTable,
-            hdSecShift = hdSecShift,
-            wbfsSecShift = wbfsSecShift,
-            nextPhysicalBlock = nextPhysicalBlock,
-            totalLogicalBlocks = totalLogicalBlocks,
-            streamedDiscBytes = streamedBytes
-        )
     }
 
     /**
@@ -224,9 +245,10 @@ object WbfsCodec {
         maxSplitBytes: Long,
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
+        ioBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
         progressListener: TransferProgressListener? = null,
         h3StatsProvider: (() -> RvzH3StatsSnapshot)? = null,
-        streamDisc: suspend (emitChunk: (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long
+        streamDisc: suspend (emitChunk: suspend (discOffset: Long, bytes: ByteArray, length: Int) -> Unit) -> Long
     ): ConversionResult {
         val isDualLayer = expectedDiscSize > BinaryUtils.WII_SL_SIZE
         val virtualDiscSize = if (isDualLayer) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
@@ -238,6 +260,7 @@ object WbfsCodec {
         val wbfsSecSize = 1 shl wbfsSecShift
         val blockZero = ByteArray(wbfsSecSize)
         val alignedSplitBytes = alignWbfsSplitBytes(maxSplitBytes)
+        val effectiveBufferBytes = ioBufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
 
         // Remove any stale split parts (.wbf1..9) from an older conversion in the same game folder
         cleanupStaleWbfsSplitParts(context, targetDir, baseFileName)
@@ -248,7 +271,8 @@ object WbfsCodec {
             baseName = baseFileName,
             extension = "wbfs",
             namingStyle = SplitNamingStyle.WBFS,
-            maxPartBytes = alignedSplitBytes
+            maxPartBytes = alignedSplitBytes,
+            bufferSizeBytes = effectiveBufferBytes
         )
 
         val reporter = ThrottledProgressReporter(virtualDiscSize, progressListener)
@@ -257,14 +281,51 @@ object WbfsCodec {
             // Physical block 0: reserved for wbfs_head_t (0x000) + wbfs_disc_info_t (0x200) + wlba_table (0x300)
             writer.write(blockZero, 0, wbfsSecSize)
 
-            val summary = streamDiscToWbfsBlocks(
-                expectedDiscSize = expectedDiscSize,
-                requestedSectorShift = wbfsSecShift,
-                scrubEmptyBlocks = scrubEmptyBlocks,
-                streamDisc = streamDisc
-            ) { _, _, blockData, blockLen, streamedDiscBytes ->
-                writer.write(blockData, 0, blockLen)
-                reporter.update(minOf(streamedDiscBytes, virtualDiscSize), writer.currentFileName)
+            // Bounded producer-consumer pipeline (capacity = 5 blocks) with reusable ByteArray pool
+            // so CPU decompression/hashing/AES (Dispatchers.Default) and USB/SD writes (Dispatchers.IO)
+            // run concurrently without blocking each other or churning 2 MiB GC allocations.
+            val pipelineCapacity = if (wbfsSecSize <= 2_097_152) 5 else 4
+            val bufferPool = Channel<ByteArray>(capacity = pipelineCapacity + 2)
+            repeat(pipelineCapacity + 1) {
+                bufferPool.trySend(ByteArray(wbfsSecSize))
+            }
+            val writeChannel = Channel<PooledWbfsBlock>(capacity = pipelineCapacity)
+
+            val summary = coroutineScope {
+                val writerJob = launch(Dispatchers.IO) {
+                    for (block in writeChannel) {
+                        try {
+                            writer.write(block.data, 0, block.length)
+                            reporter.update(minOf(block.streamedDiscBytes, virtualDiscSize), writer.currentFileName)
+                        } finally {
+                            bufferPool.trySend(block.data)
+                        }
+                    }
+                }
+
+                try {
+                    val produced = withContext(Dispatchers.Default) {
+                        streamDiscToWbfsBlocks(
+                            expectedDiscSize = expectedDiscSize,
+                            requestedSectorShift = wbfsSecShift,
+                            scrubEmptyBlocks = scrubEmptyBlocks,
+                            acquireBlockBuffer = { bufferPool.receive() },
+                            releaseBlockBuffer = { buf -> bufferPool.trySend(buf) },
+                            streamDisc = streamDisc
+                        ) { _, _, blockData, blockLen, streamedDiscBytes ->
+                            writeChannel.send(PooledWbfsBlock(blockData, blockLen, streamedDiscBytes))
+                        }
+                    }
+                    writeChannel.close()
+                    writerJob.join()
+                    produced
+                } catch (t: Throwable) {
+                    writeChannel.close(t)
+                    writerJob.cancel()
+                    throw t
+                } finally {
+                    bufferPool.close()
+                }
             }
 
             writer.close()
@@ -357,12 +418,12 @@ object WbfsCodec {
         requestedSectorShift: Int = 21,
         scrubEmptyBlocks: Boolean = true,
         @Suppress("UNUSED_PARAMETER") scrubUpdatePartitions: Boolean = false,
-        ioBufferSizeBytes: Int = 524_288,
+        ioBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
         progressListener: TransferProgressListener? = null
     ): ConversionResult {
         val sourceTotalSize = sourceParts.sumOf { it.sizeBytes }
         val discHeader = ByteArray(256)
-        SplitInputStream(context, sourceParts).use { raw ->
+        SplitInputStream(context, sourceParts, bufferSizeBytes = MIN_STREAM_BUFFER_BYTES).use { raw ->
             readExact(raw, discHeader, 256)
         }
         val parsedDisc = DiscHeaderParser.parseNintendoDiscHeader(discHeader, 0)
@@ -370,7 +431,7 @@ object WbfsCodec {
             throw IOException("GameCube discs should remain in ISO/CISO format for Nintendont; WBFS is Wii-only.")
         }
 
-        val chunkBufSize = ioBufferSizeBytes.coerceIn(65_536, 1_048_576)
+        val chunkBufSize = ioBufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
         return convertDiscStreamToWbfs(
             context = context,
             expectedDiscSize = sourceTotalSize,
@@ -380,11 +441,12 @@ object WbfsCodec {
             maxSplitBytes = maxSplitBytes,
             requestedSectorShift = requestedSectorShift,
             scrubEmptyBlocks = scrubEmptyBlocks,
+            ioBufferSizeBytes = chunkBufSize,
             progressListener = progressListener
         ) { emitChunk ->
             var offset = 0L
             val readBuf = ByteArray(chunkBufSize)
-            SplitInputStream(context, sourceParts).use { input ->
+            SplitInputStream(context, sourceParts, bufferSizeBytes = chunkBufSize).use { input ->
                 while (offset < sourceTotalSize) {
                     currentCoroutineContext().ensureActive()
                     val step = minOf(chunkBufSize.toLong(), sourceTotalSize - offset).toInt()
@@ -408,16 +470,18 @@ object WbfsCodec {
         targetDir: DocumentFile,
         baseFileName: String,
         maxSplitBytes: Long = Long.MAX_VALUE,
-        ioBufferSizeBytes: Int = 524_288,
+        ioBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
         progressListener: TransferProgressListener? = null
     ): ConversionResult {
+        val effectiveBuf = ioBufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
         val writer = SplitOutputWriter(
             context = context,
             targetDir = targetDir,
             baseName = baseFileName,
             extension = "iso",
             namingStyle = SplitNamingStyle.DOT_INDEX,
-            maxPartBytes = maxSplitBytes
+            maxPartBytes = maxSplitBytes,
+            bufferSizeBytes = effectiveBuf
         )
 
         try {
@@ -453,7 +517,7 @@ object WbfsCodec {
                 val targetIsoSize = if (hasDlBlocks) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
                 val reporter = ThrottledProgressReporter(targetIsoSize, progressListener)
 
-                val copyBuf = ByteArray(minOf(ioBufferSizeBytes.coerceIn(65_536, 1_048_576), wbfsSecSize))
+                val copyBuf = ByteArray(minOf(effectiveBuf, wbfsSecSize))
                 val zeroBuf = ByteArray(copyBuf.size)
                 var writtenTotal = 0L
                 var allocatedCount = 0

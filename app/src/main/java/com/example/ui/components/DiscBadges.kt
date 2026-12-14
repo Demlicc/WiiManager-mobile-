@@ -220,17 +220,22 @@ fun GameBackupCard(
                     Text(
                         text = backup.displayTitle,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    VerificationMiniIcon(state = backup.verificationState)
+                    VerificationStatusBadge(state = backup.verificationState)
                 }
 
-                val originLabel = backup.mountDisplayName.ifBlank { backup.relativeFolderLabel }
+                val originLabel = backup.mountDisplayName.ifBlank { backup.sourceType.shortBadge }
+                val locationSnippet = backup.relativeFolderLabel
+                    .takeIf { it.isNotBlank() && it != "/" && it != originLabel }
+                    ?.let { "$originLabel/$it" }
+                    ?: "$originLabel • ${backup.primaryFileName}"
                 Text(
-                    text = "${backup.gameId} • $originLabel • ${backup.primaryFileName}",
+                    text = "${backup.gameId} • ${backup.region.shortCode} • $locationSnippet",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -267,8 +272,14 @@ fun GameBackupCard(
                             MaterialTheme.colorScheme.onSecondaryContainer
                         }
                     )
+                    val formatTag = backup.compressionLabel
+                        ?.substringAfter('(', "")
+                        ?.substringBefore(')')
+                        ?.takeIf { it.isNotBlank() && it.length <= 10 }
+                        ?.let { "${backup.format.name} • $it" }
+                        ?: backup.format.name
                     MonoTagChip(
-                        text = backup.format.name,
+                        text = formatTag,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -279,7 +290,7 @@ fun GameBackupCard(
                     )
                     if (backup.isSplit) {
                         MonoTagChip(
-                            text = "${backup.parts.size} PARTS",
+                            text = "${backup.parts.size} TEILE",
                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                         )
@@ -291,16 +302,96 @@ fun GameBackupCard(
                             contentColor = StatusWarning
                         )
                     }
-                    MonoTagChip(
-                        text = backup.region.shortCode,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (backup.discNumber > 0) {
+                        MonoTagChip(
+                            text = backup.discLabel,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (backup.issues.isNotEmpty()) {
+                    Text(
+                        text = backup.issues.first(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusWarning,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
     }
 }
+
+@Composable
+fun VerificationStatusBadge(state: VerificationState) {
+    val (label, icon, tint, container) = when (state) {
+        VerificationState.VERIFIED_FULL -> QuadStatus(
+            "Geprüft",
+            Icons.Filled.VerifiedUser,
+            StatusSuccess,
+            StatusSuccess.copy(alpha = 0.16f)
+        )
+        VerificationState.HEADER_OK -> QuadStatus(
+            "Bereit",
+            Icons.Outlined.Shield,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        )
+        VerificationState.WARNING -> QuadStatus(
+            "Prüfen",
+            Icons.Filled.ErrorOutline,
+            StatusWarning,
+            StatusWarning.copy(alpha = 0.18f)
+        )
+        VerificationState.CORRUPT -> QuadStatus(
+            "Defekt",
+            Icons.Filled.ErrorOutline,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        )
+        VerificationState.UNVERIFIED -> QuadStatus(
+            "Neu",
+            Icons.Filled.Layers,
+            MaterialTheme.colorScheme.outline,
+            MaterialTheme.colorScheme.surfaceVariant
+        )
+    }
+
+    Surface(
+        color = container,
+        contentColor = tint,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private data class QuadStatus(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tint: Color,
+    val container: Color
+)
 
 @Composable
 fun VerificationMiniIcon(state: VerificationState) {

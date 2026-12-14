@@ -14,13 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -43,19 +42,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.io.NativeDiscCodec
-import com.example.model.DiscFormat
-import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.ui.components.MonoTagChip
 import com.example.ui.theme.StatusSuccess
-import com.example.ui.theme.StatusWarning
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolsCoversCreditsSection(
     cachedCoversCount: Int,
     onFetchAllCovers: () -> Unit,
-    onSyncMuzei: () -> Unit,
-    onOpenMuzei: () -> Unit
+    onOpenOnboardingGuide: () -> Unit
 ) {
     val context = LocalContext.current
     val originalRepoUrl = stringResource(R.string.credits_original_url)
@@ -64,60 +59,50 @@ fun ToolsCoversCreditsSection(
 
     var showLicenseDialog by remember { mutableStateOf(false) }
 
-    // GameTDB Covers & Muzei Live Wallpaper Integration
-    ToolsSectionCard(title = "Game-Cover & Muzei Live Wallpaper") {
+    // Kurzanleitung & Einstieg
+    ToolsSectionCard(title = "Kurzanleitung & Einstieg") {
+        Text(
+            text = "Zeigt die 3-Schritte-Anleitung für Ziel-Laufwerk, Spiele-Import/Konvertierung (RVZ/WIA → WBFS) sowie Homebrew, Queue & Logs erneut an.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FilledTonalButton(
+            onClick = onOpenOnboardingGuide,
+            modifier = Modifier.testTag("reopen_onboarding_guide_button")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Kurzanleitung erneut anzeigen")
+        }
+    }
+
+    // GameTDB Covers
+    ToolsSectionCard(title = "Game-Cover (GameTDB)") {
         Text(
             text = "Lokal gecachte GameTDB-Cover: $cachedCoversCount Spiel(e)",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "Cover werden automatisch anhand der GAMEID und Region von GameTDB geladen und stehen offline sowie über den integrierten MuzeiArtProvider (${TinyWiiCoverArtProvider.authority(context)}) als Live-Wallpaper-Quelle bereit.",
+            text = "3D-Boxart, 2D-Cover und Disc-Artwork werden automatisch anhand von Game-ID und Region von GameTDB geladen und offline in der Bibliothek gespeichert.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        FilledTonalButton(
+            onClick = onFetchAllCovers,
+            modifier = Modifier.testTag("fetch_all_covers_button")
         ) {
-            FilledTonalButton(
-                onClick = onFetchAllCovers,
-                modifier = Modifier.testTag("fetch_all_covers_button")
-            ) {
-                Icon(Icons.Filled.ImageSearch, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Cover laden")
-            }
-            OutlinedButton(
-                onClick = onSyncMuzei,
-                modifier = Modifier.testTag("sync_muzei_button")
-            ) {
-                Icon(Icons.Filled.Sync, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Mit Muzei syncen")
-            }
-            OutlinedButton(
-                onClick = onOpenMuzei,
-                modifier = Modifier.testTag("open_muzei_button")
-            ) {
-                Icon(Icons.Filled.Wallpaper, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (TinyWiiCoverArtProvider.isMuzeiInstalled(context)) {
-                        "Muzei öffnen"
-                    } else {
-                        "Muzei installieren"
-                    }
-                )
-            }
+            Icon(Icons.Filled.ImageSearch, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Fehlende Cover laden")
         }
     }
 
-    // Format Codec Matrix & Native JNI Bridge
-    ToolsSectionCard(title = "Format Codec Matrix & Native JNI Bridge") {
+    // Format Codec Matrix & Engine
+    ToolsSectionCard(title = "Format Codec Matrix & Pipeline") {
         val nativeReady = NativeDiscCodec.isAvailable
         Text(
-            text = "Pure Kotlin Stream Engine: ISO ↔ WBFS (Single/Split), ISO ↔ CISO, CISO → WBFS, RVZ / WIA → ISO (Zstandard, LZMA, LZMA2, Bzip2, Purge), WAD Header/TMD/Chunk Split & Unpack, Ocarina .gct Compiler, Byte Split/Merge, CRC32/SHA-1, OSC Homebrew & .wii Stream Downloader.",
+            text = "Pure Kotlin Stream Engine: RVZ / WIA → WBFS & ISO (Zstandard, LZMA, LZMA2, Bzip2, Purge, Multi-Core Cluster-Pipeline & H0/H1/H2/H3-Prüfung), ISO ↔ WBFS (Single/Split), ISO ↔ CISO, CISO → WBFS, WAD Header/TMD/Chunk Split & Unpack, Ocarina .gct Compiler, Byte Split/Merge, CRC32/SHA-1 & OSC Homebrew Downloader.",
             style = MaterialTheme.typography.bodySmall,
             color = StatusSuccess
         )
@@ -125,7 +110,7 @@ fun ToolsCoversCreditsSection(
             text = if (nativeReady) {
                 "Native JNI Codec (libtinywii_nod.so): LOADED (${NativeDiscCodec.nativeGetCodecVersion()})"
             } else {
-                "Native JNI Codec (libtinywii_nod.so): OPTIONAL (nicht erforderlich für RVZ → ISO; RVZ/WIA Decompression läuft 100% in reinem Kotlin)"
+                "Native JNI Codec (libtinywii_nod.so): OPTIONAL (nicht erforderlich – RVZ/WIA → WBFS & ISO läuft 100% in reinem Kotlin)"
             },
             style = MaterialTheme.typography.bodySmall,
             color = StatusSuccess

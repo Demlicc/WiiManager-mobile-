@@ -31,7 +31,6 @@ import com.example.model.StorageSourceType
 import com.example.model.StorageSpaceInfo
 import com.example.model.SystemFilter
 import com.example.model.WadFileInfo
-import com.example.muzei.TinyWiiCoverArtProvider
 import com.example.repository.BackupLibraryRepository
 import com.example.repository.JobQueueManager
 import com.example.repository.SettingsRepository
@@ -160,6 +159,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _homebrewCategory = MutableStateFlow(HomebrewCategory.ALL)
     private val _pendingTargetRequest = MutableStateFlow<PendingTargetRequest?>(null)
     val pendingTargetRequest: StateFlow<PendingTargetRequest?> = _pendingTargetRequest
+    private val _showOnboardingGuide = MutableStateFlow(false)
+    val showOnboardingGuide: StateFlow<Boolean> = _showOnboardingGuide
     private var homebrewLoadedOnce = false
 
     private var scanJob: Job? = null
@@ -179,6 +180,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         )
         viewModelScope.launch {
             val initialSettings = settingsRepo.settingsFlow.first()
+            if (!initialSettings.hasSeenOnboarding) {
+                _showOnboardingGuide.value = true
+            }
             refreshTargetStorageSpace(initialSettings.targetDriveUri)
             if (initialSettings.mountedFolders.isNotEmpty()) {
                 rescanLibrary()
@@ -189,6 +193,17 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     "TinyWii Manager ready. Mount a folder/USB drive or import files."
                 )
             }
+        }
+    }
+
+    fun openOnboardingGuide() {
+        _showOnboardingGuide.value = true
+    }
+
+    fun dismissOnboardingGuide() {
+        _showOnboardingGuide.value = false
+        viewModelScope.launch {
+            settingsRepo.setOnboardingSeen(true)
         }
     }
 
@@ -356,7 +371,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Game Cover & Muzei Integration ---
+    // --- Game Cover Cache (GameTDB) ---
 
     private fun prefetchCoversForBackups(backups: List<GameBackup>, forceRefresh: Boolean = false) {
         coverBatchJob?.cancel()
@@ -398,7 +413,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             }
             if (anyAdded) {
                 _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
-                runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }
             }
         }
     }
@@ -421,7 +435,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             if (cover != null) _coverPaths.update { it + (gid to cover.absolutePath) }
             if (disc != null) _discArtPaths.update { it + (gid to disc.absolutePath) }
             _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
-            runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }
             if (forceRefresh) {
                 _snackbarMessage.value = if (cover != null) {
                     "Cover art updated for ${backup.displayTitle}"
@@ -440,19 +453,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
         prefetchCoversForBackups(list, forceRefresh = true)
         _snackbarMessage.value = "Fetching GameTDB covers for ${list.distinctBy { it.gameId }.size} game(s)…"
-    }
-
-    fun syncCoversToMuzei() {
-        viewModelScope.launch {
-            val synced = runCatching { TinyWiiCoverArtProvider.syncLibraryCoversToMuzei(context) }.getOrDefault(0)
-            _cachedCoversCount.value = CoverArtManager.countCachedCovers(context)
-            if (synced > 0) {
-                jobQueueManager.log(LogSeverity.SUCCESS, "MUZEI", "Synced $synced cover(s) to Muzei Live Wallpaper")
-                _snackbarMessage.value = "Synced $synced game cover(s) to Muzei"
-            } else {
-                _snackbarMessage.value = "No cached covers yet — scan games or tap Fetch Covers first"
-            }
-        }
     }
 
     // --- Persisted Default Target Drive Resolution ---

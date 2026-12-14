@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +69,10 @@ import com.example.model.DiscFormat
 import com.example.model.GameBackup
 import com.example.model.Qm1Naming
 import com.example.model.SplitPreset
+import com.example.model.VerificationState
+import com.example.ui.components.MonoTagChip
+import com.example.ui.components.VerificationStatusBadge
+import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import java.io.File
 
@@ -77,11 +80,11 @@ import java.io.File
 @Composable
 fun BackupDetailBottomSheet(
     backup: GameBackup,
+    settings: AppSettings,
     coverFilePath: String?,
     discArtFilePath: String?,
     onDismiss: () -> Unit,
     onRefreshArtwork: () -> Unit,
-    onOpenMuzei: () -> Unit,
     onTransferToTarget: () -> Unit,
     onOpenConvert: () -> Unit,
     onOpenSplit: () -> Unit,
@@ -153,50 +156,124 @@ fun BackupDetailBottomSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        VerificationStatusBadge(state = backup.verificationState)
                         IconButton(onClick = onRefreshArtwork) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh cover art")
-                        }
-                        TextButton(onClick = onOpenMuzei) {
-                            Icon(Icons.Filled.Wallpaper, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Muzei")
+                            Icon(Icons.Filled.Refresh, contentDescription = "Cover aktualisieren")
                         }
                     }
                 }
             }
 
+            // Quick-glance summary chips
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MonoTagChip(
+                    text = backup.format.displayName,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                MonoTagChip(
+                    text = BinaryUtils.formatByteSize(backup.totalSizeBytes),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+                if (backup.isSplit) {
+                    MonoTagChip(
+                        text = "${backup.parts.size} Split-Teile",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+                if (backup.isDualLayer) {
+                    MonoTagChip(
+                        text = "Dual-Layer",
+                        containerColor = StatusWarning.copy(alpha = 0.2f),
+                        contentColor = StatusWarning
+                    )
+                }
+                backup.compressionLabel?.let { comp ->
+                    MonoTagChip(
+                        text = comp,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+
+            if (backup.issues.isNotEmpty() || backup.verificationState == VerificationState.VERIFIED_FULL) {
+                val isOk = backup.issues.isEmpty() && backup.verificationState == VerificationState.VERIFIED_FULL
+                androidx.compose.material3.Surface(
+                    color = if (isOk) StatusSuccess.copy(alpha = 0.14f) else StatusWarning.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isOk) {
+                            "Vollständig verifiziert (Header & Hash erfolgreich geprüft)."
+                        } else {
+                            "Diagnose: ${backup.issues.joinToString(" | ")}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOk) StatusSuccess else StatusWarning,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             HorizontalDivider()
 
+            val targetPreviewPath = remember(backup, settings.targetDriveUri, settings.targetDriveName, settings.defaultConvertWiiIsoToWbfs) {
+                val targetName = settings.targetDriveName ?: "Ziel-Laufwerk"
+                val targetTreeDocId = settings.targetDriveUri?.let {
+                    runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(it)) }.getOrNull()
+                }
+                val isGc = backup.system == ConsoleSystem.GAMECUBE
+                val subDir = SafTreeHelper.resolveGameBaseSubdir(targetTreeDocId, targetName, isGc)
+                val subPrefix = if (subDir.isEmpty()) "" else "${subDir.joinToString("/")}/"
+                val folderName = Qm1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+                val targetExt = when {
+                    isGc -> "iso"
+                    backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA -> "wbfs"
+                    backup.format == DiscFormat.ISO && settings.defaultConvertWiiIsoToWbfs -> "wbfs"
+                    else -> backup.format.extension.ifBlank { "wbfs" }
+                }
+                val fileBase = if (isGc) {
+                    if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+                } else {
+                    Qm1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+                }
+                "$targetName/$subPrefix$folderName/$fileBase.$targetExt"
+            }
+
             DetailMetricRow("Format", backup.format.displayName + (backup.compressionLabel?.let { " ($it)" } ?: ""))
-            DetailMetricRow("Container Size", BinaryUtils.formatByteSize(backup.totalSizeBytes))
-            DetailMetricRow("Virtual Disc Size", BinaryUtils.formatByteSize(backup.virtualDiscSizeBytes))
-            DetailMetricRow("Disc / Rev", "${backup.discLabel} • Rev ${backup.discVersion} • Maker ${backup.makerCode.ifBlank { "—" }}")
+            DetailMetricRow("Dateigröße", BinaryUtils.formatByteSize(backup.totalSizeBytes))
+            DetailMetricRow("Virtuelle Disc-Größe", BinaryUtils.formatByteSize(backup.virtualDiscSizeBytes))
+            DetailMetricRow("Disc / Rev / Maker", "${backup.discLabel} • Rev ${backup.discVersion} • ${backup.makerCode.ifBlank { "—" }}")
             DetailMetricRow("Quelle", "${backup.sourceType.label} (${backup.mountDisplayName.ifBlank { backup.relativeFolderLabel }})")
-            DetailMetricRow("Location", backup.relativeFolderLabel)
+            DetailMetricRow("Quellordner", backup.relativeFolderLabel)
+            DetailMetricRow("Zielpfad-Vorschau", targetPreviewPath)
             if (backup.wbfsTotalBlocks > 0) {
                 DetailMetricRow(
-                    "Block Map",
-                    "${backup.wbfsAllocatedBlocks} / ${backup.wbfsTotalBlocks} sectors (${BinaryUtils.formatByteSize(backup.wbfsSectorSizeBytes.toLong())})"
+                    "WBFS Block-Map",
+                    "${backup.wbfsAllocatedBlocks} / ${backup.wbfsTotalBlocks} Blöcke (${BinaryUtils.formatByteSize(backup.wbfsSectorSizeBytes.toLong())})"
                 )
             }
             if (backup.partitionCount > 0) {
-                DetailMetricRow("Wii Partitions", "${backup.partitionCount} partition(s)")
+                DetailMetricRow("Wii-Partitionen", "${backup.partitionCount} Partition(en)")
             }
             backup.lastCrc32Hex?.let { DetailMetricRow("CRC32", it) }
             backup.lastSha1Hex?.let { DetailMetricRow("SHA-1", it) }
 
-            if (backup.issues.isNotEmpty()) {
-                Text(
-                    text = "Diagnostics: ${backup.issues.joinToString(" | ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusWarning
-                )
-            }
-
             if (backup.parts.isNotEmpty()) {
                 Text(
-                    text = "Files in Set (${backup.parts.size})",
+                    text = "Dateien im Set (${backup.parts.size})",
                     style = MaterialTheme.typography.titleSmall
                 )
                 backup.parts.forEach { part ->

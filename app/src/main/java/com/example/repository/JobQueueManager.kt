@@ -197,6 +197,7 @@ class JobQueueManager(
                         baseFileName = displayFileBase,
                         maxSplitBytes = splitBytes,
                         fallbackFileName = backup.primaryFileName,
+                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                         progressListener = listener
                     )
                     "RVZ/WIA → ISO: $subPath/$displayFileBase.iso (${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
@@ -255,6 +256,7 @@ class JobQueueManager(
                             scrubEmptyBlocks = scrubEmptyBlocks,
                             scrubUpdatePartitions = scrubUpdatePartitions,
                             fallbackFileName = backup.primaryFileName,
+                            ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
                         logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
@@ -269,6 +271,7 @@ class JobQueueManager(
                             baseFileName = fileBase,
                             maxSplitBytes = splitBytes,
                             fallbackFileName = backup.primaryFileName,
+                            ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
                         "QM1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
@@ -416,6 +419,7 @@ class JobQueueManager(
                         baseFileName = fileBase,
                         maxSplitBytes = splitBytes,
                         fallbackFileName = backup.primaryFileName,
+                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                         progressListener = listener
                     )
                     log(
@@ -440,6 +444,7 @@ class JobQueueManager(
                         scrubEmptyBlocks = scrubEmptyBlocks,
                         scrubUpdatePartitions = scrubUpdatePartitions,
                         fallbackFileName = backup.primaryFileName,
+                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                         progressListener = listener
                     )
                     logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)

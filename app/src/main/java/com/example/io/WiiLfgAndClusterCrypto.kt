@@ -175,6 +175,18 @@ object WiiClusterCrypto {
     }
 
     /**
+     * Reusable per-worker scratch state holding MessageDigest, AES Cipher, and H1/H2 scratch tables
+     * so multi-threaded RVZ->WBFS/ISO conversion avoids millions of per-cluster allocations.
+     */
+    class SubgroupCryptoScratch {
+        val sha1: MessageDigest = MessageDigest.getInstance("SHA-1")
+        val cipher: Cipher = Cipher.getInstance("AES/CBC/NoPadding")
+        val zeroIv: IvParameterSpec = IvParameterSpec(ByteArray(16))
+        val h1Tables: Array<ByteArray> = Array(8) { ByteArray(H1_REGION_SIZE) }
+        val h2Table: ByteArray = ByteArray(H2_REGION_SIZE)
+    }
+
+    /**
      * Builds full H0/H1/H2 hash blocks for up to 64 clusters in a Wii subgroup, applies all
      * `exceptions`, and encrypts every cluster in place inside `outClusters` (`clusterCount * 0x8000`):
      * - H0: 31 * SHA-1 over 0x400 payload at 0x000..0x26B, padding 0x26C..0x27F = 0x00.
@@ -193,12 +205,13 @@ object WiiClusterCrypto {
         exceptions: List<WiaHashException>,
         outClusters: ByteArray,
         outH2Table: ByteArray? = null,
-        partialMode: PartialSubgroupHashMode = PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS
+        partialMode: PartialSubgroupHashMode = PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS,
+        scratch: SubgroupCryptoScratch? = null
     ) {
         val count = clusterCount.coerceIn(0, SUBGROUP_CLUSTERS)
         if (count == 0) return
 
-        val sha1 = MessageDigest.getInstance("SHA-1")
+        val sha1 = scratch?.sha1 ?: MessageDigest.getInstance("SHA-1")
 
         // 1. Zero entire 0x400 hash header (guarantees 0x26C..0x27F, 0x320..0x33F, 0x3E0..0x3FF are 0x00),
         //    copy decrypted payloads, and compute H0 (31 * 20 bytes at 0x000..0x26B).
@@ -211,23 +224,22 @@ object WiiClusterCrypto {
             for (b in 0 until H0_BLOCKS) {
                 sha1.reset()
                 sha1.update(outClusters, clusterBase + HASH_BLOCK_SIZE + b * DATA_BLOCK_SIZE, DATA_BLOCK_SIZE)
-                val h0 = sha1.digest()
-                System.arraycopy(h0, 0, outClusters, clusterBase + b * 20, 20)
+                sha1.digest(outClusters, clusterBase + b * 20, 20)
             }
         }
 
         // 2. Compute H1 (8 sub-clusters of 8 clusters): SHA-1 over 0x26C bytes (0x000..0x26B, excluding 0x26C..0x27F pad).
         //    For incomplete final subgroups (count < 64), ZERO_PADDED_64_CLUSTERS hashes missing clusters as 0x00 payloads.
-        val h1Tables = Array(8) { ByteArray(H1_REGION_SIZE) }
+        val h1Tables = scratch?.h1Tables ?: Array(8) { ByteArray(H1_REGION_SIZE) }
         for (g in 0 until 8) {
             val table = h1Tables[g]
+            if (scratch != null) Arrays.fill(table, 0.toByte())
             for (j in 0 until 8) {
                 val c = g * 8 + j
                 if (c < count) {
                     sha1.reset()
                     sha1.update(outClusters, c * CLUSTER_SIZE, H0_HASH_SIZE)
-                    val h1 = sha1.digest()
-                    System.arraycopy(h1, 0, table, j * 20, 20)
+                    sha1.digest(table, j * 20, 20)
                 } else if (partialMode == PartialSubgroupHashMode.ZERO_PADDED_64_CLUSTERS) {
                     System.arraycopy(ZERO_CLUSTER_H1, 0, table, j * 20, 20)
                 }
@@ -241,15 +253,15 @@ object WiiClusterCrypto {
         }
 
         // 3. Compute H2 (1 table of 8 hashes shared by all clusters in subgroup): SHA-1 over each 0xA0-byte H1 table
-        val h2Table = ByteArray(H2_REGION_SIZE)
+        val h2Table = scratch?.h2Table ?: ByteArray(H2_REGION_SIZE)
+        if (scratch != null) Arrays.fill(h2Table, 0.toByte())
         for (g in 0 until 8) {
             if (partialMode == PartialSubgroupHashMode.ZERO_MISSING_H1_AND_H2 && g * 8 >= count) {
                 continue
             }
             sha1.reset()
             sha1.update(h1Tables[g], 0, H1_REGION_SIZE)
-            val h2 = sha1.digest()
-            System.arraycopy(h2, 0, h2Table, g * 20, 20)
+            sha1.digest(h2Table, g * 20, 20)
         }
         for (c in 0 until count) {
             System.arraycopy(h2Table, 0, outClusters, c * CLUSTER_SIZE + H2_OFFSET, H2_REGION_SIZE)
@@ -274,8 +286,8 @@ object WiiClusterCrypto {
         //    - Hash header (0x000..0x3FF): Null IV (16 zero bytes)
         //    - Payload (0x400..0x7FFF): IV = encrypted hash header bytes 0x3D0..0x3DF
         val keySpec = SecretKeySpec(partKey, "AES")
-        val cipher = Cipher.getInstance("AES/CBC/NoPadding")
-        val zeroIv = IvParameterSpec(ByteArray(16))
+        val cipher = scratch?.cipher ?: Cipher.getInstance("AES/CBC/NoPadding")
+        val zeroIv = scratch?.zeroIv ?: IvParameterSpec(ByteArray(16))
 
         for (c in 0 until count) {
             val clusterBase = c * CLUSTER_SIZE

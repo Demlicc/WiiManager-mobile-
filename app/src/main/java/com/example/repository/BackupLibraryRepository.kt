@@ -33,8 +33,8 @@ class BackupLibraryRepository(private val context: Context) {
     )
 
     private val wbfsPartRegex = Regex("^(.+)\\.(wbfs|wbf(\\d+))$", RegexOption.IGNORE_CASE)
-    private val dotIndexPartRegex = Regex("^(.+\\.(?:iso|ciso|gcz|wia|rvz))\\.(\\d+)$", RegexOption.IGNORE_CASE)
-    private val partTagRegex = Regex("^(.+)\\.part(\\d+)\\.(iso|wbfs|ciso|gcz|wia|rvz)$", RegexOption.IGNORE_CASE)
+    private val dotIndexPartRegex = Regex("^(.+\\.(?:nkit\\.(?:iso|gcz)|iso|ciso|gcz|wia|rvz))\\.(\\d+)$", RegexOption.IGNORE_CASE)
+    private val partTagRegex = Regex("^(.+)\\.part(\\d+)\\.(nkit\\.iso|nkit\\.gcz|iso|wbfs|ciso|gcz|wia|rvz)$", RegexOption.IGNORE_CASE)
     private val supportedSingleExt = setOf("iso", "wbfs", "ciso", "gcz", "wia", "rvz")
 
     suspend fun scanMountedFolders(
@@ -88,9 +88,15 @@ class BackupLibraryRepository(private val context: Context) {
                     }.getOrNull()?.let { discoveredWads.add(it) }
                 }
         }
+        val dedupedBackups = discovered
+            .distinctBy { it.primaryUriString }
+            .sortedWith(compareBy<GameBackup> { it.displayTitle.lowercase() }.thenBy { it.gameId })
+        val dedupedWads = discoveredWads
+            .distinctBy { it.uriString }
+            .sortedBy { it.fileName.lowercase() }
         FolderScanResult(
-            backups = discovered.sortedBy { it.displayTitle.lowercase() },
-            wads = discoveredWads.sortedBy { it.fileName.lowercase() }
+            backups = dedupedBackups,
+            wads = dedupedWads
         )
     }
 

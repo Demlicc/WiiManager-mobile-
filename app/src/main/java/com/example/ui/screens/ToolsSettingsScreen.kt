@@ -63,8 +63,7 @@ fun ToolsSettingsScreen(
     onUnpackWad: (WadFileInfo, Uri, String) -> Unit,
     onOpenCheatManager: (String, String) -> Unit,
     onFetchAllCovers: () -> Unit,
-    onSyncMuzei: () -> Unit,
-    onOpenMuzei: () -> Unit,
+    onOpenOnboardingGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(ToolsSectionFilter.ALL) }
@@ -138,8 +137,7 @@ fun ToolsSettingsScreen(
             ToolsCoversCreditsSection(
                 cachedCoversCount = cachedCoversCount,
                 onFetchAllCovers = onFetchAllCovers,
-                onSyncMuzei = onSyncMuzei,
-                onOpenMuzei = onOpenMuzei
+                onOpenOnboardingGuide = onOpenOnboardingGuide
             )
         }
 

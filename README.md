@@ -1,160 +1,142 @@
-# TinyWiiAndroid — TinyWii Backup Manager für Android
+# TinyWii Manager — Wii & GameCube Backup Suite für Android
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-purple.svg)](https://kotlinlang.org)
 [![Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-green.svg)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20(Material%203)-blueviolet.svg)](https://developer.android.com/jetpack/compose)
 
-Ein vollständiger, nativer Android-Port des beliebten Windows-Tools **TinyWii Backup Manager** (inspiriert vom Originalprojekt von **QM1 / KiumOne / mq1**), entwickelt in modernem **Kotlin**, **Jetpack Compose** (Material Design 3), **Coroutines** und hardwarenaher Stream-Verarbeitung ohne externe Serverabhängigkeit.
-
-Mit **TinyWiiAndroid** lassen sich Nintendo Wii- und GameCube-Sicherheitskopien direkt auf dem Android-Smartphone oder -Tablet verwalten, konvertieren, splitten und auf angeschlossene USB-Sticks, externe Festplatten oder SD-Karten übertragen – komplett ohne PC!
+**TinyWii Manager** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **QM1 / KiumOne / mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
 
 ---
 
 ## Inhaltsverzeichnis
 
-- [Projektübersicht](#projektübersicht)
+- [Highlights](#highlights)
 - [Hauptfunktionen](#hauptfunktionen)
-  - [1. Game-Library & Verwaltung](#1-game-library--verwaltung)
-  - [2. Automatische QM1-Ordnerstruktur & Robuster Transfer](#2-automatische-qm1-ordnerstruktur--robuster-transfer)
-  - [3. Homebrew Downloader (Open Shop Channel)](#3-homebrew-downloader-open-shop-channel)
-  - [4. Tools, WAD-Manager & Cheat-Codes](#4-tools-wad-manager--cheat-codes)
-  - [5. Cover-Art & Muzei Live Wallpaper](#5-cover-art--muzei-live-wallpaper)
-  - [6. Queue- & Live-Log-System](#6-queue---live-log-system)
+  - [1. RVZ/WIA → WBFS & ISO direkt auf Android (ohne PC)](#1-rvzwia--wbfs--iso-direkt-auf-android-ohne-pc)
+  - [2. Performance-Pipeline für USB/SD & SAF](#2-performance-pipeline-für-usbsd--saf)
+  - [3. Spielerkennung & Game-Library](#3-spielerkennung--game-library)
+  - [4. Automatische QM1-Ordnerstruktur & FAT32-Splitting](#4-automatische-qm1-ordnerstruktur--fat32-splitting)
+  - [5. Homebrew Downloader (Open Shop Channel)](#5-homebrew-downloader-open-shop-channel)
+  - [6. WAD-Manager, Ocarina-Cheats & GameTDB-Cover](#6-wad-manager-ocarina-cheats--gametdb-cover)
+  - [7. Einstiegs-Guide, Queue & Live-Logs](#7-einstiegs-guide-queue--live-logs)
 - [Unterstützte Disc- & Archiv-Formate](#unterstützte-disc---archiv-formate)
-- [Download: Fertige APK (Direkt-Installation)](#download-fertige-apk-direkt-installation)
-- [Systemvoraussetzungen & Berechtigungen](#systemvoraussetzungen--berechtigungen)
+- [Kurzanleitung](#kurzanleitung)
+- [Download: Fertige APK](#download-fertige-apk)
 - [Bauen & Entwickeln](#bauen--entwickeln)
 - [Lizenz](#lizenz)
 - [Credits & Danksagung](#credits--danksagung)
 
 ---
 
-## Projektübersicht
+## Highlights
 
-Der originale TinyWii Backup Manager von QM1 (KiumOne) gilt in der Wii-Homebrew-Community als eines der leichtgewichtigsten und zuverlässigsten Tools, um Backups für USB Loader GX, WiiFlow oder Nintendont vorzubereiten. 
-
-**TinyWiiAndroid** bringt diesen vollen Funktionsumfang auf Android:
-- **100 % Echte Byte-Streams:** Keine Platzhalter, keine simulierten Fortschritte – alle Dateioperationen nutzen echte Byte-Streams (`InputStream`, `OutputStream`, `ParcelFileDescriptor`) mit konfigurierbaren I/O-Puffern (128 KiB bis 1024 KiB) und 64-Bit-Offsets für Dateien > 4 GiB.
-- **Modernes Material 3 UI:** Dynamische Farbthemen, Dark Mode, adaptive Layouts für Smartphones und Tablets (Navigation Rail) sowie Barrierefreiheit.
-- **Android Storage Access Framework (SAF):** Voller Zugriff auf interne Speicherverzeichnisse, USB-OTG-Laufwerke und SD-Karten unter Einhaltung der Google-Play- und Android-Sicherheitsrichtlinien.
+- **Kein PC erforderlich:** Dekomprimiert Dolphin-**RVZ** und **WIA** (Zstandard, LZMA, LZMA2, Bzip2, Purge, None inkl. RVZ-LFG-PRNG-Unpacking) zu **100 % in reinem Kotlin** direkt in bootfähige **WBFS**- oder **ISO**-Dateien.
+- **Bitgenaue Wii-Integritätsprüfung:** Vollständige H0/H1/H2-Hashbaum-Berechnung, AES-128-CBC-Re-Encryption, `wia_except_list_t`-Unterstützung, Live-**H2/H3-Abgleich** gegen die Partition-H3-Tabelle sowie Post-Write-WBFS-Bootability-Check.
+- **Konstante USB/SD-Schreibgeschwindigkeit:** Mehrkern-Cluster-Dekodierung (`Dispatchers.Default`), entkoppelte Producer-Consumer-Pipeline mit Buffer-Pool (`Channel`) und 4–8 MiB gepuffertem SAF-I/O bzw. `FileChannel.transferTo`.
+- **Strikte Quellentrennung:** Klare Trennung zwischen **Internem Speicher** und **USB / SD-Karte** inklusive automatischer Erkennung des Ziel-Laufwerks via Android Storage Access Framework (SAF).
 
 ---
 
 ## Hauptfunktionen
 
-### 1. Game-Library & Verwaltung
-- **Strikte Speicherquellentrennung:** Getrennte Tabs für **„Interner Speicher“** und **„USB / SD-Karte“**. Backups werden niemals vermischt; die Quelle jedes Spiels ist sofort auf den ersten Blick ersichtlich.
-- **Automatische Header-Erkennung:** Direktes Auslesen der echten Nintendo-Disc-Header (Magic Bytes `0x5D1C9EA3` für Wii, `0xC2339F3D` für GameCube).
-- **Metadaten:** Automatische Anzeige von interner Disc-ID (`GAMEID`), Region (PAL, NTSC-U, NTSC-J, NTSC-K), internem Spieltitel, Disc-Nummer, Revision, Single-Layer vs. Dual-Layer (DL) und Sektor-Geometrie.
-- **Integritätsprüfung:** Schneller Header-Check oder vollständige Block-Verifikation via CRC32- und SHA-1-Prüfsummen.
-- **Suchen & Filtern:** Schnelle Volltextsuche sowie Filter nach System (Wii, GameCube), Split-Sets und Warnungen.
+### 1. RVZ/WIA → WBFS & ISO direkt auf Android (ohne PC)
+- **Direktes Streaming ohne Zwischen-ISO:** Wandelt `.rvz` und `.wia` in einem Durchgang sektor- und offsetgenau in `.wbfs` (inkl. 2/4/8-MiB-WBFS-Blöcken & optionalem Scrubbing von Leerblöcken und Update-Partitionen) oder in vollständige `.iso`-Abbilder um.
+- **Spezifikationsgetreue Wii-Partitionen:** Korrekte Behandlung von `0x20000`-Partitions-Alignment, 64-Sektor-Subgruppen (auch bei 128-KiB-Chunks und unvollständigen Abschluss-Clustern), RVZ-PRNG-Packing sowie Exception-Listen.
+- **Live-H2/H3-Verifikation:** Jeder rekonstruierte Wii-Cluster-Subgroup-Hash wird gegen die H3-Tabelle der Partition geprüft; nach dem Schreiben wird der erzeugte WBFS-Header samt `wlba_table`, Disc-Header (`0x000`), Partitionstabelle (`0x40000`) und Region-Header (`0x4E000`) validiert.
 
-### 2. Automatische QM1-Ordnerstruktur & Robuster Transfer
-- **Automatischer QM1-Standardpfad:** Legt Spiele automatisch im von QM1 etablierten Format an:
-  - **Wii:** `<Ziel>/wbfs/Voller Titel [GAMEID]/GAMEID.wbfs` (bzw. gesplittet `.wbf1`, `.wbf2`)
+### 2. Performance-Pipeline für USB/SD & SAF
+- **CPU & I/O entkoppelt:** Parallele Dekompression, Hash-Berechnung und AES-Verschlüsselung auf mehreren CPU-Kernen (`Dispatchers.Default`) speisen eine begrenzte Ausgabewarteschlange (`Channel`) mit strikter Blockreihenfolge, während der Writer asynchron auf `Dispatchers.IO` schreibt.
+- **Große Puffer & Buffer-Reuse:** Konfigurierbare **1 / 2 / 4 / 8 MiB** Stream-I/O-Puffer (Standard: **4 MiB**), wiederverwendbare `ByteArray`-Pools sowie wiederverwendete `MessageDigest`- und `Cipher`-Instanzen vermeiden GC-Pausen und Durchsatzeinbrüche.
+- **Kein Mid-Loop-Flush & Zero-Copy-Kopieren:** Auf USB/SD wird erst einmalig beim Abschluss einer Datei geflusht/gesynct; reine Kopier-, Split- und Merge-Vorgänge nutzen nach Möglichkeit `FileChannel.transferTo`.
+- **Geglättete Fortschrittsanzeige:** Gedrosselte UI-Updates (~350 ms) mit gleitendem Durchschnitts-Durchsatz (MiB/s) und stabiler Restzeitschätzung (ETA).
+
+### 3. Spielerkennung & Game-Library
+- **Robuste Disc- & Pfad-Erkennung:** Liest echte Nintendo-Header (`0x5D1C9EA3` Wii / `0xC2339F3D` GameCube) aus `.rvz`, `.wia`, `.wbfs`, `.iso`, `.ciso`, `.gcz` und `.nkit.iso` und nutzt bei unvollständigen Headern saubere Fallbacks aus Ordnernamen (`Titel [GAMEID]`), Dateinamen, Region-Code und Systemkontext.
+- **Split-Set-Erkennung & Diagnose:** Gruppiert mehrteilige Backups (`.wbfs`/`.wbf1`/`.wbf2`, `.iso.0`/`.iso.1`, `.part0.iso`) automatisch und meldet fehlende Teildateien sofort als Warnung.
+- **Übersichtliche Karten & Detailansicht:** Jede Spielkarte zeigt Titel, Game-ID, Region, Format (inkl. Kompression), Dateigröße, Split-Anzahl, Herkunft (`Intern` vs. `USB/SD`) und Prüfstatus (*Bereit*, *Geprüft*, *Prüfen*, *Defekt*). Die Detailansicht zeigt zusätzlich die automatische Zielpfad-Vorschau, virtuelle Disc-Größe, WBFS-Block-Map und alle Teildateien.
+
+### 4. Automatische QM1-Ordnerstruktur & FAT32-Splitting
+- **Automatische Ablage nach QM1-Standard:**
+  - **Wii:** `<Ziel>/wbfs/Voller Titel [GAMEID]/GAMEID.wbfs` (bei Split: `.wbf1`, `.wbf2` …)
   - **GameCube:** `<Ziel>/games/Voller Titel [GAMEID]/game.iso` (bzw. `disc2.iso`)
-- **FAT32-Splitting (4 GiB / 2 GiB):** Zuverlässiges Aufteilen von Dateien an exakten 32-KiB- bzw. Sektorgrenzen, damit sie nahtlos auf FAT32-formatierten SD-Karten und USB-Laufwerken funktionieren.
-- **Zweistufiger Import-Ablauf:**
-  1. *Standard-Übertragung verwenden:* Startet direkt mit den voreingestellten QM1-Zieloptionen und automatischer Konvertierung.
-  2. *Vorher selbst prüfen / anpassen:* Öffnet eine kompakte Prüfansicht, in der Zielordner, WBFS-Scrubbing, Split-Grenze und Pfadvorschau vor dem Start nochmals angepasst werden können.
-- **Scrubbing-Schnelloptionen:**
-  - *Scrub Empty Sectors:* Überspringt unbeschriebene Null-Sektoren zur Reduzierung der Backup-Größe.
-  - *Remove Update Partition:* Entfernt die ungenutzte Wii-Systemupdate-Partition.
-  - *WBFS Sector Size:* Wahl zwischen 2 MiB (SL-Standard), 4 MiB (DL-kompatibel) und 8 MiB.
+- **FAT32-kompatibles Splitting:** Wählbare Split-Grenzen (**4 GiB FAT32**, **2 GiB**, **1 GiB**, **Kein Split** oder **Benutzerdefiniert in MiB**), exakt an 32-KiB-Sektorgrenzen ausgerichtet.
+- **Scrubbing-Optionen:** Leere Blöcke auslassen (*Scrub Empty Sectors*), Wii-Update-Partition entfernen (*Remove Update Partition*) und WBFS-Blockgröße wählen (2 MiB / 4 MiB / 8 MiB).
 
-### 3. Homebrew Downloader (Open Shop Channel)
-- **Katalog-Browser:** Lädt die offizielle Open Shop Channel v3 API (`https://hbb1.oscwii.org/api/v3/contents`) mit Kategorien (*Utilities*, *Emulators*, *Games*, *Media*, *Demos*).
-- **Zielablage:** Entpackt Apps automatisch und sauber nach `/apps/<slug>/` mit:
-  - `boot.dol` bzw. `boot.elf` (Hauptausführbare Datei)
-  - `meta.xml` (Name, Version, Beschreibung für den Homebrew-Kanal)
-  - `icon.png` (Kanal-Icon)
-- **Ausfallsicherheit & Fallback:** Robuste HTTP-Streams mit Timeout-, Retry- und Range-Resume-Unterstützung. Schlägt ein ZIP-Archiv fehl, werden die Einzel-Assets (`boot.dol`, `meta.xml`, `icon.png`) direkt vom Open Shop Channel bezogen.
-- **Fehlerbehandlung:** Klare Fehlermeldungen bei fehlenden SAF-Schreibrechten oder Netzwerkfehlern statt stillem Scheitern.
-- **Direkt-Download:** Eigene `.zip`-, `.wii`-, `.wad`- oder `.dol`-URLs können direkt geladen und installiert werden.
+### 5. Homebrew Downloader (Open Shop Channel)
+- **Integrierter OSC-v3-Katalog:** Durchsuche und filtere Wii-Homebrew-Apps (*Utilities*, *Emulators*, *Games*, *Media*, *Demos*) direkt in der App.
+- **Direkte Installation nach `/apps/<slug>/`:** Entpackt `boot.dol`/`boot.elf`, `meta.xml` und `icon.png` direkt auf dein Ziel-Laufwerk – inkl. Mirror-Fallback, Einzeldatei-Fallback und Unterstützung für eigene ZIP-/DOL-URLs.
 
-### 4. Tools, WAD-Manager & Cheat-Codes
-- **WAD-Manager & Splitting:**
-  - Inspektion von WAD-Dateien (Header, Ticket, TMD, Title-ID, benötigte IOS-Version).
-  - WAD-Chunk-Splitting für FAT32 (`.wad.0`, `.wad.1`) und verlustfreies Wiederzusammenfügen (Merge).
-  - Entpacken von WAD-Dateien in ihre Bestandteile.
-- **Ocarina / Gecko Cheat-Manager:**
-  - Integrierter GCT-Compiler: Wandelt Gecko-Hex-Codes direkt in binäre `.gct`-Cheat-Dateien um.
-  - Online-Abruf von Gecko-Cheats anhand der Game-ID.
-  - Export direkt in den Zielordner `/codes/<GAMEID>.gct` und `/txtcodes/<GAMEID>.txt`.
-- **Bibliotheks-Tools:**
-  - Batch-Normalisierung aller Spiele auf QM1-Dateinamen.
-  - Export der Spieleliste als formatiertes Textdokument (`games_list.txt`) oder CSV (`games_list.csv`).
-  - Erkennung von Duplikaten (gleiche Game-ID auf mehreren Medien).
+### 6. WAD-Manager, Ocarina-Cheats & GameTDB-Cover
+- **WAD-Manager & Splitter:** Inspektion von `.wad`-Paketen (Title-ID, Typ, benötigtes IOS, Inhalte), FAT32-Chunk-Split (`.wad.0`, `.wad.1`), verlustfreies Zusammenfügen (Merge) und Entpacken in Einzelkomponenten.
+- **Ocarina / Gecko Cheat-Manager:** Importiert `.txt`/`.gct`, lädt Gecko-Cheats anhand der Game-ID online, kompiliert binäre `.gct`-Dateien und exportiert direkt nach `/codes/<GAMEID>.gct`.
+- **GameTDB-Cover:** Lädt 3D-Boxart, 2D-Cover und Disc-Artworks automatisch anhand von Game-ID & Region in den lokalen Offline-Cache.
+- **Bibliotheks-Werkzeuge:** Duplikat-Erkennung, Batch-Umbenennung auf QM1-Standard sowie Export als `games_list.txt` oder `games_list.csv`.
 
-### 5. Cover-Art & Muzei Live Wallpaper
-- **GameTDB-Integration:** Lädt hochauflösende 2D-, 3D- und Disc-Cover automatisch anhand der Region und Game-ID herunter und speichert sie im App-Cache.
-- **Muzei Live Wallpaper:** Eigener `MuzeiArtProvider`, der gecachte Spiele-Cover als rotierende Live-Hintergründe in Muzei bereitstellt.
-
-### 6. Queue- & Live-Log-System
-- **Asynchrone Job-Queue:** Hintergrundausführung aller rechenintensiven Kopiervorgänge, Konvertierungen und Prüfungen.
-- **Live-Telemetrie:** Anzeige von Fortschrittsbalken, verarbeiteten Bytes, MB/s und Restzeitschätzung (ETA).
-- **Sauberer Abbruch:** Sofortiger Abbruch ohne unvollständige Dateileichen auf dem Ziellaufwerk.
-- **Detaillierte System-Logs:** Farbcodierte Protokolle (Info, Warnung, Fehler, Erfolg) mit Export- und Löschfunktion.
+### 7. Einstiegs-Guide, Queue & Live-Logs
+- **Kurzanleitung beim Erststart:** Ein 3-Schritte-Guide erklärt beim ersten Öffnen die Einrichtung des Ziel-Laufwerks, den Spiele-Import sowie Homebrew, Queue & Logs – und lässt sich unter **Tools → Kurzanleitung** jederzeit erneut öffnen.
+- **Queue & Logs:** Alle Konvertierungen, Transfers, Splits, Prüfungen und Downloads laufen asynchron mit Live-Fortschritt, Abbruch-Option (inkl. Aufräumen unvollständiger Dateien) und detaillierten Protokollen.
 
 ---
 
 ## Unterstützte Disc- & Archiv-Formate
 
-| Format | Endung | Erkennung / Magic | Lesen | Schreiben / Konvertierung |
+| Format | Endung | Erkennung / Magic | Lesen | Konvertierung / Schreiben |
 | :--- | :--- | :--- | :---: | :---: |
-| **Wii / GC Plain ISO** | `.iso` | Nintendo Disc Magic (`0x5D1C9EA3` / `0xC2339F3D`) | Ja | Ja (reines Kotlin) |
-| **WBFS (Single / Split)** | `.wbfs`, `.wbf1`… | `WBFS` (`0x57424653`) | Ja | Ja (reines Kotlin) |
-| **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | Ja (reines Kotlin) |
-| **GameCube Compressed (GCZ)** | `.gcz` | GCZ Deflate Magic | Ja | Transcode via JNI |
-| **RVZ / WIA (Dolphin / Wiimm)** | `.rvz`, `.wia` | `RVZ\1` / `WIA\1` | Ja | **RVZ → ISO: Ja (reines Kotlin / ZSTD / XZ / BZip2)** |
-| **NKit ISO** | `.nkit.iso` | NKit Header Tag | Ja (Header) | Standard Stream |
-| **Wii WAD Package** | `.wad` | WAD Type Header (`Is`, `ib`…) | Ja | Ja (Split / Merge) |
+| **Dolphin RVZ** | `.rvz` | `RVZ\1` (`0x52565A01`) | Ja | **RVZ → WBFS & ISO (100 % Kotlin, Zstd/LZMA/LZMA2/Bzip2/Purge)** |
+| **Wiimm WIA** | `.wia` | `WIA\1` (`0x57494101`) | Ja | **WIA → WBFS & ISO (100 % Kotlin)** |
+| **WBFS (Single / Split)** | `.wbfs`, `.wbf1`… | `WBFS` (`0x57424653`) | Ja | **WBFS ↔ ISO, Split & Merge (reines Kotlin)** |
+| **Wii / GC Plain ISO** | `.iso`, `.iso.0`… | `0x5D1C9EA3` / `0xC2339F3D` | Ja | **ISO ↔ WBFS, ISO ↔ CISO, Split & Merge (reines Kotlin)** |
+| **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | **CISO → ISO & WBFS (reines Kotlin)** |
+| **GameCube GCZ** | `.gcz` | GCZ Deflate Magic | Ja | Header-Inspektion & Stream-Kopie |
+| **NKit ISO** | `.nkit.iso` | NKit Header Tag | Ja | Header-Inspektion & Stream-Kopie |
+| **Wii WAD Package** | `.wad` | WAD Header (`Is`, `ib`…) | Ja | **Inspektion, Split, Merge & Unpack (reines Kotlin)** |
 
 ---
 
-## Download: Fertige APK (Direkt-Installation)
+## Kurzanleitung
 
-Um die App direkt auf einem Android-Gerät zu installieren, musst du **kein Quellcode-ZIP** entpacken oder manuell kompilieren:
+1. **Ziel-Laufwerk verbinden & auswählen:** USB-Stick oder SD-Karte (per OTG oder Kartenslot) anschließen und in **TinyWii Manager** einmalig als Ziel-Laufwerk auswählen.
+2. **Spiele importieren:** In der **Library** auf *Import* tippen, `.rvz`, `.wia`, `.iso` oder `.wbfs` auswählen – die App konvertiert Wii-Spiele automatisch ins FAT32-fähige `/wbfs/`-Layout (inkl. H2/H3-Check) und GameCube-Spiele nach `/games/`.
+3. **Homebrew installieren & Status prüfen:** Im Tab **Homebrew** Apps wie *USB Loader GX* oder *Nintendont* direkt nach `/apps/` laden und alle Vorgänge in **Queue** & **Logs** überwachen.
 
-1. **GitHub Actions Artifacts (Jeder Commit/Build):**
-   - Wechsle im GitHub-Repository oben auf den Reiter **[Actions](../../actions)**.
-   - Klicke auf den obersten, erfolgreichen Workflow-Lauf (*Android CI & APK Build*).
-   - Scrolle ganz nach unten zum Bereich **Artifacts**.
-   - Klicke auf **`app-debug`** (bzw. `tinywii-manager-debug-apk`). Der Download startet sofort.
-   - Die heruntergeladene Datei enthält direkt die installierbare **`app-debug.apk`**.
+---
 
-2. **GitHub Releases (Stabile Versionen):**
-   - Unter **[Releases](../../releases)** steht für jeden Release-Tag die fertige **`app-debug.apk`** direkt zum Einzel-Download bereit.
+## Download: Fertige APK
 
+1. **GitHub Actions Artifacts (aktueller Stand):**
+   - Öffne im Repository den Reiter **[Actions](../../actions)** und wähle den neuesten erfolgreichen Build-Lauf.
+   - Lade im Bereich **Artifacts** die fertige Debug-APK (`app-debug`) herunter.
+2. **GitHub Releases:**
+   - Unter **[Releases](../../releases)** stehen veröffentlichte Versionen direkt als `.apk` bereit.
 3. **Installation auf Android:**
-   - Öffne die `.apk`-Datei auf deinem Smartphone oder Tablet und bestätige die Installation (ggf. „Aus dieser Quelle installieren“ einmalig in den Android-Einstellungen erlauben).
+   - Öffne die `.apk` auf deinem Android-Gerät (Android 8.0 / API 26 oder neuer) und bestätige die Installation.
 
 ---
 
 ## Bauen & Entwickeln
 
-Das Projekt nutzt Gradle mit Kotlin DSL (`build.gradle.kts`):
+Das Projekt verwendet Gradle mit Kotlin DSL (`build.gradle.kts`):
 
 ```bash
 # Repository klonen
 git clone https://github.com/DeinBenutzer/TinyWiiAndroid.git
 cd TinyWiiAndroid
 
-# Lokale Robolectric- & Unit-Tests ausführen
-./gradlew testDebugUnitTest
+# JVM-Engine-Tests ausführen (RVZ/WIA, LFG, H0/H1/H2/H3, WBFS, Parser)
+./gradlew :app:testDebugUnitTest --tests "com.example.BinaryDiscEngineTest"
 
-# Debug-APK erstellen
+# Debug-APK bauen
 ./gradlew assembleDebug
 ```
 
-Die fertige APK befindet sich nach dem Build unter `app/build/outputs/apk/debug/app-debug.apk`.
+Die erzeugte APK liegt anschließend unter `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
 ## Lizenz
 
-Dieses Projekt ist unter der **GNU General Public License v3.0 (GPL-3.0)** lizenziert.
+Dieses Projekt steht unter der **GNU General Public License v3.0 (GPL-3.0)**.
 
 ```text
 TinyWiiAndroid - Android port of TinyWii Backup Manager
@@ -175,13 +157,13 @@ You should have received a copy of the GNU General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>.
 ```
 
-Der vollständige Lizenztext ist in der Datei [`LICENSE`](LICENSE) im Root-Verzeichnis dieses Repositories hinterlegt und online unter [https://www.gnu.org/licenses/gpl-3.0.html](https://www.gnu.org/licenses/gpl-3.0.html) abrufbar.
+Der vollständige Lizenztext befindet sich in [`LICENSE`](LICENSE) sowie unter [https://www.gnu.org/licenses/gpl-3.0.html](https://www.gnu.org/licenses/gpl-3.0.html).
 
 ---
 
 ## Credits & Danksagung
 
-- **QM1 / KiumOne / mq1:** Besonderer Dank und Anerkennung für das ursprüngliche Desktop-Tool [TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager), dessen intuitive Bedienung, WBFS-Algorithmen und Ordnerkonventionen die Vorlage für diesen Android-Port bildeten.
-- **Open Shop Channel (OSC):** Für die Bereitstellung des großartigen, freien Homebrew-Katalogs und der API v3 für die Wii-Community.
-- **GameTDB:** Für die umfangreiche Datenbank an Spiele-Covern und Disc-Artworks.
-- **Wiimm / WIT & Dolphin Emulator Team:** Für die offene Dokumentation der WBFS-, CISO- und WAD-Strukturen sowie der Nintendo-Disc-Dateisysteme.
+- **QM1 / KiumOne / mq1:** Für das ursprüngliche Desktop-Tool [TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager) und dessen WBFS-/Ordnerkonventionen.
+- **Dolphin Emulator Team & Wiimm (WIT):** Für die offenen Spezifikationen zu RVZ, WIA, WBFS, CISO, WAD und Wii-Partitions-Hashbäumen.
+- **Open Shop Channel (OSC):** Für den freien Wii-Homebrew-Katalog (API v3).
+- **GameTDB:** Für die Spiele-Cover- und Disc-Artwork-Datenbank.

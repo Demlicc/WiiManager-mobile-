@@ -24,7 +24,7 @@ object SplitMergeEngine {
         baseFileName: String,
         format: DiscFormat,
         maxSplitBytes: Long,
-        ioBufferSizeBytes: Int = 524_288,
+        ioBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
         progressListener: TransferProgressListener? = null
     ): SplitMergeResult {
         if (sourceParts.isEmpty()) throw IOException("No source files provided")
@@ -37,25 +37,26 @@ object SplitMergeEngine {
             maxSplitBytes
         }
 
+        val effectiveBufferBytes = ioBufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
         val writer = SplitOutputWriter(
             context = context,
             targetDir = targetDir,
             baseName = baseFileName,
             extension = ext,
             namingStyle = namingStyle,
-            maxPartBytes = effectiveMaxSplitBytes
+            maxPartBytes = effectiveMaxSplitBytes,
+            bufferSizeBytes = effectiveBufferBytes
         )
 
         try {
-            SplitInputStream(context, sourceParts).use { input ->
-                copyStreamWithProgress(
-                    input = input,
-                    output = writer,
-                    bufferSizeBytes = ioBufferSizeBytes,
-                    totalBytes = totalBytes,
-                    progressListener = progressListener
-                )
-            }
+            copyPartsWithProgress(
+                context = context,
+                sourceParts = sourceParts,
+                output = writer,
+                bufferSizeBytes = effectiveBufferBytes,
+                totalBytes = totalBytes,
+                progressListener = progressListener
+            )
             writer.close()
             val parts = writer.snapshotParts()
             if (writer.totalBytesWritten != totalBytes) {
@@ -84,7 +85,7 @@ object SplitMergeEngine {
         targetDir: DocumentFile,
         mergedBaseName: String,
         extension: String,
-        ioBufferSizeBytes: Int = 524_288,
+        ioBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
         progressListener: TransferProgressListener? = null
     ): SplitMergeResult {
         if (sourceParts.size < 2) {
@@ -97,25 +98,26 @@ object SplitMergeEngine {
             }
         }
         val totalBytes = sorted.sumOf { it.sizeBytes }
+        val effectiveBufferBytes = ioBufferSizeBytes.coerceIn(DEFAULT_STREAM_BUFFER_BYTES, MAX_STREAM_BUFFER_BYTES)
         val writer = SplitOutputWriter(
             context = context,
             targetDir = targetDir,
             baseName = mergedBaseName,
             extension = extension.ifBlank { "iso" },
             namingStyle = SplitNamingStyle.DOT_INDEX,
-            maxPartBytes = Long.MAX_VALUE
+            maxPartBytes = Long.MAX_VALUE,
+            bufferSizeBytes = effectiveBufferBytes
         )
 
         try {
-            SplitInputStream(context, sorted).use { input ->
-                copyStreamWithProgress(
-                    input = input,
-                    output = writer,
-                    bufferSizeBytes = ioBufferSizeBytes,
-                    totalBytes = totalBytes,
-                    progressListener = progressListener
-                )
-            }
+            copyPartsWithProgress(
+                context = context,
+                sourceParts = sorted,
+                output = writer,
+                bufferSizeBytes = effectiveBufferBytes,
+                totalBytes = totalBytes,
+                progressListener = progressListener
+            )
             writer.close()
             if (writer.totalBytesWritten != totalBytes) {
                 throw IOException(

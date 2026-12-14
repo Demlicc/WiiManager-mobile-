@@ -33,6 +33,7 @@ class SettingsRepository(private val context: Context) {
         val BUFFER_KB = intPreferencesKey("io_buffer_kb")
         val DEFAULT_CONVERT_WBFS = booleanPreferencesKey("default_convert_wbfs")
         val DEFAULT_VERIFY_TRANSFER = booleanPreferencesKey("default_verify_transfer")
+        val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -51,9 +52,10 @@ class SettingsRepository(private val context: Context) {
             scrubEmptyBlocksOnWbfs = prefs[Keys.SCRUB_EMPTY] ?: true,
             scrubUpdatePartitions = prefs[Keys.SCRUB_UPDATE] ?: false,
             wbfsSectorShift = prefs[Keys.WBFS_SHIFT] ?: 21,
-            ioBufferSizeKb = prefs[Keys.BUFFER_KB] ?: 512,
+            ioBufferSizeKb = (prefs[Keys.BUFFER_KB] ?: 4096).coerceIn(1024, 8192),
             defaultConvertWiiIsoToWbfs = prefs[Keys.DEFAULT_CONVERT_WBFS] ?: true,
-            defaultVerifyAfterTransfer = prefs[Keys.DEFAULT_VERIFY_TRANSFER] ?: false
+            defaultVerifyAfterTransfer = prefs[Keys.DEFAULT_VERIFY_TRANSFER] ?: false,
+            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false
         )
     }
 
@@ -125,7 +127,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SCRUB_EMPTY] = scrubEmpty
             prefs[Keys.SCRUB_UPDATE] = scrubUpdate
             prefs[Keys.WBFS_SHIFT] = wbfsShift.coerceIn(21, 23)
-            prefs[Keys.BUFFER_KB] = bufferKb.coerceIn(64, 1024)
+            prefs[Keys.BUFFER_KB] = bufferKb.coerceIn(1024, 8192)
         }
     }
 
@@ -136,6 +138,12 @@ class SettingsRepository(private val context: Context) {
         context.tinyWiiDataStore.edit { prefs ->
             prefs[Keys.DEFAULT_CONVERT_WBFS] = convertWiiIsoToWbfs
             prefs[Keys.DEFAULT_VERIFY_TRANSFER] = verifyAfterTransfer
+        }
+    }
+
+    suspend fun setOnboardingSeen(seen: Boolean = true) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.HAS_SEEN_ONBOARDING] = seen
         }
     }
 
