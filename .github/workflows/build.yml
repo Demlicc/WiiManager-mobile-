@@ -76,25 +76,25 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/TinyWiiManager-latest.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/WiiManagerMobile-latest.apk
 
       - name: Build Installable Debug APK (Fallback)
         if: steps.signing.outputs.has_release_signing != 'true'
         run: |
           ./gradlew :app:assembleDebug --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/TinyWiiManager-latest.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/WiiManagerMobile-latest.apk
 
       - name: Verify APK output
         run: |
-          ls -lh dist/TinyWiiManager-latest.apk
-          test -s dist/TinyWiiManager-latest.apk
+          ls -lh dist/WiiManagerMobile-latest.apk
+          test -s dist/WiiManagerMobile-latest.apk
 
       - name: Upload APK Artifact (Direct Download)
         uses: actions/upload-artifact@v4
         with:
-          name: TinyWiiManager-latest
-          path: dist/TinyWiiManager-latest.apk
+          name: WiiManagerMobile-latest
+          path: dist/WiiManagerMobile-latest.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -109,12 +109,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: TinyWii Manager (Latest)
+          name: Wii Manager Mobile (Latest)
           body: |
             Automatischer Build aus `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
             - Signatur-Variante: `${{ steps.signing.outputs.apk_variant }}`
-            - Datei: `TinyWiiManager-latest.apk` (direkt auf Android installierbar)
-          files: dist/TinyWiiManager-latest.apk
+            - Datei: `WiiManagerMobile-latest.apk` (direkt auf Android installierbar)
+          files: dist/WiiManagerMobile-latest.apk
           draft: false
           prerelease: false
           make_latest: true
@@ -125,7 +125,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/TinyWiiManager-latest.apk
+          files: dist/WiiManagerMobile-latest.apk
           name: Release ${{ github.ref_name }}
           draft: false
           prerelease: false

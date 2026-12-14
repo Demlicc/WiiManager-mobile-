@@ -24,7 +24,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("TinyWii Manager", appName)
+        assertEquals("Wii Manager Mobile", appName)
         assertEquals(
             "https://github.com/mq1/TinyWiiBackupManager",
             context.getString(R.string.credits_original_url)

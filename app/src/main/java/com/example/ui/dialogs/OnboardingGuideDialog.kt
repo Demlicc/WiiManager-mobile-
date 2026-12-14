@@ -198,7 +198,7 @@ fun OnboardingGuideDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Willkommen bei TinyWii Manager",
+                        text = "Willkommen bei Wii Manager Mobile",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

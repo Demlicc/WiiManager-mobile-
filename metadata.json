@@ -1,5 +1,5 @@
 {
-  "name": "TinyWii Manager",
+  "name": "Wii Manager Mobile",
   "description": "Manage, inspect, split, merge, verify, and convert Nintendo Wii and GameCube disc backups (ISO, WBFS, CISO) directly via Storage Access Framework.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

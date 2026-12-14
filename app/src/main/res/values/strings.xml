@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">TinyWii Manager</string>
+    <string name="app_name">Wii Manager Mobile</string>
     <string name="app_subtitle">Wii &amp; GameCube Backup Suite</string>
     <string name="nav_library">Library</string>
     <string name="nav_homebrew">Homebrew</string>
@@ -26,5 +26,5 @@
     <string name="credits_license_title">Lizenz &amp; Open Source</string>
     <string name="credits_license_badge">GPL-3.0</string>
     <string name="credits_license_url">https://www.gnu.org/licenses/gpl-3.0.html</string>
-    <string name="credits_license_notice">TinyWiiAndroid ist Freie Software und steht unter der GNU General Public License v3.0 (GPL-3.0).\n\nDu kannst dieses Programm unter den Bedingungen der GNU General Public License, wie von der Free Software Foundation veröffentlicht, weiterverbreiten und/oder modifizieren; entweder gemäß Version 3 der Lizenz oder (nach deiner Option) jeder späteren Version.\n\nDieses Programm wird in der Hoffnung verteilt, dass es nützlich sein wird, aber OHNE JEDE GEWÄHRLEISTUNG; sogar ohne die implizite Gewährleistung der MARKTFÄHIGKEIT oder EIGNUNG FÜR EINEN BESTIMMTEN ZWECK. Siehe die GNU General Public License für weitere Details.\n\nDer vollständige Lizenztext befindet sich in der Datei LICENSE im Root-Verzeichnis des Repositories sowie online unter https://www.gnu.org/licenses/gpl-3.0.html.</string>
+    <string name="credits_license_notice">Wii Manager Mobile ist Freie Software und steht unter der GNU General Public License v3.0 (GPL-3.0).\n\nDu kannst dieses Programm unter den Bedingungen der GNU General Public License, wie von der Free Software Foundation veröffentlicht, weiterverbreiten und/oder modifizieren; entweder gemäß Version 3 der Lizenz oder (nach deiner Option) jeder späteren Version.\n\nDieses Programm wird in der Hoffnung verteilt, dass es nützlich sein wird, aber OHNE JEDE GEWÄHRLEISTUNG; sogar ohne die implizite Gewährleistung der MARKTFÄHIGKEIT oder EIGNUNG FÜR EINEN BESTIMMTEN ZWECK. Siehe die GNU General Public License für weitere Details.\n\nDer vollständige Lizenztext befindet sich in der Datei LICENSE im Root-Verzeichnis des Repositories sowie online unter https://www.gnu.org/licenses/gpl-3.0.html.</string>
 </resources>

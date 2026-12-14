@@ -1,11 +1,11 @@
-# WiiManager-mobile — Wii & GameCube Backup Suite für Android
+# Wii Manager Mobile — Wii & GameCube Backup Suite für Android
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-purple.svg)](https://kotlinlang.org)
 [![Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-green.svg)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20(Material%203)-blueviolet.svg)](https://developer.android.com/jetpack/compose)
 
-**TinyWii Manager** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
+**Wii Manager Mobile** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
 
 ---
 
@@ -97,7 +97,7 @@
 
 ## Kurzanleitung
 
-1. **Ziel-Laufwerk verbinden & auswählen:** USB-Stick oder SD-Karte (per OTG oder Kartenslot) anschließen und in **TinyWii Manager** einmalig als Ziel-Laufwerk auswählen.
+1. **Ziel-Laufwerk verbinden & auswählen:** USB-Stick oder SD-Karte (per OTG oder Kartenslot) anschließen und in **Wii Manager Mobile** einmalig als Ziel-Laufwerk auswählen.
 2. **Spiele importieren:** In der **Library** auf *Import* tippen, `.rvz`, `.wia`, `.iso` oder `.wbfs` auswählen – die App konvertiert Wii-Spiele automatisch ins FAT32-fähige `/wbfs/`-Layout (inkl. H2/H3-Check) und GameCube-Spiele nach `/games/`.
 3. **Homebrew installieren & Status prüfen:** Im Tab **Homebrew** Apps wie *USB Loader GX* oder *Nintendont* direkt nach `/apps/` laden und alle Vorgänge in **Queue** & **Logs** überwachen.
 
@@ -105,11 +105,10 @@
 
 ## Download: Fertige APK
 
-1. **GitHub Actions Artifacts (aktueller Stand):**
-   - Öffne im Repository den Reiter **[Actions](../../actions)** und wähle den neuesten erfolgreichen Build-Lauf.
-   - Lade im Bereich **Artifacts** die fertige Debug-APK (`app-debug`) herunter.
-2. **GitHub Releases:**
-   - Unter **[Releases](../../releases)** stehen veröffentlichte Versionen direkt als `.apk` bereit.
+1. **GitHub Releases (empfohlen – immer aktuell):**
+   - Öffne **[Releases](../../releases)** und lade unter **Wii Manager Mobile (Latest)** direkt die fertige `WiiManagerMobile-latest.apk` herunter.
+2. **GitHub Actions Artifacts:**
+   - Alternativ findest du im Reiter **[Actions](../../actions)** im neuesten erfolgreichen Build-Lauf das Artifact `WiiManagerMobile-latest`.
 3. **Installation auf Android:**
    - Öffne die `.apk` auf deinem Android-Gerät (Android 8.0 / API 26 oder neuer) und bestätige die Installation.
 
@@ -121,8 +120,8 @@ Das Projekt verwendet Gradle mit Kotlin DSL (`build.gradle.kts`):
 
 ```bash
 # Repository klonen
-git clone https://github.com/DeinBenutzer/TinyWiiAndroid.git
-cd TinyWiiAndroid
+git clone https://github.com/DeinBenutzer/WiiManager-mobile.git
+cd WiiManager-mobile
 
 # JVM-Engine-Tests ausführen (RVZ/WIA, LFG, H0/H1/H2/H3, WBFS, Parser)
 ./gradlew :app:testDebugUnitTest --tests "com.example.BinaryDiscEngineTest"
@@ -140,8 +139,8 @@ Die erzeugte APK liegt anschließend unter `app/build/outputs/apk/debug/app-debu
 Dieses Projekt steht unter der **GNU General Public License v3.0 (GPL-3.0)**.
 
 ```text
-TinyWiiAndroid - Android port of TinyWii Backup Manager
-Copyright (C) 2026 TinyWiiAndroid Contributors
+Wii Manager Mobile - Wii & GameCube Backup Suite for Android
+Copyright (C) 2026 Wii Manager Mobile Contributors
 Based on TinyWii Backup Manager by mq1
 
 This program is free software: you can redistribute it and/or modify

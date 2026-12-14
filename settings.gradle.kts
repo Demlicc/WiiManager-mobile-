@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "TinyWii Manager"
+rootProject.name = "Wii Manager Mobile"
 
 include(":app")

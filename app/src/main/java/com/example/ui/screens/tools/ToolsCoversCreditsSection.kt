@@ -140,7 +140,7 @@ fun ToolsCoversCreditsSection(
             )
         }
         Text(
-            text = "TinyWiiAndroid ist Freie Software und steht unter der GNU General Public License v3.0 (GPL-3.0). Der vollständige Lizenztext liegt in der Datei LICENSE im Repository-Root.",
+            text = "Wii Manager Mobile ist Freie Software und steht unter der GNU General Public License v3.0 (GPL-3.0). Der vollständige Lizenztext liegt in der Datei LICENSE im Repository-Root.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -239,12 +239,12 @@ fun ToolsCoversCreditsSection(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "TinyWiiAndroid - Android Port des TinyWii Backup Manager",
+                        text = "Wii Manager Mobile – Android Port inspiriert von TinyWii Backup Manager",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Copyright (C) 2026 TinyWiiAndroid Mitwirkende\nBasierend auf TinyWii Backup Manager von mq1",
+                        text = "Copyright (C) 2026 Wii Manager Mobile Mitwirkende\nBasierend auf TinyWii Backup Manager von mq1",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

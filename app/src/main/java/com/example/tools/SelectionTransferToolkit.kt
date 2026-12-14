@@ -256,7 +256,7 @@ object SelectionTransferToolkit {
             }
         } else {
             buildString {
-                appendLine("=== TinyWii Manager Game Library (${sorted.size} Backup(s)) ===")
+                appendLine("=== Wii Manager Mobile Game Library (${sorted.size} Backup(s)) ===")
                 appendLine("Total Size: ${BinaryUtils.formatByteSize(sorted.sumOf { it.totalSizeBytes })}")
                 appendLine()
                 sorted.forEach { b ->

@@ -192,7 +192,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 jobQueueManager.log(
                     LogSeverity.INFO,
                     "INIT",
-                    "TinyWii Manager ready. Mount a folder/USB drive or import files."
+                    "Wii Manager Mobile ready. Mount a folder/USB drive or import files."
                 )
             }
         }
