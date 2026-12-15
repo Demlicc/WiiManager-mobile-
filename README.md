@@ -1,11 +1,11 @@
-# Wii Manager Mobile — Wii & GameCube Backup Suite für Android
+# Wii Manager Mobile — Wii, GameCube & Emulator Suite für Android
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-purple.svg)](https://kotlinlang.org)
 [![Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-green.svg)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20(Material%203)-blueviolet.svg)](https://developer.android.com/jetpack/compose)
 
-**Wii Manager Mobile** ist ein nativer Android-Backup-Manager für Nintendo Wii und GameCube (inspiriert vom Desktop-Tool **TinyWii Backup Manager** von **mq1**). Die App konvertiert **RVZ / WIA direkt auf dem Smartphone oder Tablet zu WBFS oder ISO** – komplett ohne PC – und überträgt Spiele sowie Homebrew-Apps direkt in die passende Ordnerstruktur auf USB-Sticks und SD-Karten für **USB Loader GX**, **WiiFlow** und **Nintendont**.
+**Wii Manager Mobile** ist ein eigenständiges Open-Source-Android-Projekt (GPL-3.0) zur Verwaltung, Konvertierung und Übertragung von **Nintendo Wii**, **GameCube (Nintendont)** und **Wii-Emulator-ROMs** – komplett ohne PC. Die App konvertiert **Wii RVZ/WIA direkt zu WBFS/ISO**, **GameCube RVZ/WIA/GCM/CISO direkt zu Nintendont-ISO (`game.iso`)**, organisiert alle gängigen **Wii-Emulatoren** inkl. **eigener Emulatoren** und prüft bestehende Laufwerke mit dem rein lesenden **Path Checker**.
 
 ---
 
@@ -13,93 +13,108 @@
 
 - [Highlights](#highlights)
 - [Hauptfunktionen](#hauptfunktionen)
-  - [1. RVZ/WIA → WBFS & ISO direkt auf Android (ohne PC)](#1-rvzwia--wbfs--iso-direkt-auf-android-ohne-pc)
-  - [2. Performance-Pipeline für USB/SD & SAF](#2-performance-pipeline-für-usbsd--saf)
-  - [3. Spielerkennung & Game-Library](#3-spielerkennung--game-library)
-  - [4. Automatische mq1-Ordnerstruktur & FAT32-Splitting](#4-automatische-mq1-ordnerstruktur--fat32-splitting)
-  - [5. Homebrew Downloader (Open Shop Channel)](#5-homebrew-downloader-open-shop-channel)
-  - [6. WAD-Manager, Ocarina-Cheats & GameTDB-Cover](#6-wad-manager-ocarina-cheats--gametdb-cover)
-  - [7. Einstiegs-Guide, Queue & Live-Logs](#7-einstiegs-guide-queue--live-logs)
-- [Unterstützte Disc- & Archiv-Formate](#unterstützte-disc---archiv-formate)
-- [Kurzanleitung](#kurzanleitung)
+  - [1. Wii RVZ/WIA → WBFS & ISO direkt auf Android](#1-wii-rvzwia--wbfs--iso-direkt-auf-android)
+  - [2. GameCube RVZ/WIA/GCM/CISO → Nintendont ISO](#2-gamecube-rvzwiagcmciso--nintendont-iso)
+  - [3. Alle gängigen Wii-Emulatoren & Eigene Emulatoren](#3-alle-gängigen-wii-emulatoren--eigene-emulatoren)
+  - [4. Systeme & Emulatoren (Erststart & Einstellungen)](#4-systeme--emulatoren-erststart--einstellungen)
+  - [5. Performance-Pipeline für USB/SD & SAF](#5-performance-pipeline-für-usbsd--saf)
+  - [6. Path Checker (nur lesend) & FAT32-Splitting](#6-path-checker-nur-lesend--fat32-splitting)
+  - [7. Homebrew Downloader (Open Shop Channel), WAD & Cheats](#7-homebrew-downloader-open-shop-channel-wad--cheats)
+- [Unterstützte Disc-, ROM- & Archiv-Formate](#unterstützte-disc--rom---archiv-formate)
+- [Konvertierungs-Tutorial (Schritt für Schritt)](#konvertierungs-tutorial-schritt-für-schritt)
 - [Download: Fertige APK](#download-fertige-apk)
 - [Bauen & Entwickeln](#bauen--entwickeln)
 - [Lizenz](#lizenz)
-- [Credits & Danksagung](#credits--danksagung)
+- [Credits & Shoutouts](#credits--shoutouts)
 
 ---
 
 ## Highlights
 
-- **Kein PC erforderlich:** Dekomprimiert Dolphin-**RVZ** und **WIA** (Zstandard, LZMA, LZMA2, Bzip2, Purge, None inkl. RVZ-LFG-PRNG-Unpacking) zu **100 % in reinem Kotlin** direkt in bootfähige **WBFS**- oder **ISO**-Dateien.
-- **Bitgenaue Wii-Integritätsprüfung:** Vollständige H0/H1/H2-Hashbaum-Berechnung, AES-128-CBC-Re-Encryption, `wia_except_list_t`-Unterstützung, Live-**H2/H3-Abgleich** gegen die Partition-H3-Tabelle sowie Post-Write-WBFS-Bootability-Check.
+- **Vollautomatische Erkennung & „Auto-Konvertieren / Formatieren“ (Standard: AN):** Egal ob komprimiert (`.rvz`, `.wia`, `.ciso`, `.zip`, `.7z`, `.gz`) oder unkomprimiert (`.iso`, `.gcm`, `.wbfs`, `.z64`/`.v64`/`.n64`, `.sfc`, `.nes`, `.gba`, `.cue`/`.bin` u. v. m.) – die App erkennt Konsole & Format automatisch, konvertiert/splittet/entpackt (inkl. N64 `.v64`/`.n64` → Big-Endian `.z64`) und sortiert direkt in den passenden Zielordner. Bei ausgeschaltetem Schalter werden Dateien **1:1 unverändert** kopiert.
+- **Wii ohne PC:** Dekomprimiert Dolphin-**RVZ** und **WIA** (Zstandard, LZMA, LZMA2, Bzip2, Purge, None inkl. RVZ-LFG-PRNG-Unpacking) zu **100 % in reinem Kotlin** direkt in bootfähige **WBFS**- oder **ISO**-Dateien mit Live-**H0/H1/H2/H3-Integritätsprüfung**.
+- **GameCube für Nintendont:** Konvertiert GameCube-Images (`.rvz`, `.wia`, `.gcm`, `.ciso`, `.iso`, erkannt über Magic `0xC2339F3D`) automatisch in unkomprimierte `.iso`-Dateien unter `/games/<Titel> [<GAMEID>]/game.iso` (Disc 2: `disc2.iso`).
+- **9 eingebaute Wii-Emulatoren + Eigene Emulatoren + „Nur Wii“-Modus:** Automatische Erkennung, Zielordner-Zuordnung und Entpacken von `.zip`/`.7z`/`.gz`-Archiven (N64, SNES, NES, GBA/GB/GBC, Sega & Sega CD, PS1, PC Engine, Atari, Arcade) sowie frei definierbare eigene Emulatoren und **„Nur Wii“**-Schnellauswahl unter *Tools → Systeme & Emulatoren*.
+- **Path Checker (streng nur lesend):** Prüft Wii (`/wbfs/`), GameCube (`/games/`) und alle aktiven Emulator-Ordner auf korrekte Pfade, SAF-Duplikate (` (1)`) und unentpackte ROM-Archive – ohne jemals Dateien umzubenennen, zu verschieben oder neu zu erstellen.
 - **Konstante USB/SD-Schreibgeschwindigkeit:** Mehrkern-Cluster-Dekodierung (`Dispatchers.Default`), entkoppelte Producer-Consumer-Pipeline mit Buffer-Pool (`Channel`) und 4–8 MiB gepuffertem SAF-I/O bzw. `FileChannel.transferTo`.
-- **Strikte Quellentrennung:** Klare Trennung zwischen **Internem Speicher** und **USB / SD-Karte** inklusive automatischer Erkennung des Ziel-Laufwerks via Android Storage Access Framework (SAF).
 
 ---
 
 ## Hauptfunktionen
 
-### 1. RVZ/WIA → WBFS & ISO direkt auf Android (ohne PC)
+### 1. Wii RVZ/WIA → WBFS & ISO direkt auf Android
 - **Direktes Streaming ohne Zwischen-ISO:** Wandelt `.rvz` und `.wia` in einem Durchgang sektor- und offsetgenau in `.wbfs` (inkl. 2/4/8-MiB-WBFS-Blöcken & optionalem Scrubbing von Leerblöcken und Update-Partitionen) oder in vollständige `.iso`-Abbilder um.
 - **Spezifikationsgetreue Wii-Partitionen:** Korrekte Behandlung von `0x20000`-Partitions-Alignment, 64-Sektor-Subgruppen (auch bei 128-KiB-Chunks und unvollständigen Abschluss-Clustern), RVZ-PRNG-Packing sowie Exception-Listen.
 - **Live-H2/H3-Verifikation:** Jeder rekonstruierte Wii-Cluster-Subgroup-Hash wird gegen die H3-Tabelle der Partition geprüft; nach dem Schreiben wird der erzeugte WBFS-Header samt `wlba_table`, Disc-Header (`0x000`), Partitionstabelle (`0x40000`) und Region-Header (`0x4E000`) validiert.
 
-### 2. Performance-Pipeline für USB/SD & SAF
+### 2. GameCube RVZ/WIA/GCM/CISO → Nintendont ISO
+- Erkennt GameCube-Images automatisch anhand des Disc-Headers (`0xC2339F3D`) in `.rvz`, `.wia`, `.gcm`, `.ciso` und `.iso`.
+- Schreibt automatisch Nintendont-kompatible unkomprimierte `.iso`-Dateien in `/games/<Titel> [<GAMEID>]/game.iso` (Disc 2 automatisch `disc2.iso`).
+
+### 3. Alle gängigen Wii-Emulatoren & Eigene Emulatoren
+| System | Emulator(en) | Unterstützte Endungen | Standard-Zielordner | `.zip`-Standard |
+| :--- | :--- | :--- | :--- | :---: |
+| **N64** | Not64 / Wii64 | `.z64`, `.n64`, `.v64` (Auto → Big-Endian `.z64`) | `/not64/roms/` (oder `/wii64/roms/`) | Entpacken (`.zip`/`.7z`/`.gz`) |
+| **SNES** | Snes9x GX | `.sfc`, `.smc` | `/snes9xgx/roms/` | Entpacken |
+| **NES** | FCE Ultra GX | `.nes`, `.fds` | `/fceugx/roms/` | Entpacken |
+| **GBA / GB / GBC** | VBA GX / mGBA | `.gba`, `.gb`, `.gbc` | `/vbagx/roms/` | Entpacken |
+| **Sega / Sega CD** | Genesis Plus GX | `.md`, `.gen`, `.smd`, `.sms`, `.gg`, `.sg`, `.cue`+`.bin` | `/genplus/roms/` | Entpacken |
+| **PlayStation 1** | WiiSX / WiiSXRX | `.cue`+`.bin`, `.iso`, `.img`, `.pbp` | `/wiisx/isos/` | Entpacken |
+| **PC Engine** | WiiEngine | `.pce` | `/roms/pce/` | Entpacken |
+| **Atari** | Wii2600 / Wii7800 / WiiXL | `.a26`, `.a78`, `.atr`, `.xex` | `/roms/atari/` | Entpacken |
+| **Arcade / Neo Geo** | RetroArch Wii / FBA | `.zip` | `/roms/arcade/` | Gepackt lassen |
+| **Eigene Emulatoren** | Frei definierbar | Beliebig (z. B. `.ws`, `.wsc`) | Frei konfigurierbar | Pro Emulator wählbar |
+
+### 4. Systeme, Emulatoren & Auto-Konvertieren (Erststart & Einstellungen)
+- **Auswahl beim Erststart (Onboarding):** Bereits beim ersten Öffnen wählst du per Chips oder Schnellwahl (**„Alle aktivieren“**, **„Nur Wii & GameCube“**, **„Nur Wii“**) aus, welche Systeme/Emulatoren du nutzt.
+- **Unterpunkt *Tools → Systeme & Emulatoren*:**
+  - Alle eingebauten Systeme lassen sich einzeln oder per **„Nur Wii“**-Button (deaktiviert sofort alle anderen Systeme & eigenen Emulatoren) umschalten – **nur aktivierte Systeme erscheinen als Filter-Chips in der Bibliothek**.
+  - Für jeden Emulator lassen sich der **Zielordner auf USB/SD** (inkl. Schnellauswahl `/not64/roms/` vs. `/wii64/roms/`) und das **automatische Archiv-Entpacken** individuell anpassen.
+  - Über **„Eigenen Emulator hinzufügen“** legst du beliebig viele weitere Emulatoren mit Name, Dateiendungen, Zielordner und Auto-Unzip-Option an.
+- **Schalter „Auto-Konvertieren / Formatieren“ (Einstellungen & Import/Transfer, Standard: AN):**
+  - **AN:** Automatische Konsolen-Erkennung, Konvertierung (Wii → `.wbfs` mit FAT32-Split, GC → `game.iso`, N64 `.v64`/`.n64` → `.z64`), Entpacken von `.zip`/`.7z`/`.gz` und Einsortierung in die Zielordner.
+  - **AUS:** Kopiert ausgewählte Dateien **1:1 unverändert** direkt auf das Ziel-Laufwerk ohne Konvertierung, Entpacken, Umbenennen oder Splitting.
+
+### 5. Performance-Pipeline für USB/SD & SAF
 - **CPU & I/O entkoppelt:** Parallele Dekompression, Hash-Berechnung und AES-Verschlüsselung auf mehreren CPU-Kernen (`Dispatchers.Default`) speisen eine begrenzte Ausgabewarteschlange (`Channel`) mit strikter Blockreihenfolge, während der Writer asynchron auf `Dispatchers.IO` schreibt.
-- **Große Puffer & Buffer-Reuse:** Konfigurierbare **1 / 2 / 4 / 8 MiB** Stream-I/O-Puffer (Standard: **4 MiB**), wiederverwendbare `ByteArray`-Pools sowie wiederverwendete `MessageDigest`- und `Cipher`-Instanzen vermeiden GC-Pausen und Durchsatzeinbrüche.
-- **Kein Mid-Loop-Flush & Zero-Copy-Kopieren:** Auf USB/SD wird erst einmalig beim Abschluss einer Datei geflusht/gesynct; reine Kopier-, Split- und Merge-Vorgänge nutzen nach Möglichkeit `FileChannel.transferTo`.
-- **Geglättete Fortschrittsanzeige:** Gedrosselte UI-Updates (~350 ms) mit gleitendem Durchschnitts-Durchsatz (MiB/s) und stabiler Restzeitschätzung (ETA).
+- **Große Puffer & Zero-Copy:** Konfigurierbare **1 / 2 / 4 / 8 MiB** Stream-I/O-Puffer (Standard: **4 MiB**), Buffer-Pools, kein Mid-Loop-`flush()` und `FileChannel.transferTo` für Kopier-, Split- und Merge-Vorgänge.
 
-### 3. Spielerkennung & Game-Library
-- **Robuste Disc- & Pfad-Erkennung:** Liest echte Nintendo-Header (`0x5D1C9EA3` Wii / `0xC2339F3D` GameCube) aus `.rvz`, `.wia`, `.wbfs`, `.iso`, `.ciso`, `.gcz` und `.nkit.iso` und nutzt bei unvollständigen Headern saubere Fallbacks aus Ordnernamen (`Titel [GAMEID]`), Dateinamen, Region-Code und Systemkontext.
-- **Split-Set-Erkennung & Diagnose:** Gruppiert mehrteilige Backups (`.wbfs`/`.wbf1`/`.wbf2`, `.iso.0`/`.iso.1`, `.part0.iso`) automatisch und meldet fehlende Teildateien sofort als Warnung.
-- **Übersichtliche Karten & Detailansicht:** Jede Spielkarte zeigt Titel, Game-ID, Region, Format (inkl. Kompression), Dateigröße, Split-Anzahl, Herkunft (`Intern` vs. `USB/SD`) und Prüfstatus (*Bereit*, *Geprüft*, *Prüfen*, *Defekt*). Die Detailansicht zeigt zusätzlich die automatische Zielpfad-Vorschau, virtuelle Disc-Größe, WBFS-Block-Map und alle Teildateien.
+### 6. Path Checker (nur lesend) & FAT32-Splitting
+- **Path Checker (read-only):** Scannt dein Ziel-Laufwerk (oder einzelne Spiele in der Detailansicht) ausschließlich lesend für **Wii** (`/wbfs/<Titel> [<ID>]/<ID>.wbfs`), **GameCube** (`/games/<Titel> [<ID>]/game.iso`) und **alle aktiven Emulatoren**. Es werden niemals Dateien umbenannt, verschoben oder neu angelegt.
+- **FAT32-Splitting & Scrubbing:** Wählbare Split-Grenzen (**4 GiB FAT32**, **2 GiB**, **1 GiB**, **Kein Split**, **Benutzerdefiniert in MiB**), Scrubbing leerer WBFS-Sektoren, optionales Entfernen der Wii-Update-Partition und WBFS-Blockgrößen (2 / 4 / 8 MiB).
 
-### 4. Automatische mq1-Ordnerstruktur & FAT32-Splitting
-- **Automatische Ablage nach mq1-Standard:**
-  - **Wii:** `<Ziel>/wbfs/Voller Titel [GAMEID]/GAMEID.wbfs` (bei Split: `.wbf1`, `.wbf2` …)
-  - **GameCube:** `<Ziel>/games/Voller Titel [GAMEID]/game.iso` (bzw. `disc2.iso`)
-- **Nur-lesende mq1-Pfadprüfung (*mq1-Pfade prüfen*):** Scannt das Ziel-Laufwerk lesend auf korrekte `/wbfs/`- und `/games/`-Struktur sowie SAF-Duplikate (` (1)`) und zeigt eine klare Übersicht – komplett ohne Dateien umzubenennen oder zu verändern.
-- **FAT32-kompatibles Splitting:** Wählbare Split-Grenzen (**4 GiB FAT32**, **2 GiB**, **1 GiB**, **Kein Split** oder **Benutzerdefiniert in MiB**), exakt an 32-KiB-Sektorgrenzen ausgerichtet.
-- **Scrubbing-Optionen:** Leere Blöcke auslassen (*Scrub Empty Sectors*), Wii-Update-Partition entfernen (*Remove Update Partition*) und WBFS-Blockgröße wählen (2 MiB / 4 MiB / 8 MiB).
-
-### 5. Homebrew Downloader (Open Shop Channel)
-- **Integrierter OSC-v3-Katalog:** Durchsuche und filtere Wii-Homebrew-Apps (*Utilities*, *Emulators*, *Games*, *Media*, *Demos*) direkt in der App.
-- **Direkte Installation nach `/apps/<slug>/`:** Entpackt `boot.dol`/`boot.elf`, `meta.xml` und `icon.png` direkt auf dein Ziel-Laufwerk – inkl. Mirror-Fallback, Einzeldatei-Fallback und Unterstützung für eigene ZIP-/DOL-URLs.
-
-### 6. WAD-Manager, Ocarina-Cheats & GameTDB-Cover
-- **WAD-Manager & Splitter:** Inspektion von `.wad`-Paketen (Title-ID, Typ, benötigtes IOS, Inhalte), FAT32-Chunk-Split (`.wad.0`, `.wad.1`), verlustfreies Zusammenfügen (Merge) und Entpacken in Einzelkomponenten.
-- **Ocarina / Gecko Cheat-Manager:** Importiert `.txt`/`.gct`, lädt Gecko-Cheats anhand der Game-ID online, kompiliert binäre `.gct`-Dateien und exportiert direkt nach `/codes/<GAMEID>.gct`.
-- **GameTDB-Cover:** Lädt 3D-Boxart, 2D-Cover und Disc-Artworks automatisch anhand von Game-ID & Region in den lokalen Offline-Cache.
-- **Bibliotheks-Werkzeuge:** Duplikat-Erkennung, nur-lesende Prüfung auf mq1-Ordner-/Dateipfade (*mq1-Pfade prüfen*) sowie Export als `games_list.txt` oder `games_list.csv`.
-
-### 7. Einstiegs-Guide, Queue & Live-Logs
-- **Kurzanleitung beim Erststart:** Ein 3-Schritte-Guide erklärt beim ersten Öffnen die Einrichtung des Ziel-Laufwerks, den Spiele-Import sowie Homebrew, Queue & Logs – und lässt sich unter **Tools → Kurzanleitung** jederzeit erneut öffnen.
-- **Queue & Logs:** Alle Konvertierungen, Transfers, Splits, Prüfungen und Downloads laufen asynchron mit Live-Fortschritt, Abbruch-Option (inkl. Aufräumen unvollständiger Dateien) und detaillierten Protokollen.
+### 7. Homebrew Downloader (Open Shop Channel), WAD & Cheats
+- **Open Shop Channel (OSC v3):** Homebrew-Apps (z. B. *USB Loader GX*, *Nintendont*, *Snes9x GX*, *Not64*) direkt in `/apps/<slug>/` installieren.
+- **WAD-Manager & Splitter:** Inspektion von `.wad`-Paketen, FAT32-Chunk-Split (`.wad.0`, `.wad.1`), Merge und Entpacken in Einzelkomponenten.
+- **Ocarina / Gecko Cheats & GameTDB-Cover:** `.txt`/`.gct`-Import, Online-Cheat-Abruf, `.gct`-Export nach `/codes/<GAMEID>.gct` sowie automatischer Offline-Cover-Cache von GameTDB.
 
 ---
 
-## Unterstützte Disc- & Archiv-Formate
+## Unterstützte Disc-, ROM- & Archiv-Formate
 
 | Format | Endung | Erkennung / Magic | Lesen | Konvertierung / Schreiben |
 | :--- | :--- | :--- | :---: | :---: |
-| **Dolphin RVZ** | `.rvz` | `RVZ\1` (`0x52565A01`) | Ja | **RVZ → WBFS & ISO (100 % Kotlin, Zstd/LZMA/LZMA2/Bzip2/Purge)** |
-| **Wiimm WIA** | `.wia` | `WIA\1` (`0x57494101`) | Ja | **WIA → WBFS & ISO (100 % Kotlin)** |
+| **Dolphin RVZ (Wii & GC)** | `.rvz` | `RVZ\1` (`0x52565A01`) | Ja | **Wii → WBFS/ISO & GC → Nintendont ISO (100 % Kotlin)** |
+| **Wiimm WIA (Wii & GC)** | `.wia` | `WIA\1` (`0x57494101`) | Ja | **Wii → WBFS/ISO & GC → Nintendont ISO (100 % Kotlin)** |
 | **WBFS (Single / Split)** | `.wbfs`, `.wbf1`… | `WBFS` (`0x57424653`) | Ja | **WBFS ↔ ISO, Split & Merge (reines Kotlin)** |
-| **Wii / GC Plain ISO** | `.iso`, `.iso.0`… | `0x5D1C9EA3` / `0xC2339F3D` | Ja | **ISO ↔ WBFS, ISO ↔ CISO, Split & Merge (reines Kotlin)** |
-| **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | **CISO → ISO & WBFS (reines Kotlin)** |
-| **GameCube GCZ** | `.gcz` | GCZ Deflate Magic | Ja | Header-Inspektion & Stream-Kopie |
-| **NKit ISO** | `.nkit.iso` | NKit Header Tag | Ja | Header-Inspektion & Stream-Kopie |
+| **Wii / GC Plain ISO & GCM** | `.iso`, `.gcm`, `.iso.0`… | `0x5D1C9EA3` / `0xC2339F3D` | Ja | **Wii ISO ↔ WBFS/CISO, GC GCM → game.iso** |
+| **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | **Wii → ISO/WBFS, GC → game.iso (reines Kotlin)** |
+| **Retro-ROMs & Archive** | `.z64`, `.v64`, `.n64`, `.sfc`, `.nes`, `.gba`, `.md`, `.cue`/`.bin`, `.pbp`, `.pce`, `.a26`, `.zip`, `.7z`, `.gz` u. v. m. | Endung, CUE/BIN-, PS1-, N64-Endian- & Archiv-Prüfung | Ja | **Auto-Entpacken (`.zip`/`.7z`/`.gz`), N64 → `.z64` & Zielordner-Transfer (oder 1:1 Kopie)** |
 | **Wii WAD Package** | `.wad` | WAD Header (`Is`, `ib`…) | Ja | **Inspektion, Split, Merge & Unpack (reines Kotlin)** |
 
 ---
 
-## Kurzanleitung
+## Konvertierungs-Tutorial (Schritt für Schritt)
 
-1. **Ziel-Laufwerk verbinden & auswählen:** USB-Stick oder SD-Karte (per OTG oder Kartenslot) anschließen und in **Wii Manager Mobile** einmalig als Ziel-Laufwerk auswählen.
-2. **Spiele importieren:** In der **Library** auf *Import* tippen, `.rvz`, `.wia`, `.iso` oder `.wbfs` auswählen – die App konvertiert Wii-Spiele automatisch ins FAT32-fähige `/wbfs/`-Layout (inkl. H2/H3-Check) und GameCube-Spiele nach `/games/`.
-3. **Homebrew installieren & Status prüfen:** Im Tab **Homebrew** Apps wie *USB Loader GX* oder *Nintendont* direkt nach `/apps/` laden und alle Vorgänge in **Queue** & **Logs** überwachen.
+Die ausführliche 4-Schritte-Anleitung erscheint beim Erststart und lässt sich jederzeit unter **Tools → Cover & Credits → Tutorial & Kurzanleitung öffnen** aufrufen:
+
+1. **Ziel-Laufwerk verbinden & auswählen:** USB-Stick oder SD-Karte anschließen und in **Wii Manager Mobile** einmalig als Ziel-Laufwerk wählen.
+2. **Systeme & Emulatoren festlegen:** Beim Erststart (oder unter **Tools → Systeme & Emulatoren**) die gewünschten Systeme aktivieren, bei Bedarf Zielordner/Auto-Unzip pro Emulator anpassen oder über **„Eigenen Emulator hinzufügen“** eigene Systeme anlegen.
+3. **Konvertieren & Übertragen:**
+   - **Wii (`.rvz`/`.wia`/`.iso`/`.ciso` → `.wbfs`):** In der **Library** auf *Import* tippen (oder gemountetes Spiel auswählen) → automatische Konvertierung inkl. FAT32-Splitting & H0/H1/H2/H3-Prüfung nach `/wbfs/<Titel> [<ID>]/<ID>.wbfs`.
+   - **GameCube (`.rvz`/`.wia`/`.gcm`/`.ciso` → `.iso`):** Gleicher Ablauf → automatische Umwandlung in unkomprimierte `/games/<Titel> [<ID>]/game.iso` (Disc 2: `disc2.iso`) für Nintendont.
+   - **Retro-ROMs & ZIPs:** ROM-Dateien oder `.zip`-Archive auswählen → automatische Zuordnung zum passenden Emulator-Ordner inkl. optionalem Entpacken.
+4. **Prüfen & Homebrew installieren:** Mit dem **Path Checker** (nur lesend) alle Pfade auf USB/SD prüfen, im Tab **Homebrew** Loader/Emulatoren nach `/apps/` laden und Fortschritt in **Queue** & **Logs** verfolgen.
 
 ---
 
@@ -123,7 +138,7 @@ Das Projekt verwendet Gradle mit Kotlin DSL (`build.gradle.kts`):
 git clone https://github.com/DeinBenutzer/WiiManager-mobile.git
 cd WiiManager-mobile
 
-# JVM-Engine-Tests ausführen (RVZ/WIA, LFG, H0/H1/H2/H3, WBFS, Parser)
+# JVM-Engine-Tests ausführen (RVZ/WIA, LFG, H0/H1/H2/H3, GC, Emulatoren, Path Checker)
 ./gradlew :app:testDebugUnitTest --tests "com.example.BinaryDiscEngineTest"
 
 # Debug-APK bauen
@@ -136,12 +151,11 @@ Die erzeugte APK liegt anschließend unter `app/build/outputs/apk/debug/app-debu
 
 ## Lizenz
 
-Dieses Projekt steht unter der **GNU General Public License v3.0 (GPL-3.0)**.
+Dieses Projekt ist ein eigenständiges Open-Source-Projekt unter der **GNU General Public License v3.0 (GPL-3.0)**.
 
 ```text
-Wii Manager Mobile - Wii & GameCube Backup Suite for Android
+Wii Manager Mobile - Wii, GameCube & Emulator Suite for Android
 Copyright (C) 2026 Wii Manager Mobile Contributors
-Based on TinyWii Backup Manager by mq1
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
@@ -161,9 +175,12 @@ Der vollständige Lizenztext befindet sich in [`LICENSE`](LICENSE) sowie unter [
 
 ---
 
-## Credits & Danksagung
+## Credits & Shoutouts
 
-- **mq1:** Für das ursprüngliche Desktop-Tool [TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager) und dessen WBFS-/Ordnerkonventionen.
-- **Dolphin Emulator Team & Wiimm (WIT):** Für die offenen Spezifikationen zu RVZ, WIA, WBFS, CISO, WAD und Wii-Partitions-Hashbäumen.
+**Wii Manager Mobile** ist ein eigenständiges Open-Source-Projekt (GPL-3.0). Besonderer Dank und Shoutouts gehen an:
+
+- **Dolphin-Team ([dolphin-emu.org](https://dolphin-emu.org/)):** Für die offenen Spezifikationen und Entwicklungsarbeit zu RVZ, WIA, GCZ, LFG-PRNG sowie Wii- und GameCube-Disc-Formaten.
+- **TinyWiiBackupManager / mq1 ([github.com/mq1/TinyWiiBackupManager](https://github.com/mq1/TinyWiiBackupManager)):** Für die Inspiration und die bewährten USB-Loader-GX- und Nintendont-Ordnerkonventionen.
+- **Wiimm (WIT):** Für offene Dokumentation rund um WBFS, CISO, WAD und Wii-Partitions-Hashbäume.
 - **Open Shop Channel (OSC):** Für den freien Wii-Homebrew-Katalog (API v3).
 - **GameTDB:** Für die Spiele-Cover- und Disc-Artwork-Datenbank.

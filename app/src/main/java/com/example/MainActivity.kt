@@ -288,7 +288,7 @@ fun TinyWiiApp(
                             onRescan = { viewModel.rescanLibrary() },
                             onSourceTabChange = { viewModel.setSourceTab(it) },
                             onSearchChange = { viewModel.setSearchQuery(it) },
-                            onFilterChange = { viewModel.setSystemFilter(it) },
+                            onFilterChange = { viewModel.setActiveFilterKey(it) },
                             onSortChange = { viewModel.setSortOrder(it) },
                             onCardClick = { viewModel.openDetail(it) },
                             onToggleSelect = { viewModel.toggleSelection(it) },
@@ -360,6 +360,30 @@ fun TinyWiiApp(
                             onUpdateTransferDefaults = { convertWbfs, verifyAfter ->
                                 viewModel.updateTransferDefaults(convertWbfs, verifyAfter)
                             },
+                            onUpdateAutoConvertAndFormat = { enabled ->
+                                viewModel.updateAutoConvertAndFormat(enabled)
+                            },
+                            onToggleSystemEnabled = { system, enabled ->
+                                viewModel.toggleSystemEnabled(system, enabled)
+                            },
+                            onUpdateEnabledSystems = { enabledSet ->
+                                viewModel.updateEnabledSystems(enabledSet)
+                            },
+                            onSelectOnlyWii = {
+                                viewModel.selectOnlyWii()
+                            },
+                            onUpdateEmulatorOverride = { system, targetPath, autoExtract ->
+                                viewModel.updateEmulatorOverride(system, targetPath, autoExtract)
+                            },
+                            onUpsertCustomEmulator = { config ->
+                                viewModel.upsertCustomEmulator(config)
+                            },
+                            onToggleCustomEmulatorEnabled = { id, enabled ->
+                                viewModel.toggleCustomEmulatorEnabled(id, enabled)
+                            },
+                            onDeleteCustomEmulator = { id ->
+                                viewModel.deleteCustomEmulator(id)
+                            },
                             onExportGameList = { asCsv -> viewModel.exportGameListToTarget(asCsv) },
                             onCheckMq1Paths = { viewModel.checkTargetDriveMq1Paths() },
                             onPickWadFile = { pickWadLauncher.launch(arrayOf("*/*")) },
@@ -393,6 +417,16 @@ fun TinyWiiApp(
     if (showOnboardingGuide) {
         OnboardingGuideDialog(
             targetDriveName = uiState.settings.targetDriveName,
+            enabledSystems = uiState.settings.enabledSystems,
+            onToggleSystemEnabled = { system, enabled ->
+                viewModel.toggleSystemEnabled(system, enabled)
+            },
+            onUpdateEnabledSystems = { enabledSet ->
+                viewModel.updateEnabledSystems(enabledSet)
+            },
+            onSelectOnlyWii = {
+                viewModel.selectOnlyWii()
+            },
             onPickTargetDriveNow = {
                 viewModel.dismissOnboardingGuide()
                 targetDriveLauncher.launch(null)
@@ -433,7 +467,7 @@ fun TinyWiiApp(
                 pendingCustomDestCallback = cb
                 customDestLauncher.launch(null)
             },
-            onConfirmTransfer = { destUri, destName, convertWbfs, scrubEmpty, scrubUpdate, shift, splitPreset, mb, customFolder, customFile ->
+            onConfirmTransfer = { destUri, destName, convertWbfs, scrubEmpty, scrubUpdate, shift, splitPreset, mb, customFolder, customFile, extractRetroZip, autoConvertAndFormat ->
                 viewModel.confirmImportOrTransfer(
                     backups = dialog.backups,
                     destRootUri = destUri,
@@ -445,7 +479,9 @@ fun TinyWiiApp(
                     splitPreset = splitPreset,
                     customSplitMb = mb,
                     customFolderName = customFolder,
-                    customFileBaseName = customFile
+                    customFileBaseName = customFile,
+                    extractRetroZip = extractRetroZip,
+                    autoConvertAndFormat = autoConvertAndFormat
                 )
             }
         )

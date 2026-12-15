@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.AppSettings
+import com.example.model.ConsoleSystem
+import com.example.model.CustomEmulatorConfig
 import com.example.model.GameBackup
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
@@ -33,6 +35,7 @@ import com.example.model.WadFileInfo
 import com.example.ui.screens.tools.ToolsCheatsSection
 import com.example.ui.screens.tools.ToolsCoversCreditsSection
 import com.example.ui.screens.tools.ToolsSectionFilter
+import com.example.ui.screens.tools.ToolsSystemsEmulatorsSection
 import com.example.ui.screens.tools.ToolsTransferSection
 import com.example.ui.screens.tools.ToolsWadSection
 import com.example.viewmodel.ToolsUiState
@@ -54,6 +57,14 @@ fun ToolsSettingsScreen(
     onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
     onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
+    onUpdateAutoConvertAndFormat: (Boolean) -> Unit,
+    onToggleSystemEnabled: (ConsoleSystem, Boolean) -> Unit,
+    onUpdateEnabledSystems: (Set<String>) -> Unit,
+    onSelectOnlyWii: () -> Unit,
+    onUpdateEmulatorOverride: (ConsoleSystem, String, Boolean) -> Unit,
+    onUpsertCustomEmulator: (CustomEmulatorConfig) -> Unit,
+    onToggleCustomEmulatorEnabled: (String, Boolean) -> Unit,
+    onDeleteCustomEmulator: (String) -> Unit,
     onExportGameList: (asCsv: Boolean) -> Unit,
     onCheckMq1Paths: () -> Unit,
     onPickWadFile: () -> Unit,
@@ -92,6 +103,19 @@ fun ToolsSettingsScreen(
             }
         }
 
+        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.SYSTEMS) {
+            ToolsSystemsEmulatorsSection(
+                settings = settings,
+                onToggleSystemEnabled = onToggleSystemEnabled,
+                onUpdateEnabledSystems = onUpdateEnabledSystems,
+                onSelectOnlyWii = onSelectOnlyWii,
+                onUpdateEmulatorOverride = onUpdateEmulatorOverride,
+                onUpsertCustomEmulator = onUpsertCustomEmulator,
+                onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
+                onDeleteCustomEmulator = onDeleteCustomEmulator
+            )
+        }
+
         if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.TRANSFER) {
             ToolsTransferSection(
                 settings = settings,
@@ -106,6 +130,7 @@ fun ToolsSettingsScreen(
                 onUpdateSplitPreset = onUpdateSplitPreset,
                 onUpdateConversionOptions = onUpdateConversionOptions,
                 onUpdateTransferDefaults = onUpdateTransferDefaults,
+                onUpdateAutoConvertAndFormat = onUpdateAutoConvertAndFormat,
                 onExportGameList = onExportGameList,
                 onCheckMq1Paths = onCheckMq1Paths
             )

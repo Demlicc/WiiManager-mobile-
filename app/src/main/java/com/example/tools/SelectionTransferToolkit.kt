@@ -21,7 +21,8 @@ data class Mq1PathCheckIssue(
     val system: ConsoleSystem,
     val currentPath: String,
     val expectedPath: String,
-    val reason: String
+    val reason: String,
+    val systemLabel: String = system.label
 )
 
 data class Mq1PathCheckReport(
@@ -47,14 +48,60 @@ object SelectionTransferToolkit {
         targetDriveName: String,
         convertWiiIsoToWbfs: Boolean,
         customFolderName: String? = null,
-        customFileBaseName: String? = null
+        customFileBaseName: String? = null,
+        settings: AppSettings = AppSettings(),
+        extractRetroZip: Boolean? = null,
+        autoConvertAndFormat: Boolean = settings.autoConvertAndFormat
     ): String {
+        val cleanRoot = targetDriveName.trim().trimEnd('/')
+
+        if (!autoConvertAndFormat) {
+            return "$cleanRoot/${backup.primaryFileName} (1:1 unverändert)"
+        }
+
+        if (backup.system.isRetroEmulator) {
+            val emuSegments = EmulatorRomSupport.resolveTargetSubdir(
+                system = backup.system,
+                settings = settings,
+                treeDocId = null,
+                targetRootName = cleanRoot,
+                customEmulatorId = backup.customEmulatorId
+            )
+            val prefix = if (emuSegments.isEmpty()) cleanRoot else "$cleanRoot/${emuSegments.joinToString("/")}"
+            val willExtract = extractRetroZip ?: EmulatorRomSupport.shouldExtractZip(backup, settings)
+            return if (willExtract && backup.format == DiscFormat.ZIP_ROM) {
+                val innerExtRaw = backup.compressionLabel
+                    ?.substringAfter("→ ", "")
+                    ?.substringBefore(" ")
+                    ?.trim()
+                    ?.takeIf { it.startsWith(".") }
+                val innerExt = if (backup.system == ConsoleSystem.N64 &&
+                    (innerExtRaw.equals(".v64", ignoreCase = true) || innerExtRaw.equals(".n64", ignoreCase = true))
+                ) {
+                    ".z64"
+                } else {
+                    innerExtRaw
+                }
+                val base = backup.primaryFileName
+                    .removeSuffix(".gz")
+                    .removeSuffix(".GZ")
+                    .substringBeforeLast('.')
+                if (innerExt != null) "$prefix/$base$innerExt" else "$prefix/ (entpackt)"
+            } else {
+                val outName = if (backup.system == ConsoleSystem.N64) {
+                    EmulatorRomSupport.resolveN64TargetFileName(backup.primaryFileName, autoConvertN64ToZ64 = true)
+                } else {
+                    backup.primaryFileName
+                }
+                "$prefix/$outName"
+            }
+        }
+
         val folder = Mq1Naming.sanitizeName(customFolderName ?: "")
             .ifBlank { Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId) }
         val fileBase = Mq1Naming.sanitizeName(customFileBaseName ?: "")
             .ifBlank { Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle) }
 
-        val cleanRoot = targetDriveName.trim().trimEnd('/')
         return if (backup.system == ConsoleSystem.GAMECUBE) {
             val gcName = if (!customFileBaseName.isNullOrBlank()) {
                 fileBase
@@ -63,11 +110,8 @@ object SelectionTransferToolkit {
             } else {
                 "disc${backup.discNumber + 1}"
             }
-            val ext = if (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) {
-                "iso"
-            } else {
-                backup.format.extension.ifBlank { "iso" }
-            }
+            // GameCube RVZ, WIA, GCM, CISO and ISO are all written as uncompressed .iso for Nintendont
+            val ext = "iso"
             val prefix = if (cleanRoot.equals("games", ignoreCase = true)) cleanRoot else "$cleanRoot/games"
             "$prefix/$folder/$gcName.$ext"
         } else {
@@ -83,15 +127,21 @@ object SelectionTransferToolkit {
     }
 
     /**
-     * Strictly READ-ONLY check of a single backup against the mq1 / USB Loader GX / Nintendont layout:
+     * Strictly READ-ONLY Path Checker for Wii, GameCube, and active Wii/Custom Emulators:
      * - Wii: `/wbfs/<Titel> [<GAMEID>]/<GAMEID>.wbfs` (plus `.wbf1`, `.wbf2` if split) or `<GAMEID>.iso`
      * - GameCube: `/games/<Titel> [<GAMEID>]/game.iso` (or `disc2.iso` for disc 2+)
+     * - Active Emulators: configured target folder (e.g. `/not64/roms/`, `/snes9xgx/roms/`, custom folders)
      * Never modifies, renames, moves, or creates any files or directories.
      */
     fun checkBackupMq1Path(
         backup: GameBackup,
-        rootFolderName: String? = null
+        rootFolderName: String? = null,
+        settings: AppSettings = AppSettings()
     ): Mq1PathCheckIssue? {
+        if (backup.system.isRetroEmulator) {
+            return checkRetroEmulatorPathReadOnly(backup, rootFolderName, settings)
+        }
+
         val isGc = backup.system == ConsoleSystem.GAMECUBE
         val expectedBaseDir = if (isGc) "games" else "wbfs"
         val expectedFolder = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
@@ -196,39 +246,132 @@ object SelectionTransferToolkit {
             system = backup.system,
             currentPath = currentPath,
             expectedPath = expectedPath,
-            reason = reasons.joinToString(" • ")
+            reason = reasons.joinToString(" • "),
+            systemLabel = backup.systemDisplayLabel
         )
+    }
+
+    private fun checkRetroEmulatorPathReadOnly(
+        backup: GameBackup,
+        rootFolderName: String?,
+        settings: AppSettings
+    ): Mq1PathCheckIssue? {
+        val expectedSegments = EmulatorRomSupport.defaultTargetSegments(
+            system = backup.system,
+            settings = settings,
+            customEmulatorId = backup.customEmulatorId
+        )
+        val expectedDir = "/${expectedSegments.joinToString("/")}"
+        val primaryName = backup.primaryFileName
+        val expectedPath = "$expectedDir/$primaryName"
+
+        val relSegments = backup.relativeFolderLabel
+            .trim()
+            .trim('/')
+            .split('/', '\\')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val rootSegments = rootFolderName.orEmpty()
+            .trim()
+            .trim('/')
+            .split('/', '\\')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val combinedSegments = rootSegments + relSegments
+
+        val currentFolderPath = if (relSegments.isEmpty()) "/" else "/${relSegments.joinToString("/")}"
+        val currentPath = if (currentFolderPath == "/") "/$primaryName" else "$currentFolderPath/$primaryName"
+
+        val reasons = mutableListOf<String>()
+
+        // Check whether relative path (or root+relative path) contains the expected emulator folder sequence
+        val matchesExpectedFolder = containsSegmentSequence(relSegments, expectedSegments) ||
+            containsSegmentSequence(combinedSegments, expectedSegments)
+        if (!matchesExpectedFolder) {
+            reasons.add("Nicht im konfigurierten Emulator-Ordner $expectedDir/")
+        }
+
+        if (relSegments.any { SAF_DUPLICATE_SUFFIX_REGEX.containsMatchIn(it) }) {
+            reasons.add("Ordnername enthält SAF-Duplikat-Zusatz „(1)“")
+        }
+
+        val partsToCheck = if (backup.parts.isNotEmpty()) backup.parts else emptyList()
+        val safDupPart = partsToCheck.firstOrNull { SAF_DUPLICATE_SUFFIX_REGEX.containsMatchIn(it.fileName) }
+        if (safDupPart != null) {
+            reasons.add("Dateiname „${safDupPart.fileName}“ enthält SAF-Duplikat-Zusatz „(1)“")
+        }
+
+        if (backup.format == DiscFormat.ZIP_ROM && EmulatorRomSupport.shouldExtractZip(backup, settings)) {
+            reasons.add("ZIP-Archiv noch nicht entpackt (Auto-Unzip für ${backup.systemDisplayLabel} aktiv)")
+        }
+
+        if (reasons.isEmpty()) return null
+
+        return Mq1PathCheckIssue(
+            title = backup.displayTitle,
+            gameId = backup.gameId,
+            system = backup.system,
+            currentPath = currentPath,
+            expectedPath = expectedPath,
+            reason = reasons.joinToString(" • "),
+            systemLabel = backup.systemDisplayLabel
+        )
+    }
+
+    private fun containsSegmentSequence(haystack: List<String>, needle: List<String>): Boolean {
+        if (needle.isEmpty()) return true
+        if (haystack.size < needle.size) return false
+        for (start in 0..(haystack.size - needle.size)) {
+            val match = needle.indices.all { offset ->
+                haystack[start + offset].equals(needle[offset], ignoreCase = true)
+            }
+            if (match) return true
+        }
+        return false
     }
 
     fun checkBackupsMq1Paths(
         backups: List<GameBackup>,
         targetLabel: String,
-        rootFolderName: String? = null
+        rootFolderName: String? = null,
+        settings: AppSettings = AppSettings()
     ): Mq1PathCheckReport {
-        val issues = backups.mapNotNull { backup ->
+        val auditedBackups = backups.filter { backup ->
+            (backup.system.isNintendoDisc || backup.system.isRetroEmulator) &&
+                settings.isBackupSystemEnabled(backup)
+        }
+        val issues = auditedBackups.mapNotNull { backup ->
             checkBackupMq1Path(
                 backup = backup,
-                rootFolderName = rootFolderName ?: backup.mountDisplayName
+                rootFolderName = rootFolderName ?: backup.mountDisplayName,
+                settings = settings
             )
         }
         return Mq1PathCheckReport(
             targetLabel = targetLabel,
-            totalChecked = backups.size,
-            validCount = (backups.size - issues.size).coerceAtLeast(0),
+            totalChecked = auditedBackups.size,
+            validCount = (auditedBackups.size - issues.size).coerceAtLeast(0),
             issues = issues
         )
     }
 
     fun summarizeStandardDefaults(settings: AppSettings): String {
         val drive = settings.targetDriveName ?: "Zielordner wählen"
+        if (!settings.autoConvertAndFormat) {
+            return "Ziel: $drive • Auto-Konvertieren: AUS (1:1 unverändert kopieren)"
+        }
         val split = settings.defaultSplitPreset.label.substringBefore(" (")
         val sectorMiB = 1 shl (settings.wbfsSectorShift - 20)
+        val n64Dir = EmulatorRomSupport.effectiveTargetPathDisplay(ConsoleSystem.N64, settings)
         val scrubDesc = buildList {
-            if (settings.defaultConvertWiiIsoToWbfs) add("Wii ISO → WBFS")
-            if (settings.scrubEmptyBlocksOnWbfs) add("Leersektoren scrubben")
-            if (settings.scrubUpdatePartitions) add("Update-Partition entfernen")
-        }.joinToString(", ").ifBlank { "Direktkopie" }
-        return "Ziel: $drive • $scrubDesc • Split: $split • ${sectorMiB} MiB Blöcke"
+            if (settings.defaultConvertWiiIsoToWbfs) add("Wii → WBFS")
+            add("GC → game.iso")
+            add("N64 → .z64")
+            if (settings.autoExtractRetroZipOnTransfer) add("Archive entpacken")
+            if (settings.scrubEmptyBlocksOnWbfs) add("Scrub")
+            if (settings.scrubUpdatePartitions) add("ohne Update")
+        }.joinToString(", ")
+        return "Ziel: $drive • Auto: AN ($scrubDesc) • Split: $split • ${sectorMiB} MiB • N64: $n64Dir"
     }
 
     /**

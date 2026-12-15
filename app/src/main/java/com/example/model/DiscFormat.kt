@@ -7,22 +7,40 @@ enum class DiscFormat(
     val requiresNativeBridgeForTranscode: Boolean
 ) {
     ISO("ISO (Raw Disc)", "iso", true, false),
+    GCM("GCM (GameCube)", "gcm", true, false),
     WBFS("WBFS", "wbfs", true, false),
     CISO("CISO", "ciso", true, false),
     GCZ("GCZ (Dolphin)", "gcz", false, true),
     WIA("WIA (Wiimm)", "wia", true, false),
     RVZ("RVZ (Dolphin)", "rvz", true, false),
     NKIT("NKit ISO", "iso", false, true),
+    ROM("Retro ROM", "rom", false, false),
+    ZIP_ROM("ROM-Archiv (ZIP/7z/GZ)", "zip", false, false),
+    CUE_BIN("CUE/BIN Disc", "cue", false, false),
+    PBP("PS1 EBOOT (PBP)", "pbp", false, false),
+    IMG("Disc Image (IMG)", "img", false, false),
     UNKNOWN("Unknown", "", false, false);
 
     companion object {
         fun fromExtension(ext: String): DiscFormat = when (ext.lowercase()) {
             "iso" -> ISO
+            "gcm" -> GCM
             "wbfs" -> WBFS
             "ciso" -> CISO
             "gcz" -> GCZ
             "wia" -> WIA
             "rvz" -> RVZ
+            "zip", "7z", "gz" -> ZIP_ROM
+            "cue", "bin" -> CUE_BIN
+            "pbp" -> PBP
+            "img" -> IMG
+            "z64", "n64", "v64",
+            "sfc", "smc",
+            "nes", "fds",
+            "gba", "gb", "gbc",
+            "md", "gen", "smd", "sms", "gg", "sg",
+            "pce",
+            "a26", "a78", "atr", "xex" -> ROM
             else -> UNKNOWN
         }
     }
@@ -31,7 +49,48 @@ enum class DiscFormat(
 enum class ConsoleSystem(val label: String) {
     WII("Wii"),
     GAMECUBE("GameCube"),
-    UNKNOWN("Disc")
+    N64("N64"),
+    SNES("SNES"),
+    NES("NES"),
+    GBA_GB("GBA / GB"),
+    SEGA("Sega"),
+    PS1("PS1"),
+    PCE("PC Engine"),
+    ATARI("Atari"),
+    ARCADE("Arcade"),
+    CUSTOM_EMU("Emulator"),
+    UNKNOWN("Disc");
+
+    val isNintendoDisc: Boolean
+        get() = this == WII || this == GAMECUBE
+
+    val isRetroEmulator: Boolean
+        get() = this == N64 ||
+            this == SNES ||
+            this == NES ||
+            this == GBA_GB ||
+            this == SEGA ||
+            this == PS1 ||
+            this == PCE ||
+            this == ATARI ||
+            this == ARCADE ||
+            this == CUSTOM_EMU
+
+    companion object {
+        val BUILT_IN_SELECTABLE: List<ConsoleSystem> = listOf(
+            WII,
+            GAMECUBE,
+            N64,
+            SNES,
+            NES,
+            GBA_GB,
+            SEGA,
+            PS1,
+            PCE,
+            ATARI,
+            ARCADE
+        )
+    }
 }
 
 enum class DiscRegion(val code: Char, val label: String, val shortCode: String) {

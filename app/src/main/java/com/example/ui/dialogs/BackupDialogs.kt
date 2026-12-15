@@ -73,6 +73,7 @@ import com.example.model.Mq1Naming
 import com.example.model.SplitPreset
 import com.example.model.VerificationState
 import com.example.tools.Mq1PathCheckReport
+import com.example.tools.SelectionTransferToolkit
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.VerificationStatusBadge
 import com.example.ui.theme.StatusSuccess
@@ -155,7 +156,11 @@ fun BackupDetailBottomSheet(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${backup.gameId} • ${backup.system.label} • ${backup.region.label}",
+                        text = if (backup.system.isRetroEmulator) {
+                            "${backup.systemDisplayLabel} • ${backup.format.displayName}"
+                        } else {
+                            "${backup.gameId} • ${backup.systemDisplayLabel} • ${backup.region.label}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -232,27 +237,45 @@ fun BackupDetailBottomSheet(
 
             HorizontalDivider()
 
-            val targetPreviewPath = remember(backup, settings.targetDriveUri, settings.targetDriveName, settings.defaultConvertWiiIsoToWbfs) {
+            val targetPreviewPath = remember(
+                backup,
+                settings.targetDriveUri,
+                settings.targetDriveName,
+                settings.defaultConvertWiiIsoToWbfs,
+                settings.useWii64Folder,
+                settings.autoExtractRetroZipOnTransfer,
+                settings.emulatorOverrides,
+                settings.customEmulators
+            ) {
                 val targetName = settings.targetDriveName ?: "Ziel-Laufwerk"
-                val targetTreeDocId = settings.targetDriveUri?.let {
-                    runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(it)) }.getOrNull()
-                }
-                val isGc = backup.system == ConsoleSystem.GAMECUBE
-                val subDir = SafTreeHelper.resolveGameBaseSubdir(targetTreeDocId, targetName, isGc)
-                val subPrefix = if (subDir.isEmpty()) "" else "${subDir.joinToString("/")}/"
-                val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
-                val targetExt = when {
-                    isGc -> "iso"
-                    backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA -> "wbfs"
-                    backup.format == DiscFormat.ISO && settings.defaultConvertWiiIsoToWbfs -> "wbfs"
-                    else -> backup.format.extension.ifBlank { "wbfs" }
-                }
-                val fileBase = if (isGc) {
-                    if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+                if (backup.system.isRetroEmulator) {
+                    SelectionTransferToolkit.buildMq1TargetPathPreview(
+                        backup = backup,
+                        targetDriveName = targetName,
+                        convertWiiIsoToWbfs = settings.defaultConvertWiiIsoToWbfs,
+                        settings = settings
+                    )
                 } else {
-                    Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+                    val targetTreeDocId = settings.targetDriveUri?.let {
+                        runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(it)) }.getOrNull()
+                    }
+                    val isGc = backup.system == ConsoleSystem.GAMECUBE
+                    val subDir = SafTreeHelper.resolveGameBaseSubdir(targetTreeDocId, targetName, isGc)
+                    val subPrefix = if (subDir.isEmpty()) "" else "${subDir.joinToString("/")}/"
+                    val folderName = Mq1Naming.formatGameFolderName(backup.displayTitle, backup.gameId)
+                    val targetExt = when {
+                        isGc -> "iso"
+                        backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA -> "wbfs"
+                        backup.format == DiscFormat.ISO && settings.defaultConvertWiiIsoToWbfs -> "wbfs"
+                        else -> backup.format.extension.ifBlank { "wbfs" }
+                    }
+                    val fileBase = if (isGc) {
+                        if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
+                    } else {
+                        Mq1Naming.formatGameFileBaseName(backup.gameId, backup.displayTitle)
+                    }
+                    "$targetName/$subPrefix$folderName/$fileBase.$targetExt"
                 }
-                "$targetName/$subPrefix$folderName/$fileBase.$targetExt"
             }
 
             DetailMetricRow("Format", backup.format.displayName + (backup.compressionLabel?.let { " ($it)" } ?: ""))
@@ -303,30 +326,32 @@ fun BackupDetailBottomSheet(
                     Spacer(Modifier.padding(4.dp))
                     Text("Transfer to USB/SD")
                 }
-                Button(
-                    onClick = onOpenConvert,
-                    modifier = Modifier.testTag("detail_convert_button")
-                ) {
-                    Icon(Icons.Filled.BuildCircle, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Create")
-                }
-                OutlinedButton(
-                    onClick = onOpenSplit,
-                    modifier = Modifier.testTag("detail_split_button")
-                ) {
-                    Icon(Icons.Filled.ContentCut, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Split")
-                }
-                if (backup.isSplit) {
-                    OutlinedButton(
-                        onClick = onOpenMerge,
-                        modifier = Modifier.testTag("detail_merge_button")
+                if (!backup.system.isRetroEmulator) {
+                    Button(
+                        onClick = onOpenConvert,
+                        modifier = Modifier.testTag("detail_convert_button")
                     ) {
-                        Icon(Icons.Filled.CallMerge, contentDescription = null)
+                        Icon(Icons.Filled.BuildCircle, contentDescription = null)
                         Spacer(Modifier.padding(4.dp))
-                        Text("Merge")
+                        Text("Create")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSplit,
+                        modifier = Modifier.testTag("detail_split_button")
+                    ) {
+                        Icon(Icons.Filled.ContentCut, contentDescription = null)
+                        Spacer(Modifier.padding(4.dp))
+                        Text("Split")
+                    }
+                    if (backup.isSplit) {
+                        OutlinedButton(
+                            onClick = onOpenMerge,
+                            modifier = Modifier.testTag("detail_merge_button")
+                        ) {
+                            Icon(Icons.Filled.CallMerge, contentDescription = null)
+                            Spacer(Modifier.padding(4.dp))
+                            Text("Merge")
+                        }
                     }
                 }
                 OutlinedButton(
@@ -337,16 +362,18 @@ fun BackupDetailBottomSheet(
                     Spacer(Modifier.padding(4.dp))
                     Text("Verify CRC32/SHA1")
                 }
-                OutlinedButton(onClick = onVerifyHeader) {
-                    Text("Quick Header Check")
-                }
-                OutlinedButton(
-                    onClick = onOpenCheats,
-                    modifier = Modifier.testTag("detail_cheats_button")
-                ) {
-                    Icon(Icons.Filled.Code, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Cheats (.gct)")
+                if (!backup.system.isRetroEmulator) {
+                    OutlinedButton(onClick = onVerifyHeader) {
+                        Text("Quick Header Check")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenCheats,
+                        modifier = Modifier.testTag("detail_cheats_button")
+                    ) {
+                        Icon(Icons.Filled.Code, contentDescription = null)
+                        Spacer(Modifier.padding(4.dp))
+                        Text("Cheats (.gct)")
+                    }
                 }
                 OutlinedButton(
                     onClick = onCheckMq1Path,
@@ -354,7 +381,7 @@ fun BackupDetailBottomSheet(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
-                    Text("mq1-Pfad prüfen")
+                    Text("Path Checker")
                 }
                 OutlinedButton(
                     onClick = onRequestDelete,
@@ -415,6 +442,9 @@ fun ConvertBackupDialog(
                     add(DiscFormat.CISO)
                     add(DiscFormat.RVZ)
                 }
+                DiscFormat.GCM -> {
+                    add(DiscFormat.ISO)
+                }
                 DiscFormat.WBFS -> {
                     add(DiscFormat.ISO)
                 }
@@ -429,7 +459,7 @@ fun ConvertBackupDialog(
                 DiscFormat.GCZ, DiscFormat.NKIT -> {
                     add(DiscFormat.ISO)
                 }
-                DiscFormat.UNKNOWN -> add(DiscFormat.ISO)
+                else -> add(DiscFormat.ISO)
             }
         }
     }
@@ -450,6 +480,7 @@ fun ConvertBackupDialog(
 
     val isSupportedPureKotlin = when {
         backup.format == DiscFormat.ISO && (selectedFormat == DiscFormat.WBFS || selectedFormat == DiscFormat.CISO) -> true
+        backup.format == DiscFormat.GCM && selectedFormat == DiscFormat.ISO -> true
         backup.format == DiscFormat.WBFS && selectedFormat == DiscFormat.ISO -> true
         backup.format == DiscFormat.CISO && (selectedFormat == DiscFormat.ISO || selectedFormat == DiscFormat.WBFS) -> true
         (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) &&
@@ -807,7 +838,7 @@ fun Mq1PathCheckDialog(
                         else -> StatusWarning
                     }
                 )
-                Text("mq1-Pfadprüfung")
+                Text("Path Checker")
             }
         },
         text = {
@@ -863,7 +894,7 @@ fun Mq1PathCheckDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Auf dem geprüften Laufwerk wurden keine Wii- oder GameCube-Spiele unter /wbfs/ oder /games/ gefunden.",
+                                text = "Auf dem geprüften Laufwerk wurden keine Dateien für aktive Systeme (Wii, GameCube oder Emulatoren) gefunden.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(12.dp)
@@ -878,7 +909,7 @@ fun Mq1PathCheckDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Alle ${report.validCount} geprüften Spiele entsprechen exakt der mq1-/USB-Loader-GX-Struktur (/wbfs/<Titel> [<ID>]/<ID>.wbfs bzw. /games/<Titel> [<ID>]/game.iso).",
+                                text = "Alle ${report.validCount} geprüften Dateien liegen exakt in der erwarteten Ordnerstruktur (Wii /wbfs/, GameCube /games/ sowie konfigurierte Emulator-Ordner).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StatusSuccess,
                                 modifier = Modifier.padding(12.dp)
@@ -889,7 +920,7 @@ fun Mq1PathCheckDialog(
                     else -> {
                         HorizontalDivider()
                         Text(
-                            text = "Fehlerhafte Pfade / Dateinamen (${report.issues.size})",
+                            text = "Abweichende Pfade / Dateinamen (${report.issues.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = StatusWarning
                         )
@@ -904,7 +935,7 @@ fun Mq1PathCheckDialog(
                                     modifier = Modifier.padding(10.dp)
                                 ) {
                                     Text(
-                                        text = "${issue.title} [${issue.gameId}] (${issue.system.label})",
+                                        text = "${issue.title} [${issue.gameId}] (${issue.systemLabel})",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -915,7 +946,7 @@ fun Mq1PathCheckDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "Soll (mq1): ${issue.expectedPath}",
+                                        text = "Soll: ${issue.expectedPath}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )

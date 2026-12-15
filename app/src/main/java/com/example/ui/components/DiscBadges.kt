@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VideogameAsset
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -83,11 +84,23 @@ fun SystemMonogramTile(
     system: ConsoleSystem,
     isSelected: Boolean,
     coverFilePath: String? = null,
+    systemDisplayLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val labelText = systemDisplayLabel?.takeIf { it.isNotBlank() } ?: system.label
     val accent = when (system) {
         ConsoleSystem.WII -> StatusWii
         ConsoleSystem.GAMECUBE -> StatusGameCube
+        ConsoleSystem.N64,
+        ConsoleSystem.SNES,
+        ConsoleSystem.NES,
+        ConsoleSystem.GBA_GB -> MaterialTheme.colorScheme.tertiary
+        ConsoleSystem.SEGA,
+        ConsoleSystem.PS1 -> MaterialTheme.colorScheme.secondary
+        ConsoleSystem.PCE,
+        ConsoleSystem.ATARI,
+        ConsoleSystem.ARCADE -> StatusWarning
+        ConsoleSystem.CUSTOM_EMU -> MaterialTheme.colorScheme.primary
         ConsoleSystem.UNKNOWN -> MaterialTheme.colorScheme.outline
     }
     val gradient = Brush.linearGradient(
@@ -108,13 +121,13 @@ fun SystemMonogramTile(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.Album,
-                contentDescription = system.label,
+                imageVector = if (system.isRetroEmulator) Icons.Outlined.VideogameAsset else Icons.Outlined.Album,
+                contentDescription = labelText,
                 tint = accent,
                 modifier = Modifier.size(22.dp)
             )
             Text(
-                text = gameId.take(6),
+                text = if (system.isRetroEmulator) labelText.take(6).uppercase() else gameId.take(6),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
@@ -204,7 +217,8 @@ fun GameBackupCard(
                 gameId = backup.gameId,
                 system = backup.system,
                 isSelected = isSelected,
-                coverFilePath = coverFilePath
+                coverFilePath = coverFilePath,
+                systemDisplayLabel = backup.systemDisplayLabel
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -235,7 +249,11 @@ fun GameBackupCard(
                     ?.let { "$originLabel/$it" }
                     ?: "$originLabel • ${backup.primaryFileName}"
                 Text(
-                    text = "${backup.gameId} • ${backup.region.shortCode} • $locationSnippet",
+                    text = if (backup.system.isRetroEmulator) {
+                        "${backup.systemDisplayLabel} • $locationSnippet"
+                    } else {
+                        "${backup.gameId} • ${backup.region.shortCode} • $locationSnippet"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -260,24 +278,29 @@ fun GameBackupCard(
                         }
                     )
                     MonoTagChip(
-                        text = backup.system.label.uppercase(),
-                        containerColor = if (backup.system == ConsoleSystem.WII) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
+                        text = backup.systemDisplayLabel.uppercase(),
+                        containerColor = when {
+                            backup.system == ConsoleSystem.WII -> MaterialTheme.colorScheme.primaryContainer
+                            backup.system.isRetroEmulator -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.secondaryContainer
                         },
-                        contentColor = if (backup.system == ConsoleSystem.WII) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
+                        contentColor = when {
+                            backup.system == ConsoleSystem.WII -> MaterialTheme.colorScheme.onPrimaryContainer
+                            backup.system.isRetroEmulator -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onSecondaryContainer
                         }
                     )
-                    val formatTag = backup.compressionLabel
-                        ?.substringAfter('(', "")
-                        ?.substringBefore(')')
-                        ?.takeIf { it.isNotBlank() && it.length <= 10 }
-                        ?.let { "${backup.format.name} • $it" }
-                        ?: backup.format.name
+                    val formatTag = when {
+                        backup.system.isRetroEmulator && !backup.compressionLabel.isNullOrBlank() -> {
+                            backup.compressionLabel.substringBefore(" (").take(16)
+                        }
+                        else -> backup.compressionLabel
+                            ?.substringAfter('(', "")
+                            ?.substringBefore(')')
+                            ?.takeIf { it.isNotBlank() && it.length <= 10 }
+                            ?.let { "${backup.format.name} • $it" }
+                            ?: backup.format.name
+                    }
                     MonoTagChip(
                         text = formatTag,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,

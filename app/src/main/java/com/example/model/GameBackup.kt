@@ -56,11 +56,15 @@ data class GameBackup(
     val lastModifiedMillis: Long = 0L,
     val issues: List<String> = emptyList(),
     val sourceType: StorageSourceType = StorageSourceType.INTERNAL,
-    val mountDisplayName: String = ""
+    val mountDisplayName: String = "",
+    val customEmulatorId: String? = null,
+    val customEmulatorName: String? = null
 ) {
     val isSplit: Boolean get() = parts.size > 1
     val primaryFileName: String get() = parts.firstOrNull()?.fileName ?: ""
     val discLabel: String get() = "Disc ${discNumber + 1}"
+    val systemDisplayLabel: String
+        get() = customEmulatorName?.takeIf { it.isNotBlank() } ?: system.label
 }
 
 enum class LibrarySortOrder(val label: String) {
@@ -76,6 +80,29 @@ enum class SystemFilter(val label: String) {
     ALL("All Systems"),
     WII("Wii"),
     GAMECUBE("GameCube"),
+    RETRO_EMULATORS("Emulatoren"),
     SPLIT_ONLY("Split Sets"),
     ISSUES_ONLY("Warnings")
+}
+
+/**
+ * Dynamic filter chip model for the Library filter bar.
+ * Keys:
+ * - "ALL"
+ * - Built-in ConsoleSystem.name (e.g. "WII", "GAMECUBE", "N64", "SNES", ...)
+ * - "CUSTOM:<id>" for enabled user-defined custom emulators
+ * - "SPLIT_ONLY", "ISSUES_ONLY"
+ */
+data class LibraryFilterOption(
+    val key: String,
+    val label: String
+) {
+    companion object {
+        const val KEY_ALL = "ALL"
+        const val KEY_SPLIT_ONLY = "SPLIT_ONLY"
+        const val KEY_ISSUES_ONLY = "ISSUES_ONLY"
+        const val CUSTOM_PREFIX = "CUSTOM:"
+
+        fun customKey(id: String): String = "$CUSTOM_PREFIX$id"
+    }
 }

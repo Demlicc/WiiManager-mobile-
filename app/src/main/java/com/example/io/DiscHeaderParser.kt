@@ -3,11 +3,13 @@ package com.example.io
 import android.content.Context
 import android.net.Uri
 import com.example.model.ConsoleSystem
+import com.example.model.CustomEmulatorConfig
 import com.example.model.DiscFormat
 import com.example.model.DiscPart
 import com.example.model.DiscRegion
 import com.example.model.GameBackup
 import com.example.model.VerificationState
+import com.example.tools.EmulatorRomSupport
 import java.io.FileInputStream
 import java.util.zip.Inflater
 
@@ -30,7 +32,9 @@ object DiscHeaderParser {
         val partitionCount: Int = 0,
         val compressionLabel: String? = null,
         val headerValid: Boolean = false,
-        val issues: List<String> = emptyList()
+        val issues: List<String> = emptyList(),
+        val customEmulatorId: String? = null,
+        val customEmulatorName: String? = null
     )
 
     fun parseBackupGroup(
@@ -39,35 +43,57 @@ object DiscHeaderParser {
         rootMountUri: Uri,
         relativeFolder: String,
         parentFolderUri: Uri,
-        lastModifiedMillis: Long
+        lastModifiedMillis: Long,
+        customEmulators: List<CustomEmulatorConfig> = emptyList()
     ): GameBackup {
         val primary = parts.first()
         val totalSize = parts.sumOf { it.sizeBytes }
-        val meta = parseFromUri(context, Uri.parse(primary.uriString), primary.fileName, totalSize)
-
-        val resolvedGameId = meta.gameId
-            .takeIf { it.length >= 4 }
-            ?: extractGameIdFromPath(primary.fileName, relativeFolder)
-            ?: WiiDiscHeaderParser.generateStableIdFromName(primary.fileName)
-
-        val resolvedRegion = if (meta.region != DiscRegion.UNKNOWN) {
-            meta.region
-        } else {
-            DiscRegion.fromGameId(resolvedGameId)
-        }
+        val binCompanion = parts.firstOrNull { it.fileName.endsWith(".bin", ignoreCase = true) }
+        val meta = parseFromUri(
+            context = context,
+            uri = Uri.parse(primary.uriString),
+            fileName = primary.fileName,
+            totalSizeBytes = totalSize,
+            relativeFolder = relativeFolder,
+            companionBinUri = binCompanion?.let { Uri.parse(it.uriString) },
+            customEmulators = customEmulators
+        )
 
         val resolvedSystem = if (meta.system != ConsoleSystem.UNKNOWN) {
             meta.system
         } else {
-            inferSystemFromContext(meta.format, primary.fileName, relativeFolder, resolvedGameId)
+            inferSystemFromContext(meta.format, primary.fileName, relativeFolder, meta.gameId)
         }
 
-        val resolvedMakerCode = meta.makerCode.ifBlank {
-            if (resolvedGameId.length >= 6) resolvedGameId.substring(4, 6) else ""
+        val resolvedGameId = meta.gameId
+            .takeIf { it.length >= 4 }
+            ?: if (resolvedSystem.isRetroEmulator) {
+                EmulatorRomSupport.generateRetroStableId(resolvedSystem, primary.fileName)
+            } else {
+                extractGameIdFromPath(primary.fileName, relativeFolder)
+                    ?: WiiDiscHeaderParser.generateStableIdFromName(primary.fileName)
+            }
+
+        val resolvedRegion = when {
+            resolvedSystem.isRetroEmulator -> DiscRegion.FREE
+            meta.region != DiscRegion.UNKNOWN -> meta.region
+            else -> DiscRegion.fromGameId(resolvedGameId)
+        }
+
+        val resolvedMakerCode = if (resolvedSystem.isRetroEmulator) {
+            ""
+        } else {
+            meta.makerCode.ifBlank {
+                if (resolvedGameId.length >= 6) resolvedGameId.substring(4, 6) else ""
+            }
         }
 
         val cleanInternalTitle = sanitizeInternalTitle(meta.internalTitle)
-        val fallbackTitle = extractCleanTitleFromPath(primary.fileName, relativeFolder, resolvedGameId)
+        val fallbackTitle = if (resolvedSystem == ConsoleSystem.CUSTOM_EMU) {
+            primary.fileName.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { primary.fileName }
+        } else {
+            extractCleanTitleFromPath(primary.fileName, relativeFolder, resolvedGameId)
+        }
         val displayTitle = cleanInternalTitle.ifBlank { fallbackTitle }
 
         val issues = meta.issues.toMutableList()
@@ -75,14 +101,16 @@ object DiscHeaderParser {
             issues.add("Empty file (0 B)")
         }
 
-        // Verify split part index continuity (e.g., .wbfs, .wbf1, .wbf2 or .iso.0, .iso.1)
-        if (parts.isNotEmpty() && parts.first().partIndex > 0) {
-            issues.add("Missing split part #0 (primary file missing, found #${parts.first().partIndex} first)")
-        } else {
-            for (i in parts.indices) {
-                if (parts[i].partIndex != i) {
-                    issues.add("Missing split part #$i")
-                    break
+        // Verify split part index continuity for Nintendo split sets (skip multi-track CUE/BIN)
+        if (meta.format != DiscFormat.CUE_BIN) {
+            if (parts.isNotEmpty() && parts.first().partIndex > 0) {
+                issues.add("Missing split part #0 (primary file missing, found #${parts.first().partIndex} first)")
+            } else {
+                for (i in parts.indices) {
+                    if (parts[i].partIndex != i) {
+                        issues.add("Missing split part #$i")
+                        break
+                    }
                 }
             }
         }
@@ -126,18 +154,21 @@ object DiscHeaderParser {
             compressionLabel = meta.compressionLabel,
             verificationState = state,
             lastModifiedMillis = lastModifiedMillis,
-            issues = issues
+            issues = issues,
+            customEmulatorId = meta.customEmulatorId,
+            customEmulatorName = meta.customEmulatorName
         )
     }
 
     private val bracketGameIdRegex = Regex("\\[([A-Za-z0-9]{6})]")
     private val bareGameIdRegex = Regex("^[A-Za-z][A-Za-z0-9]{5}$")
     private val multiExtensionRegex = Regex(
-        "\\.(?:nkit\\.(?:iso|gcz)|part\\d+\\.(?:iso|wbfs|ciso|gcz|wia|rvz)|(?:iso|ciso|gcz|wia|rvz)\\.\\d+|wbf\\d+|wbfs|iso|ciso|gcz|wia|rvz)$",
+        "\\.(?:nkit\\.(?:iso|gcz)|part\\d+\\.(?:iso|gcm|wbfs|ciso|gcz|wia|rvz)|(?:iso|gcm|ciso|gcz|wia|rvz)\\.\\d+|wbf\\d+|wbfs|iso|gcm|ciso|gcz|wia|rvz|z64|n64|v64|sfc|smc|nes|fds|gba|gb|gbc|md|gen|smd|sms|gg|sg|cue|bin|img|pbp|pce|a26|a78|atr|xex|zip|7z|gz)$",
         RegexOption.IGNORE_CASE
     )
     private val genericFolderNames = setOf(
-        "", "/", "wbfs", "games", "roms", "wii", "gamecube", "gc", "iso", "rvz", "wia",
+        "", "/", "wbfs", "games", "roms", "isos", "wii", "gamecube", "gc", "iso", "gcm", "rvz", "wia",
+        "not64", "wii64", "snes9xgx", "fceugx", "vbagx", "genplus", "wiisx", "pce", "atari", "arcade",
         "downloads", "download", "internal", "usb", "sd", "internal / picked"
     )
     private val genericFileNames = setOf("game", "disc1", "disc2", "disc3", "backup", "rom", "image")
@@ -225,10 +256,140 @@ object DiscHeaderParser {
         context: Context,
         uri: Uri,
         fileName: String,
-        totalSizeBytes: Long
+        totalSizeBytes: Long,
+        relativeFolder: String = "",
+        companionBinUri: Uri? = null,
+        customEmulators: List<CustomEmulatorConfig> = emptyList()
     ): ParsedMetadata {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         val issues = mutableListOf<String>()
+
+        // 1. Direct unambiguous retro ROM extensions (.z64, .sfc, .nes, .gba, .md, .pbp, .img, .pce, .a26, ...)
+        val directRetroSystem = EmulatorRomSupport.systemForDirectExtension(ext)
+        if (directRetroSystem != null) {
+            val profile = EmulatorRomSupport.profileFor(directRetroSystem)
+            val fmt = EmulatorRomSupport.formatForRetroExtension(ext)
+            return ParsedMetadata(
+                format = fmt,
+                system = directRetroSystem,
+                gameId = EmulatorRomSupport.generateRetroStableId(directRetroSystem, fileName),
+                internalTitle = "",
+                makerCode = "",
+                discNumber = 0,
+                discVersion = 0,
+                region = DiscRegion.FREE,
+                virtualDiscSizeBytes = totalSizeBytes,
+                isDualLayer = false,
+                compressionLabel = ".${ext.lowercase()} (${profile?.emulatorName ?: directRetroSystem.label})",
+                headerValid = totalSizeBytes > 0L,
+                issues = if (totalSizeBytes <= 0L) listOf("Empty ROM file (0 B)") else emptyList()
+            )
+        }
+
+        // 1b. User-defined custom emulator extensions (e.g. .ws, .wsc, .ngp, .col, ...)
+        val customMatch = EmulatorRomSupport.findCustomEmulatorForExtension(ext, customEmulators)
+        if (customMatch != null) {
+            return ParsedMetadata(
+                format = DiscFormat.ROM,
+                system = ConsoleSystem.CUSTOM_EMU,
+                gameId = EmulatorRomSupport.generateRetroStableId(ConsoleSystem.CUSTOM_EMU, fileName, customMatch.id),
+                internalTitle = "",
+                makerCode = "",
+                discNumber = 0,
+                discVersion = 0,
+                region = DiscRegion.FREE,
+                virtualDiscSizeBytes = totalSizeBytes,
+                isDualLayer = false,
+                compressionLabel = ".${ext.lowercase()} (${customMatch.name})",
+                headerValid = totalSizeBytes > 0L,
+                issues = if (totalSizeBytes <= 0L) listOf("Empty ROM file (0 B)") else emptyList(),
+                customEmulatorId = customMatch.id,
+                customEmulatorName = customMatch.name
+            )
+        }
+
+        // 2. Retro ROM / Arcade / Custom Emulator archives (.zip, .7z, .gz)
+        if (ext in EmulatorRomSupport.ARCHIVE_EXTENSIONS) {
+            val inspection = EmulatorRomSupport.inspectArchiveForRetroRom(
+                context = context,
+                uri = uri,
+                fileName = fileName,
+                relativeFolder = relativeFolder,
+                customEmulators = customEmulators
+            )
+            if (inspection.isSupportedRomArchive) {
+                return ParsedMetadata(
+                    format = DiscFormat.ZIP_ROM,
+                    system = inspection.system,
+                    gameId = EmulatorRomSupport.generateRetroStableId(
+                        inspection.system,
+                        fileName,
+                        inspection.customEmulatorId
+                    ),
+                    internalTitle = "",
+                    makerCode = "",
+                    discNumber = 0,
+                    discVersion = 0,
+                    region = DiscRegion.FREE,
+                    virtualDiscSizeBytes = inspection.totalUncompressedBytes.coerceAtLeast(totalSizeBytes),
+                    isDualLayer = false,
+                    compressionLabel = inspection.summaryLabel,
+                    headerValid = true,
+                    issues = emptyList(),
+                    customEmulatorId = inspection.customEmulatorId,
+                    customEmulatorName = inspection.customEmulatorName
+                )
+            }
+            return ParsedMetadata(
+                format = DiscFormat.ZIP_ROM,
+                system = ConsoleSystem.UNKNOWN,
+                gameId = "",
+                internalTitle = "",
+                makerCode = "",
+                discNumber = 0,
+                discVersion = 0,
+                region = DiscRegion.UNKNOWN,
+                virtualDiscSizeBytes = totalSizeBytes,
+                isDualLayer = false,
+                headerValid = false,
+                issues = listOf("Archiv enthält kein unterstütztes Retro-/Arcade-ROM")
+            )
+        }
+
+        // 3. CUE / BIN disc sets (Sega CD vs PlayStation 1)
+        if (ext == "cue" || ext == "bin") {
+            val probeUri = companionBinUri ?: uri
+            val probeBytes = runCatching {
+                context.contentResolver.openFileDescriptor(probeUri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { fis ->
+                        val buf = ByteArray(65_536)
+                        val got = readUpTo(fis, buf, buf.size)
+                        if (got > 0) buf.copyOf(got) else null
+                    }
+                }
+            }.getOrNull()
+            val detectedSystem = EmulatorRomSupport.detectCueBinSystem(probeBytes, fileName, relativeFolder)
+            val label = if (detectedSystem == ConsoleSystem.SEGA) {
+                "Sega CD (CUE/BIN)"
+            } else {
+                "PS1 (CUE/BIN)"
+            }
+            return ParsedMetadata(
+                format = DiscFormat.CUE_BIN,
+                system = detectedSystem,
+                gameId = EmulatorRomSupport.generateRetroStableId(detectedSystem, fileName),
+                internalTitle = "",
+                makerCode = "",
+                discNumber = 0,
+                discVersion = 0,
+                region = DiscRegion.FREE,
+                virtualDiscSizeBytes = totalSizeBytes,
+                isDualLayer = false,
+                compressionLabel = label,
+                headerValid = totalSizeBytes > 0L,
+                issues = emptyList()
+            )
+        }
 
         return try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
@@ -269,7 +430,7 @@ object DiscHeaderParser {
                             parseGcz(fis.channel, head, totalSizeBytes, issues)
                         }
                         else -> {
-                            parseRawIsoOrNkit(fis.channel, head, ext, totalSizeBytes, issues)
+                            parseRawIsoOrNkit(fis.channel, head, ext, fileName, relativeFolder, totalSizeBytes, issues)
                         }
                     }
                 }
@@ -307,13 +468,45 @@ object DiscHeaderParser {
         channel: java.nio.channels.FileChannel,
         head: ByteArray,
         ext: String,
+        fileName: String,
+        relativeFolder: String,
         totalSizeBytes: Long,
         issues: MutableList<String>
     ): ParsedMetadata {
         val discInfo = parseNintendoDiscHeader(head, 0)
+
+        // If .iso does NOT carry Wii/GameCube magic, check if it is a PlayStation 1 (WiiSX) ISO image
+        if (!discInfo.validMagic && ext == "iso") {
+            val ps1Probe = ByteArray(65_536)
+            val probeRead = runCatching { readChannelAt(channel, 0L, ps1Probe) }.getOrDefault(0)
+            val probeSlice = if (probeRead > 0) ps1Probe.copyOf(probeRead) else head
+            if (EmulatorRomSupport.detectPs1IsoHeader(probeSlice, fileName, relativeFolder)) {
+                return ParsedMetadata(
+                    format = DiscFormat.ISO,
+                    system = ConsoleSystem.PS1,
+                    gameId = EmulatorRomSupport.generateRetroStableId(ConsoleSystem.PS1, fileName),
+                    internalTitle = "",
+                    makerCode = "",
+                    discNumber = 0,
+                    discVersion = 0,
+                    region = DiscRegion.FREE,
+                    virtualDiscSizeBytes = totalSizeBytes,
+                    isDualLayer = false,
+                    compressionLabel = "PS1 ISO (WiiSX)",
+                    headerValid = true,
+                    issues = emptyList()
+                )
+            }
+        }
+
         val nkitTag = if (head.size >= 0x204) BinaryUtils.readI32BE(head, 0x200) else 0
         val isNkit = nkitTag == BinaryUtils.NKIT_MAGIC_BE
-        val format = if (isNkit) DiscFormat.NKIT else if (ext == "iso") DiscFormat.ISO else DiscFormat.fromExtension(ext)
+        val format = when {
+            isNkit -> DiscFormat.NKIT
+            ext == "gcm" -> DiscFormat.GCM
+            ext == "iso" -> DiscFormat.ISO
+            else -> DiscFormat.fromExtension(ext)
+        }
 
         var partitionCount = 0
         if (discInfo.system == ConsoleSystem.WII) {
@@ -331,7 +524,7 @@ object DiscHeaderParser {
         val expectedVirtual = when (discInfo.system) {
             ConsoleSystem.GAMECUBE -> BinaryUtils.GC_DISC_SIZE
             ConsoleSystem.WII -> if (isDl) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
-            ConsoleSystem.UNKNOWN -> totalSizeBytes
+            else -> totalSizeBytes
         }
 
         if (!discInfo.validMagic) {
@@ -352,7 +545,11 @@ object DiscHeaderParser {
             virtualDiscSizeBytes = expectedVirtual,
             isDualLayer = isDl,
             partitionCount = partitionCount,
-            compressionLabel = if (isNkit) "NKit Scrubbed" else null,
+            compressionLabel = when {
+                isNkit -> "NKit Scrubbed"
+                format == DiscFormat.GCM -> "GCM → Nintendont ISO"
+                else -> null
+            },
             headerValid = discInfo.validMagic,
             issues = issues
         )
@@ -473,7 +670,7 @@ object DiscHeaderParser {
         val virtualSize = when (discInfo.system) {
             ConsoleSystem.GAMECUBE -> BinaryUtils.GC_DISC_SIZE
             ConsoleSystem.WII -> if (isDl) BinaryUtils.WII_DL_SIZE else BinaryUtils.WII_SL_SIZE
-            ConsoleSystem.UNKNOWN -> highestIndex.toLong() * blockSize
+            else -> highestIndex.toLong() * blockSize
         }
 
         val expectedMinSize = BinaryUtils.CISO_HEADER_SIZE.toLong() + usedBlocks.toLong() * blockSize

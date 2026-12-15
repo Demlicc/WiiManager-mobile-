@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 
 enum class ToolsSectionFilter(val label: String) {
     ALL("Alle"),
+    SYSTEMS("Systeme & Emulatoren"),
     TRANSFER("Auswahl & Transfer"),
     WAD("WAD & Splitting"),
     CHEATS("Cheat-Codes (.gct)"),

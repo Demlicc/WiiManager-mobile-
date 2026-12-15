@@ -62,6 +62,7 @@ fun ToolsTransferSection(
     onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
     onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
+    onUpdateAutoConvertAndFormat: (Boolean) -> Unit,
     onExportGameList: (asCsv: Boolean) -> Unit,
     onCheckMq1Paths: () -> Unit
 ) {
@@ -175,15 +176,46 @@ fun ToolsTransferSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Standard: Wii ISO → WBFS konvertieren", style = MaterialTheme.typography.bodyMedium)
+                Text("Auto-Konvertieren / Formatieren", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Gilt bei 'Standard-Übertragung verwenden' beim Import",
+                    if (settings.autoConvertAndFormat) {
+                        "AN: Erkennt alle Konsolen & Formate (komprimiert & unkomprimiert), konvertiert/entpackt/splittet (Wii→WBFS, GC→game.iso, N64→.z64, ZIP/7z/GZ) und sortiert automatisch ein."
+                    } else {
+                        "AUS: Dateien werden 1:1 unverändert ohne Konvertierung, Split oder Umbenennung kopiert."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (settings.autoConvertAndFormat) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Switch(
+                checked = settings.autoConvertAndFormat,
+                onCheckedChange = onUpdateAutoConvertAndFormat,
+                modifier = Modifier.testTag("switch_auto_convert_and_format")
+            )
+        }
+
+        HorizontalDivider()
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Standard: Wii ISO / RVZ / CISO → WBFS", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Gilt bei aktiviertem Auto-Konvertieren für USB Loader GX / WiiFlow",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(
                 checked = settings.defaultConvertWiiIsoToWbfs,
+                enabled = settings.autoConvertAndFormat,
                 onCheckedChange = {
                     onUpdateTransferDefaults(it, settings.defaultVerifyAfterTransfer)
                 }
@@ -332,12 +364,17 @@ fun ToolsTransferSection(
         }
     }
 
-    // 3. Batch- & Original-Manager-Werkzeuge (mq1-Pfadprüfung, Spieleliste Export, Duplikate)
+    // 3. Bibliotheks- & Batch-Werkzeuge (Path Checker, Spieleliste Export, Duplikate)
     ToolsSectionCard(title = "Bibliotheks- & Batch-Werkzeuge") {
         Text(
             text = "Erfasste Backups: $backupCount • Erkannte Duplikate (gleiche Game ID & Disc): ${duplicateGameIds.size}",
             style = MaterialTheme.typography.labelMedium,
             color = if (duplicateGameIds.isNotEmpty()) StatusWarning else MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Path Checker prüft nur lesend die Ordnerstruktur für Wii (/wbfs/), GameCube (/games/) und alle aktiven Emulatoren – ohne Dateien umzubenennen oder zu verändern.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (duplicateGameIds.isNotEmpty()) {
             val dupList = duplicateGameIds.values.take(3).joinToString(" | ") { list ->
@@ -361,7 +398,7 @@ fun ToolsTransferSection(
             ) {
                 Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("mq1-Pfade prüfen")
+                Text("Path Checker")
             }
             OutlinedButton(
                 onClick = { onExportGameList(false) },

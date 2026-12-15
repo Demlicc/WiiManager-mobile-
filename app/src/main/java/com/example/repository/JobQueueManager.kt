@@ -25,6 +25,7 @@ import com.example.model.LogSeverity
 import com.example.model.Mq1Naming
 import com.example.model.WadFileInfo
 import com.example.tools.CheatCodeManager
+import com.example.tools.EmulatorRomSupport
 import com.example.tools.WadProcessor
 import java.io.IOException
 import java.util.UUID
@@ -119,9 +120,10 @@ class JobQueueManager(
     }
 
     /**
-     * Automatic mq1 layout:
+     * Automatic mq1 & Wii Emulator layout:
      * - Wii: `<Target>/wbfs/<Full Title> [<GAMEID>]/<GAMEID>.wbfs` (and `.wbf1`, `.wbf2` if split)
-     * - GameCube: `<Target>/games/<Full Title> [<GAMEID>]/game.iso` (or `disc2.iso`)
+     * - GameCube: `<Target>/games/<Full Title> [<GAMEID>]/game.iso` (or `disc2.iso`) — auto-converts RVZ/WIA/GCM/CISO -> ISO
+     * - Retro Emulators: `<Target>/<emulator-folder>/<rom>` (auto-unzips console ROM ZIPs, keeps Arcade ZIPs packed)
      */
     fun enqueueTransferOrganized(
         backup: GameBackup,
@@ -134,10 +136,110 @@ class JobQueueManager(
         splitBytes: Long,
         settings: AppSettings,
         customFolderName: String? = null,
-        customFileBaseName: String? = null
+        customFileBaseName: String? = null,
+        extractRetroZip: Boolean? = null,
+        autoConvertAndFormat: Boolean = settings.autoConvertAndFormat
     ) {
+        // When "Auto-Konvertieren / Formatieren" is OFF: copy all source part(s) 1:1 unmodified
+        if (!autoConvertAndFormat) {
+            val partHint = if (backup.parts.size > 1) " (+${backup.parts.size - 1} Teil(e))" else ""
+            enqueueInternal(
+                title = backup.displayTitle,
+                gameId = backup.gameId,
+                operation = JobOperationType.COPY_RAW_UNMODIFIED,
+                sourceSummary = "${backup.systemDisplayLabel} • ${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
+                targetSummary = "$targetRootName/${backup.primaryFileName}$partHint (1:1)",
+                totalBytes = backup.totalSizeBytes.coerceAtLeast(1L)
+            ) { jobId ->
+                val targetDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, emptyList())
+                val listener = createProgressListener(jobId)
+                val res = EmulatorRomSupport.copyRawPartsUnmodifiedToTarget(
+                    context = context,
+                    backup = backup,
+                    targetDir = targetDir,
+                    ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                    progressListener = listener
+                )
+                "1:1 unverändert kopiert (${res.writtenFiles.size} Datei(en), ${BinaryUtils.formatByteSize(res.totalBytesWritten)}) -> $targetRootName/${res.writtenFiles.firstOrNull().orEmpty()}"
+            }
+            return
+        }
+
+        // Retro Emulator ROM / Disc / Archive transfer branch (completely separate from Wii/GC)
+        if (backup.system.isRetroEmulator) {
+            val shouldExtract = extractRetroZip ?: EmulatorRomSupport.shouldExtractZip(backup, settings)
+            val treeDocId = runCatching {
+                android.provider.DocumentsContract.getTreeDocumentId(targetRootUri)
+            }.getOrNull()
+            val emuSegments = EmulatorRomSupport.resolveTargetSubdir(
+                system = backup.system,
+                settings = settings,
+                treeDocId = treeDocId,
+                targetRootName = targetRootName,
+                customEmulatorId = backup.customEmulatorId
+            )
+            val subPath = emuSegments.joinToString("/")
+            val targetDisplayPath = if (subPath.isEmpty()) targetRootName else "$targetRootName/$subPath"
+            val op = if (shouldExtract && backup.format == DiscFormat.ZIP_ROM) {
+                JobOperationType.EXTRACT_RETRO_ZIP
+            } else {
+                JobOperationType.TRANSFER_RETRO_ROM
+            }
+            val expectedOutName = if (backup.system == ConsoleSystem.N64 && backup.format != DiscFormat.ZIP_ROM) {
+                EmulatorRomSupport.resolveN64TargetFileName(backup.primaryFileName, autoConvertN64ToZ64 = true)
+            } else {
+                backup.primaryFileName
+            }
+
+            enqueueInternal(
+                title = backup.displayTitle,
+                gameId = backup.gameId,
+                operation = op,
+                sourceSummary = "${backup.systemDisplayLabel} • ${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
+                targetSummary = if (shouldExtract && backup.format == DiscFormat.ZIP_ROM) {
+                    "$targetDisplayPath/ (entpackt)"
+                } else {
+                    "$targetDisplayPath/$expectedOutName"
+                },
+                totalBytes = if (shouldExtract) {
+                    backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
+                } else {
+                    backup.totalSizeBytes
+                }
+            ) { jobId ->
+                val targetDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, emuSegments)
+                val listener = createProgressListener(jobId)
+                val res = EmulatorRomSupport.transferRetroRomToTarget(
+                    context = context,
+                    backup = backup,
+                    targetDir = targetDir,
+                    extractZip = shouldExtract,
+                    ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                    progressListener = listener,
+                    autoConvertN64ToZ64 = true
+                )
+                val verb = when {
+                    res.wasExtractedFromZip && res.wasN64ConvertedToZ64 -> "Entpackt & N64 → .z64"
+                    res.wasExtractedFromZip -> "Entpackt"
+                    res.wasN64ConvertedToZ64 -> "N64 → .z64 konvertiert"
+                    else -> "Übertragen"
+                }
+                "$verb (${res.writtenFiles.size} Datei(en), ${BinaryUtils.formatByteSize(res.totalBytesWritten)}) -> $targetDisplayPath/${res.writtenFiles.firstOrNull().orEmpty()}"
+            }
+            return
+        }
+
         val isRvzOrWia = backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA
         val op = when {
+            backup.system == ConsoleSystem.GAMECUBE && isRvzOrWia -> {
+                JobOperationType.CONVERT_RVZ_TO_ISO
+            }
+            backup.system == ConsoleSystem.GAMECUBE && backup.format == DiscFormat.CISO -> {
+                JobOperationType.CONVERT_CISO_TO_ISO
+            }
+            backup.system == ConsoleSystem.GAMECUBE && backup.format == DiscFormat.GCM -> {
+                JobOperationType.CONVERT_GCM_TO_ISO
+            }
             convertToWbfsForWii && backup.system == ConsoleSystem.WII && backup.format == DiscFormat.ISO -> {
                 JobOperationType.CONVERT_ISO_TO_WBFS
             }
@@ -163,8 +265,14 @@ class JobQueueManager(
             JobOperationType.CONVERT_ISO_TO_WBFS,
             JobOperationType.CONVERT_CISO_TO_WBFS,
             JobOperationType.CONVERT_RVZ_TO_WBFS -> "wbfs"
-            JobOperationType.CONVERT_RVZ_TO_ISO -> "iso"
-            else -> backup.format.extension.ifBlank { if (backup.system == ConsoleSystem.GAMECUBE) "iso" else "wbfs" }
+            JobOperationType.CONVERT_RVZ_TO_ISO,
+            JobOperationType.CONVERT_CISO_TO_ISO,
+            JobOperationType.CONVERT_GCM_TO_ISO -> "iso"
+            else -> if (backup.system == ConsoleSystem.GAMECUBE) {
+                "iso"
+            } else {
+                backup.format.extension.ifBlank { "wbfs" }
+            }
         }
         val displayFileBase = if (backup.system == ConsoleSystem.GAMECUBE && customFileBaseName.isNullOrBlank()) {
             if (backup.discNumber == 0) "game" else "disc${backup.discNumber + 1}"
@@ -178,7 +286,7 @@ class JobQueueManager(
             operation = op,
             sourceSummary = "${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
             targetSummary = "$targetRootName/$subPath/$displayFileBase.$outExt",
-            totalBytes = if (isRvzOrWia) {
+            totalBytes = if (isRvzOrWia || (backup.system == ConsoleSystem.GAMECUBE && backup.format == DiscFormat.CISO)) {
                 backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
             } else {
                 backup.totalSizeBytes
@@ -188,31 +296,47 @@ class JobQueueManager(
             val listener = createProgressListener(jobId)
 
             if (backup.system == ConsoleSystem.GAMECUBE) {
-                if (isRvzOrWia) {
-                    val srcUri = Uri.parse(backup.primaryUriString)
-                    val res = RvzWiaDecoder.convertRvzToIso(
-                        context = context,
-                        sourceUri = srcUri,
-                        targetDir = targetDir,
-                        baseFileName = displayFileBase,
-                        maxSplitBytes = splitBytes,
-                        fallbackFileName = backup.primaryFileName,
-                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
-                        progressListener = listener
-                    )
-                    "RVZ/WIA → ISO: $subPath/$displayFileBase.iso (${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
-                } else {
-                    val result = SplitMergeEngine.splitOrCopy(
-                        context = context,
-                        sourceParts = backup.parts,
-                        targetDir = targetDir,
-                        baseFileName = displayFileBase,
-                        format = backup.format,
-                        maxSplitBytes = splitBytes,
-                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
-                        progressListener = listener
-                    )
-                    "Transferred ${result.outputParts.size} file(s) -> $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()}"
+                when {
+                    isRvzOrWia -> {
+                        val srcUri = Uri.parse(backup.primaryUriString)
+                        val res = RvzWiaDecoder.convertRvzToIso(
+                            context = context,
+                            sourceUri = srcUri,
+                            targetDir = targetDir,
+                            baseFileName = displayFileBase,
+                            maxSplitBytes = splitBytes,
+                            fallbackFileName = backup.primaryFileName,
+                            ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                            progressListener = listener
+                        )
+                        "GameCube RVZ/WIA → ISO (Nintendont): $subPath/$displayFileBase.iso (${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
+                    }
+                    backup.format == DiscFormat.CISO -> {
+                        val res = WbfsCodec.convertCisoToIso(
+                            context = context,
+                            sourceParts = backup.parts,
+                            targetDir = targetDir,
+                            baseFileName = displayFileBase,
+                            maxSplitBytes = splitBytes,
+                            progressListener = listener
+                        )
+                        "GameCube CISO → ISO (Nintendont): $subPath/$displayFileBase.iso (${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                    }
+                    else -> {
+                        // GameCube .gcm and .iso are both written as uncompressed game.iso / disc2.iso for Nintendont
+                        val result = SplitMergeEngine.splitOrCopy(
+                            context = context,
+                            sourceParts = backup.parts,
+                            targetDir = targetDir,
+                            baseFileName = displayFileBase,
+                            format = DiscFormat.ISO,
+                            maxSplitBytes = splitBytes,
+                            ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                            progressListener = listener
+                        )
+                        val label = if (backup.format == DiscFormat.GCM) "GameCube GCM → ISO" else "GameCube ISO"
+                        "$label (Nintendont): $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()} (${BinaryUtils.formatByteSize(result.totalOutputBytes)})"
+                    }
                 }
             } else {
                 when {
@@ -317,6 +441,7 @@ class JobQueueManager(
             backup.format == DiscFormat.ISO && targetFormat == DiscFormat.CISO -> JobOperationType.CONVERT_ISO_TO_CISO
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_CISO_TO_ISO
             backup.format == DiscFormat.CISO && targetFormat == DiscFormat.WBFS -> JobOperationType.CONVERT_CISO_TO_WBFS
+            backup.format == DiscFormat.GCM && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_GCM_TO_ISO
             (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && targetFormat == DiscFormat.ISO -> JobOperationType.CONVERT_RVZ_TO_ISO
             (backup.format == DiscFormat.RVZ || backup.format == DiscFormat.WIA) && targetFormat == DiscFormat.WBFS -> JobOperationType.CONVERT_RVZ_TO_WBFS
             else -> JobOperationType.NATIVE_TRANSCODE
@@ -409,6 +534,19 @@ class JobQueueManager(
                     )
                     logWbfsBootVerification("CISO→WBFS", backup.gameId, res)
                     "Created $folderName/$fileBase.wbfs (${res.outputParts.size} part(s))"
+                }
+                JobOperationType.CONVERT_GCM_TO_ISO -> {
+                    val res = SplitMergeEngine.splitOrCopy(
+                        context = context,
+                        sourceParts = backup.parts,
+                        targetDir = gameFolderDir,
+                        baseFileName = fileBase,
+                        format = DiscFormat.ISO,
+                        maxSplitBytes = splitBytes,
+                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                        progressListener = listener
+                    )
+                    "Created $folderName/$fileBase.iso (${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
                 }
                 JobOperationType.CONVERT_RVZ_TO_ISO -> {
                     val srcUri = Uri.parse(backup.primaryUriString)

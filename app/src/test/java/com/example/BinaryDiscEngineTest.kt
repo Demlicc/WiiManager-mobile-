@@ -2635,6 +2635,653 @@ class BinaryDiscEngineTest {
         assertEquals(3, report.invalidCount)
         assertFalse(report.allValid)
     }
+
+    @Test
+    fun gameCubeFormats_rvzWiaGcmCiso_mapToNintendontGameIsoAndDisc2Iso() {
+        val gcHeader = ByteArray(0x60)
+        "GMSE01".toByteArray(Charsets.US_ASCII).copyInto(gcHeader, 0)
+        gcHeader[6] = 0 // Disc 1
+        BinaryUtils.writeU32BE(gcHeader, 0x1C, BinaryUtils.GC_MAGIC.toLong())
+        "Super Mario Sunshine".toByteArray(Charsets.US_ASCII).copyInto(gcHeader, 0x20)
+
+        val parsed = DiscHeaderParser.parseNintendoDiscHeader(gcHeader, 0)
+        assertTrue(parsed.validMagic)
+        assertEquals(ConsoleSystem.GAMECUBE, parsed.system)
+        assertEquals("GMSE01", parsed.gameId)
+        assertEquals("Super Mario Sunshine", parsed.title)
+
+        val baseBackup = GameBackup(
+            id = "gc_test",
+            gameId = "GMSE01",
+            internalTitle = "Super Mario Sunshine",
+            displayTitle = "Super Mario Sunshine",
+            makerCode = "01",
+            region = DiscRegion.USA,
+            system = ConsoleSystem.GAMECUBE,
+            discNumber = 0,
+            discVersion = 0,
+            format = DiscFormat.GCM,
+            totalSizeBytes = 1_459_978_240L,
+            virtualDiscSizeBytes = 1_459_978_240L,
+            isDualLayer = false,
+            parts = listOf(DiscPart("content://gc", "SuperMarioSunshine.gcm", 1_459_978_240L, 0)),
+            primaryUriString = "content://gc",
+            parentFolderUriString = "content://dir",
+            rootMountUriString = "content://root",
+            relativeFolderLabel = "/Downloads"
+        )
+
+        // All GameCube formats (.rvz, .wia, .gcm, .ciso, .iso) must target /games/<Titel> [<ID>]/game.iso
+        for (fmt in listOf(DiscFormat.RVZ, DiscFormat.WIA, DiscFormat.GCM, DiscFormat.CISO, DiscFormat.ISO)) {
+            val preview = SelectionTransferToolkit.buildMq1TargetPathPreview(
+                backup = baseBackup.copy(format = fmt),
+                targetDriveName = "USB",
+                convertWiiIsoToWbfs = true
+            )
+            assertEquals("USB/games/Super Mario Sunshine [GMSE01]/game.iso", preview)
+        }
+
+        // Disc 2 must target disc2.iso
+        val disc2Preview = SelectionTransferToolkit.buildMq1TargetPathPreview(
+            backup = baseBackup.copy(
+                gameId = "GGSEA4",
+                displayTitle = "Metal Gear Solid Twin Snakes",
+                discNumber = 1,
+                format = DiscFormat.CISO
+            ),
+            targetDriveName = "USB",
+            convertWiiIsoToWbfs = true
+        )
+        assertEquals("USB/games/Metal Gear Solid Twin Snakes [GGSEA4]/disc2.iso", disc2Preview)
+    }
+
+    @Test
+    fun emulatorRomSupport_allNineWiiEmulators_extensionsTargetPathsAndNoDoubleNesting() {
+        val defaultSettings = com.example.model.AppSettings(useWii64Folder = false, autoExtractRetroZipOnTransfer = true)
+        val wii64Settings = defaultSettings.copy(useWii64Folder = true)
+
+        // Direct extension -> ConsoleSystem -> default target directory checks
+        val expectedMappings = listOf(
+            Triple("z64", ConsoleSystem.N64, listOf("not64", "roms")),
+            Triple("n64", ConsoleSystem.N64, listOf("not64", "roms")),
+            Triple("v64", ConsoleSystem.N64, listOf("not64", "roms")),
+            Triple("sfc", ConsoleSystem.SNES, listOf("snes9xgx", "roms")),
+            Triple("smc", ConsoleSystem.SNES, listOf("snes9xgx", "roms")),
+            Triple("nes", ConsoleSystem.NES, listOf("fceugx", "roms")),
+            Triple("fds", ConsoleSystem.NES, listOf("fceugx", "roms")),
+            Triple("gba", ConsoleSystem.GBA_GB, listOf("vbagx", "roms")),
+            Triple("gb", ConsoleSystem.GBA_GB, listOf("vbagx", "roms")),
+            Triple("gbc", ConsoleSystem.GBA_GB, listOf("vbagx", "roms")),
+            Triple("md", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("gen", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("smd", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("sms", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("gg", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("sg", ConsoleSystem.SEGA, listOf("genplus", "roms")),
+            Triple("pbp", ConsoleSystem.PS1, listOf("wiisx", "isos")),
+            Triple("img", ConsoleSystem.PS1, listOf("wiisx", "isos")),
+            Triple("pce", ConsoleSystem.PCE, listOf("roms", "pce")),
+            Triple("a26", ConsoleSystem.ATARI, listOf("roms", "atari")),
+            Triple("a78", ConsoleSystem.ATARI, listOf("roms", "atari")),
+            Triple("atr", ConsoleSystem.ATARI, listOf("roms", "atari")),
+            Triple("xex", ConsoleSystem.ATARI, listOf("roms", "atari"))
+        )
+
+        for ((ext, expectedSys, expectedPath) in expectedMappings) {
+            val detected = com.example.tools.EmulatorRomSupport.systemForDirectExtension(ext)
+            assertEquals("Extension .$ext mismatch", expectedSys, detected)
+            assertTrue("Expected $expectedSys to be retro emulator", expectedSys.isRetroEmulator)
+            assertEquals(
+                expectedPath,
+                com.example.tools.EmulatorRomSupport.defaultTargetSegments(expectedSys, defaultSettings)
+            )
+        }
+
+        // N64 toggle to Wii64
+        assertEquals(
+            listOf("wii64", "roms"),
+            com.example.tools.EmulatorRomSupport.defaultTargetSegments(ConsoleSystem.N64, wii64Settings)
+        )
+        // Arcade target path
+        assertEquals(
+            listOf("roms", "arcade"),
+            com.example.tools.EmulatorRomSupport.defaultTargetSegments(ConsoleSystem.ARCADE, defaultSettings)
+        )
+
+        // No double-nesting if target drive is already /not64/roms or /roms
+        assertEquals(
+            emptyList<String>(),
+            com.example.tools.EmulatorRomSupport.resolveTargetSubdir(
+                ConsoleSystem.N64, defaultSettings, "primary:not64/roms", "roms"
+            )
+        )
+        assertEquals(
+            listOf("pce"),
+            com.example.tools.EmulatorRomSupport.resolveTargetSubdir(
+                ConsoleSystem.PCE, defaultSettings, "primary:roms", "roms"
+            )
+        )
+    }
+
+    @Test
+    fun emulatorRomSupport_zipClassificationCueParsingAndSegaVsPs1Disambiguation() {
+        // 1. Console ROM ZIP -> auto-extract true
+        val n64Zip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            listOf("Super Mario 64 (USA).z64", "readme.txt"),
+            relativeFolder = "/Downloads"
+        )
+        assertTrue(n64Zip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.N64, n64Zip.system)
+        assertTrue(n64Zip.defaultExtractZip)
+
+        val snesZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            listOf("Chrono Trigger.sfc"),
+            relativeFolder = "/Downloads"
+        )
+        assertTrue(snesZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.SNES, snesZip.system)
+        assertTrue(snesZip.defaultExtractZip)
+
+        // 2. Arcade / Neo Geo ROMset ZIP -> ARCADE, defaultExtractZip == false (keep zipped!)
+        val neoGeoZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            listOf("201-p1.p1", "201-c1.c1", "201-c2.c2", "201-s1.s1", "201-v1.v1", "201-m1.m1"),
+            relativeFolder = "/Downloads"
+        )
+        assertTrue(neoGeoZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.ARCADE, neoGeoZip.system)
+        assertFalse(neoGeoZip.defaultExtractZip)
+
+        // 3. Wii Homebrew ZIP (boot.dol / meta.xml) MUST be rejected as ROM archive
+        val homebrewZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            listOf("apps/usbloader_gx/boot.dol", "apps/usbloader_gx/meta.xml", "apps/usbloader_gx/icon.png"),
+            relativeFolder = "/Downloads"
+        )
+        assertFalse(homebrewZip.isSupportedRomArchive)
+
+        // 4. CUE sheet file parsing
+        val cueText = """
+            FILE "Sonic CD (USA) (Track 01).bin" BINARY
+              TRACK 01 MODE1/2352
+                INDEX 01 00:00:00
+            FILE "Sonic CD (USA) (Track 02).bin" BINARY
+              TRACK 02 AUDIO
+                INDEX 01 00:00:00
+        """.trimIndent()
+        assertEquals(
+            listOf("Sonic CD (USA) (Track 01).bin", "Sonic CD (USA) (Track 02).bin"),
+            com.example.tools.EmulatorRomSupport.parseCueReferencedFiles(cueText)
+        )
+
+        // 5. Sega CD vs PS1 CUE/BIN binary header disambiguation
+        val segaCdHeader = ByteArray(256).also {
+            "SEGADISCSYSTEM  ".toByteArray(Charsets.US_ASCII).copyInto(it, 0x10)
+        }
+        assertEquals(
+            ConsoleSystem.SEGA,
+            com.example.tools.EmulatorRomSupport.detectCueBinSystem(segaCdHeader, "game.cue", "/Downloads")
+        )
+
+        val ps1Header = ByteArray(0x9400).also {
+            "CD001".toByteArray(Charsets.US_ASCII).copyInto(it, 0x9319)
+            "PLAYSTATION                     ".toByteArray(Charsets.US_ASCII).copyInto(it, 0x9320)
+        }
+        assertEquals(
+            ConsoleSystem.PS1,
+            com.example.tools.EmulatorRomSupport.detectCueBinSystem(ps1Header, "game.cue", "/Downloads")
+        )
+        assertTrue(
+            com.example.tools.EmulatorRomSupport.detectPs1IsoHeader(ps1Header, "CrashBandicoot.iso", "/Downloads")
+        )
+
+        // 6. Path Checker validates retro emulator ROMs against their configured folder (read-only)
+        val retroRomBackup = GameBackup(
+            id = "snes_1",
+            gameId = "SNS1A2",
+            internalTitle = "",
+            displayTitle = "Super Metroid",
+            makerCode = "",
+            region = DiscRegion.FREE,
+            system = ConsoleSystem.SNES,
+            discNumber = 0,
+            discVersion = 0,
+            format = DiscFormat.ROM,
+            totalSizeBytes = 3_145_728L,
+            virtualDiscSizeBytes = 3_145_728L,
+            isDualLayer = false,
+            parts = listOf(DiscPart("content://snes", "Super Metroid.sfc", 3_145_728L, 0)),
+            primaryUriString = "content://snes",
+            parentFolderUriString = "content://dir",
+            rootMountUriString = "content://usb",
+            relativeFolderLabel = "/snes9xgx/roms"
+        )
+        val pathCheckReport = SelectionTransferToolkit.checkBackupsMq1Paths(listOf(retroRomBackup), "USB")
+        assertEquals(1, pathCheckReport.totalChecked)
+        assertEquals(1, pathCheckReport.validCount)
+        assertEquals(0, pathCheckReport.invalidCount)
+    }
+
+    @Test
+    fun settingsRepository_serializesAndParsesEnabledSystemsOverridesAndCustomEmulators() {
+        // 1. Enabled systems round-trip (non-empty, explicit empty sentinel, and blank default)
+        val selected = setOf(
+            ConsoleSystem.WII.name,
+            ConsoleSystem.GAMECUBE.name,
+            ConsoleSystem.SNES.name,
+            ConsoleSystem.PS1.name
+        )
+        val encodedSelected = com.example.repository.SettingsRepository.serializeEnabledSystems(selected)
+        assertEquals(selected, com.example.repository.SettingsRepository.parseEnabledSystems(encodedSelected))
+
+        val encodedEmpty = com.example.repository.SettingsRepository.serializeEnabledSystems(emptySet())
+        assertTrue(com.example.repository.SettingsRepository.parseEnabledSystems(encodedEmpty).isEmpty())
+        assertEquals(
+            com.example.model.EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS,
+            com.example.repository.SettingsRepository.parseEnabledSystems("")
+        )
+
+        // 2. Per-emulator overrides round-trip
+        val overrides = mapOf(
+            ConsoleSystem.N64.name to com.example.model.EmulatorOverride(
+                targetPath = "/wii64/roms/",
+                autoExtractZip = false
+            ),
+            ConsoleSystem.ARCADE.name to com.example.model.EmulatorOverride(
+                targetPath = "/roms/fbneo/",
+                autoExtractZip = true
+            )
+        )
+        val encodedOverrides = com.example.repository.SettingsRepository.serializeEmulatorOverrides(overrides)
+        val parsedOverrides = com.example.repository.SettingsRepository.parseEmulatorOverrides(encodedOverrides)
+        assertEquals(overrides, parsedOverrides)
+
+        // 3. Custom emulators round-trip
+        val customList = listOf(
+            com.example.model.CustomEmulatorConfig(
+                id = "custom_ws",
+                name = "WonderSwan",
+                extensions = listOf("ws", "wsc"),
+                targetPath = "/roms/wonderswan/",
+                autoExtractZip = true,
+                enabled = true
+            ),
+            com.example.model.CustomEmulatorConfig(
+                id = "custom_ngp",
+                name = "Neo Geo Pocket",
+                extensions = listOf("ngc", "ngp"),
+                targetPath = "/roms/ngp/",
+                autoExtractZip = false,
+                enabled = false
+            )
+        )
+        val encodedCustom = com.example.repository.SettingsRepository.serializeCustomEmulators(customList)
+        val parsedCustom = com.example.repository.SettingsRepository.parseCustomEmulators(encodedCustom)
+        assertEquals(customList, parsedCustom)
+    }
+
+    @Test
+    fun appSettings_dynamicLibraryFiltersOnlyExposeEnabledSystemsAndCustomEmulators() {
+        val customEnabled = com.example.model.CustomEmulatorConfig(
+            id = "custom_ws",
+            name = "WonderSwan",
+            extensions = listOf("ws", "wsc"),
+            targetPath = "/roms/wonderswan/",
+            autoExtractZip = true,
+            enabled = true
+        )
+        val customDisabled = com.example.model.CustomEmulatorConfig(
+            id = "custom_vb",
+            name = "Virtual Boy",
+            extensions = listOf("vb"),
+            targetPath = "/roms/vb/",
+            autoExtractZip = true,
+            enabled = false
+        )
+        val settings = com.example.model.AppSettings(
+            enabledSystems = setOf(ConsoleSystem.WII.name, ConsoleSystem.N64.name),
+            customEmulators = listOf(customEnabled, customDisabled)
+        )
+
+        val filters = settings.buildVisibleLibraryFilters()
+        val keys = filters.map { it.key }
+        assertTrue(keys.contains(com.example.model.LibraryFilterOption.KEY_ALL))
+        assertTrue(keys.contains(ConsoleSystem.WII.name))
+        assertTrue(keys.contains(ConsoleSystem.N64.name))
+        assertFalse(keys.contains(ConsoleSystem.GAMECUBE.name))
+        assertFalse(keys.contains(ConsoleSystem.SNES.name))
+        assertTrue(keys.contains(com.example.model.LibraryFilterOption.customKey("custom_ws")))
+        assertFalse(keys.contains(com.example.model.LibraryFilterOption.customKey("custom_vb")))
+        assertTrue(keys.contains(com.example.model.LibraryFilterOption.KEY_SPLIT_ONLY))
+        assertTrue(keys.contains(com.example.model.LibraryFilterOption.KEY_ISSUES_ONLY))
+    }
+
+    @Test
+    fun emulatorRomSupport_customOverridesAndCustomEmulators_routingZipAndPathChecker() {
+        val wonderSwan = com.example.model.CustomEmulatorConfig(
+            id = "custom_ws",
+            name = "WonderSwan",
+            extensions = listOf("ws", "wsc"),
+            targetPath = "/roms/wonderswan/",
+            autoExtractZip = true,
+            enabled = true
+        )
+        val settings = com.example.model.AppSettings(
+            enabledSystems = setOf(
+                ConsoleSystem.WII.name,
+                ConsoleSystem.GAMECUBE.name,
+                ConsoleSystem.N64.name,
+                ConsoleSystem.ARCADE.name
+            ),
+            emulatorOverrides = mapOf(
+                ConsoleSystem.N64.name to com.example.model.EmulatorOverride(
+                    targetPath = "/custom_n64/roms/",
+                    autoExtractZip = false
+                )
+            ),
+            customEmulators = listOf(wonderSwan)
+        )
+
+        // Built-in override path and per-emulator auto-unzip
+        assertEquals(
+            listOf("custom_n64", "roms"),
+            com.example.tools.EmulatorRomSupport.defaultTargetSegments(ConsoleSystem.N64, settings)
+        )
+        assertEquals(
+            "/custom_n64/roms/",
+            com.example.tools.EmulatorRomSupport.effectiveTargetPathDisplay(ConsoleSystem.N64, settings)
+        )
+        assertFalse(com.example.tools.EmulatorRomSupport.effectiveAutoExtractZip(ConsoleSystem.N64, settings))
+        assertFalse(com.example.tools.EmulatorRomSupport.effectiveAutoExtractZip(ConsoleSystem.ARCADE, settings))
+
+        // Custom emulator extension & ZIP classification
+        assertEquals(
+            wonderSwan,
+            com.example.tools.EmulatorRomSupport.findCustomEmulatorForExtension("wsc", listOf(wonderSwan))
+        )
+        val wsZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            entryNames = listOf("Gunpey (Japan).ws", "readme.txt"),
+            relativeFolder = "/Downloads",
+            customEmulators = listOf(wonderSwan)
+        )
+        assertTrue(wsZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.CUSTOM_EMU, wsZip.system)
+        assertEquals("custom_ws", wsZip.customEmulatorId)
+        assertEquals("WonderSwan", wsZip.customEmulatorName)
+        assertTrue(wsZip.defaultExtractZip)
+
+        // Custom emulator target subdir resolution (avoiding double-nesting)
+        assertEquals(
+            listOf("roms", "wonderswan"),
+            com.example.tools.EmulatorRomSupport.resolveTargetSubdir(
+                system = ConsoleSystem.CUSTOM_EMU,
+                settings = settings,
+                treeDocId = "1A2B-3C4D:",
+                targetRootName = "USB",
+                customEmulatorId = "custom_ws"
+            )
+        )
+        assertEquals(
+            listOf("wonderswan"),
+            com.example.tools.EmulatorRomSupport.resolveTargetSubdir(
+                system = ConsoleSystem.CUSTOM_EMU,
+                settings = settings,
+                treeDocId = "1A2B-3C4D:roms",
+                targetRootName = "roms",
+                customEmulatorId = "custom_ws"
+            )
+        )
+
+        // Read-only Path Checker across Wii, GameCube, overridden N64, Arcade ZIP, and Custom Emulator
+        fun makeBackup(
+            id: String,
+            gameId: String,
+            title: String,
+            system: ConsoleSystem,
+            format: DiscFormat,
+            fileName: String,
+            relFolder: String,
+            customId: String? = null,
+            customName: String? = null
+        ) = GameBackup(
+            id = id,
+            gameId = gameId,
+            internalTitle = title,
+            displayTitle = title,
+            makerCode = "01",
+            region = DiscRegion.USA,
+            system = system,
+            discNumber = 0,
+            discVersion = 0,
+            format = format,
+            totalSizeBytes = 1024L,
+            virtualDiscSizeBytes = 1024L,
+            isDualLayer = false,
+            parts = listOf(DiscPart("content://$id", fileName, 1024L, 0)),
+            primaryUriString = "content://$id",
+            parentFolderUriString = "content://parent/$id",
+            rootMountUriString = "content://usb",
+            relativeFolderLabel = relFolder,
+            customEmulatorId = customId,
+            customEmulatorName = customName
+        )
+
+        val validWii = makeBackup(
+            "w1", "RMCE01", "Mario Kart Wii", ConsoleSystem.WII, DiscFormat.WBFS,
+            "RMCE01.wbfs", "/wbfs/Mario Kart Wii [RMCE01]"
+        )
+        val validGc = makeBackup(
+            "gc1", "GMSE01", "Super Mario Sunshine", ConsoleSystem.GAMECUBE, DiscFormat.ISO,
+            "game.iso", "/games/Super Mario Sunshine [GMSE01]"
+        )
+        val validN64Overridden = makeBackup(
+            "n64_ok", "N64AAA", "Super Mario 64", ConsoleSystem.N64, DiscFormat.ROM,
+            "Super Mario 64.z64", "/custom_n64/roms"
+        )
+        val wrongN64Folder = makeBackup(
+            "n64_bad", "N64BBB", "Zelda OOT", ConsoleSystem.N64, DiscFormat.ROM,
+            "Zelda (1).z64", "/not64/roms"
+        )
+        val validArcadeZip = makeBackup(
+            "arc_ok", "ARC123", "Metal Slug", ConsoleSystem.ARCADE, DiscFormat.ZIP_ROM,
+            "mslug.zip", "/roms/arcade"
+        )
+        val unextractedWsZip = makeBackup(
+            "ws_zip", "CS1234", "Gunpey", ConsoleSystem.CUSTOM_EMU, DiscFormat.ZIP_ROM,
+            "Gunpey.zip", "/roms/wonderswan",
+            customId = "custom_ws", customName = "WonderSwan"
+        )
+        val validWsRom = makeBackup(
+            "ws_ok", "CS5678", "Final Fantasy", ConsoleSystem.CUSTOM_EMU, DiscFormat.ROM,
+            "Final Fantasy.wsc", "/roms/wonderswan",
+            customId = "custom_ws", customName = "WonderSwan"
+        )
+
+        // Verify shouldExtractZip honours per-emulator override & custom emulator settings
+        assertFalse(com.example.tools.EmulatorRomSupport.shouldExtractZip(validArcadeZip, settings))
+        assertTrue(com.example.tools.EmulatorRomSupport.shouldExtractZip(unextractedWsZip, settings))
+
+        val report = SelectionTransferToolkit.checkBackupsMq1Paths(
+            backups = listOf(validWii, validGc, validN64Overridden, wrongN64Folder, validArcadeZip, unextractedWsZip, validWsRom),
+            targetLabel = "USB",
+            settings = settings
+        )
+        assertEquals(7, report.totalChecked)
+        assertEquals(5, report.validCount)
+        assertEquals(2, report.invalidCount)
+        val issueGameIds = report.issues.map { it.gameId }.toSet()
+        assertEquals(setOf("N64BBB", "CS1234"), issueGameIds)
+        val wsIssue = report.issues.first { it.gameId == "CS1234" }
+        assertEquals("WonderSwan", wsIssue.systemLabel)
+        assertTrue(wsIssue.reason.contains("ZIP"))
+    }
+
+    @Test
+    fun emulatorRomSupport_n64ByteOrderConversionAndGzArchiveInspection() {
+        // Canonical Big-Endian .z64 magic: 80 37 12 40 + 4-byte payload 01 02 03 04
+        val z64Expected = byteArrayOf(
+            0x80.toByte(), 0x37, 0x12, 0x40,
+            0x01, 0x02, 0x03, 0x04
+        )
+        // Byte-swapped .v64: 37 80 40 12 + 02 01 04 03
+        val v64Bytes = byteArrayOf(
+            0x37, 0x80.toByte(), 0x40, 0x12,
+            0x02, 0x01, 0x04, 0x03
+        )
+        // Little-endian .n64: 40 12 37 80 + 04 03 02 01
+        val n64Bytes = byteArrayOf(
+            0x40, 0x12, 0x37, 0x80.toByte(),
+            0x04, 0x03, 0x02, 0x01
+        )
+
+        assertEquals(
+            com.example.tools.N64ByteOrder.BIG_ENDIAN_Z64,
+            com.example.tools.EmulatorRomSupport.detectN64ByteOrder(z64Expected, z64Expected.size)
+        )
+        assertEquals(
+            com.example.tools.N64ByteOrder.BYTE_SWAPPED_V64,
+            com.example.tools.EmulatorRomSupport.detectN64ByteOrder(v64Bytes, v64Bytes.size)
+        )
+        assertEquals(
+            com.example.tools.N64ByteOrder.LITTLE_ENDIAN_N64,
+            com.example.tools.EmulatorRomSupport.detectN64ByteOrder(n64Bytes, n64Bytes.size)
+        )
+
+        val convertedV64 = v64Bytes.copyOf()
+        com.example.tools.EmulatorRomSupport.convertN64ChunkToBigEndianInPlace(
+            convertedV64,
+            convertedV64.size,
+            com.example.tools.N64ByteOrder.BYTE_SWAPPED_V64
+        )
+        assertArrayEquals(z64Expected, convertedV64)
+
+        val convertedN64 = n64Bytes.copyOf()
+        com.example.tools.EmulatorRomSupport.convertN64ChunkToBigEndianInPlace(
+            convertedN64,
+            convertedN64.size,
+            com.example.tools.N64ByteOrder.LITTLE_ENDIAN_N64
+        )
+        assertArrayEquals(z64Expected, convertedN64)
+
+        assertEquals("Super Mario 64.z64", com.example.tools.EmulatorRomSupport.resolveN64TargetFileName("Super Mario 64.v64", true))
+        assertEquals("Zelda OOT.z64", com.example.tools.EmulatorRomSupport.resolveN64TargetFileName("Zelda OOT.n64", true))
+        assertEquals("Super Mario 64.v64", com.example.tools.EmulatorRomSupport.resolveN64TargetFileName("Super Mario 64.v64", false))
+
+        // .gz archive inspection for N64 and SNES
+        val n64Gz = com.example.tools.EmulatorRomSupport.inspectGzForRetroRom("Super Mario 64.v64.gz", "/Downloads")
+        assertTrue(n64Gz.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.N64, n64Gz.system)
+        assertEquals("Super Mario 64.v64", n64Gz.primaryEntryName)
+        assertTrue(n64Gz.defaultExtractZip)
+
+        val snesGz = com.example.tools.EmulatorRomSupport.inspectGzForRetroRom("Chrono Trigger.sfc.gz", "/Downloads")
+        assertTrue(snesGz.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.SNES, snesGz.system)
+        assertEquals("Chrono Trigger.sfc", snesGz.primaryEntryName)
+        assertEquals(DiscFormat.ZIP_ROM, DiscFormat.fromExtension("gz"))
+        assertEquals(DiscFormat.ZIP_ROM, DiscFormat.fromExtension("7z"))
+    }
+
+    @Test
+    fun autoConvertSwitchAndOnlyWiiMode_previewSummaryAndFilters() {
+        val wiiIso = GameBackup(
+            id = "w1",
+            gameId = "RMCE01",
+            internalTitle = "Mario Kart Wii",
+            displayTitle = "Mario Kart Wii",
+            makerCode = "01",
+            region = DiscRegion.USA,
+            system = ConsoleSystem.WII,
+            discNumber = 0,
+            discVersion = 0,
+            format = DiscFormat.ISO,
+            totalSizeBytes = 4_699_979_776L,
+            virtualDiscSizeBytes = 4_699_979_776L,
+            isDualLayer = false,
+            parts = listOf(DiscPart("content://w1", "MarioKartWii.iso", 4_699_979_776L, 0)),
+            primaryUriString = "content://w1",
+            parentFolderUriString = "content://p",
+            rootMountUriString = "content://r",
+            relativeFolderLabel = "/Downloads"
+        )
+        val gcIso = wiiIso.copy(
+            id = "gc1",
+            gameId = "GMSE01",
+            internalTitle = "Super Mario Sunshine",
+            displayTitle = "Super Mario Sunshine",
+            system = ConsoleSystem.GAMECUBE,
+            parts = listOf(DiscPart("content://gc1", "Sunshine.gcm", 1_459_978_240L, 0)),
+            format = DiscFormat.GCM
+        )
+        val n64V64 = wiiIso.copy(
+            id = "n64_1",
+            gameId = "N64SM6",
+            internalTitle = "Super Mario 64",
+            displayTitle = "Super Mario 64",
+            system = ConsoleSystem.N64,
+            format = DiscFormat.ROM,
+            parts = listOf(DiscPart("content://n64", "Super Mario 64.v64", 8_388_608L, 0))
+        )
+
+        val settingsOn = com.example.model.AppSettings(autoConvertAndFormat = true)
+        val settingsOff = com.example.model.AppSettings(autoConvertAndFormat = false)
+
+        // Auto-Convert ON: Wii -> /wbfs/, GC -> /games/.../game.iso, N64 .v64 -> .z64
+        assertEquals(
+            "USB/wbfs/Mario Kart Wii [RMCE01]/RMCE01.wbfs",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(wiiIso, "USB", true, settings = settingsOn, autoConvertAndFormat = true)
+        )
+        assertEquals(
+            "USB/games/Super Mario Sunshine [GMSE01]/game.iso",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(gcIso, "USB", true, settings = settingsOn, autoConvertAndFormat = true)
+        )
+        assertEquals(
+            "USB/not64/roms/Super Mario 64.z64",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(n64V64, "USB", true, settings = settingsOn, autoConvertAndFormat = true)
+        )
+        assertTrue(SelectionTransferToolkit.summarizeStandardDefaults(settingsOn).contains("Auto: AN"))
+
+        // Auto-Convert OFF: 1:1 unmodified copy directly to target root
+        assertEquals(
+            "USB/MarioKartWii.iso (1:1 unverändert)",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(wiiIso, "USB", true, settings = settingsOff, autoConvertAndFormat = false)
+        )
+        assertEquals(
+            "USB/Sunshine.gcm (1:1 unverändert)",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(gcIso, "USB", true, settings = settingsOff, autoConvertAndFormat = false)
+        )
+        assertEquals(
+            "USB/Super Mario 64.v64 (1:1 unverändert)",
+            SelectionTransferToolkit.buildMq1TargetPathPreview(n64V64, "USB", true, settings = settingsOff, autoConvertAndFormat = false)
+        )
+        assertTrue(SelectionTransferToolkit.summarizeStandardDefaults(settingsOff).contains("1:1 unverändert"))
+
+        // "Nur Wii" mode: only Wii + Alle + Split Sets + Warnungen remain visible in library filters
+        val onlyWiiSettings = com.example.model.AppSettings(
+            enabledSystems = setOf(ConsoleSystem.WII.name),
+            customEmulators = listOf(
+                com.example.model.CustomEmulatorConfig(
+                    id = "custom_ws",
+                    name = "WonderSwan",
+                    extensions = listOf("ws"),
+                    targetPath = "/roms/ws/",
+                    autoExtractZip = true,
+                    enabled = false
+                )
+            )
+        )
+        val filterKeys = onlyWiiSettings.buildVisibleLibraryFilters().map { it.key }
+        assertEquals(
+            listOf(
+                com.example.model.LibraryFilterOption.KEY_ALL,
+                ConsoleSystem.WII.name,
+                com.example.model.LibraryFilterOption.KEY_SPLIT_ONLY,
+                com.example.model.LibraryFilterOption.KEY_ISSUES_ONLY
+            ),
+            filterKeys
+        )
+    }
 }
+
+
+
 
 

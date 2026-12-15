@@ -81,7 +81,6 @@ import com.example.io.BinaryUtils
 import com.example.model.GameBackup
 import com.example.model.LibrarySortOrder
 import com.example.model.StorageSourceType
-import com.example.model.SystemFilter
 import com.example.ui.components.GameBackupCard
 import com.example.ui.theme.BackdropDeepNavy
 import com.example.viewmodel.LibraryUiState
@@ -96,7 +95,7 @@ fun LibraryScreen(
     onRescan: () -> Unit,
     onSourceTabChange: (StorageSourceType) -> Unit,
     onSearchChange: (String) -> Unit,
-    onFilterChange: (SystemFilter) -> Unit,
+    onFilterChange: (String) -> Unit,
     onSortChange: (LibrarySortOrder) -> Unit,
     onCardClick: (GameBackup) -> Unit,
     onToggleSelect: (String) -> Unit,
@@ -481,11 +480,12 @@ fun LibraryScreen(
             contentPadding = PaddingValues(vertical = 8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(SystemFilter.entries) { filter ->
+            items(state.availableFilters, key = { it.key }) { filter ->
                 FilterChip(
-                    selected = state.systemFilter == filter,
-                    onClick = { onFilterChange(filter) },
-                    label = { Text(filter.label) }
+                    selected = state.activeFilterKey == filter.key,
+                    onClick = { onFilterChange(filter.key) },
+                    label = { Text(filter.label) },
+                    modifier = Modifier.testTag("library_filter_${filter.key.lowercase()}")
                 )
             }
         }

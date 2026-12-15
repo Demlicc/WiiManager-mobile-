@@ -2,6 +2,7 @@ package com.example.model
 
 enum class JobOperationType(val label: String) {
     TRANSFER_ORGANIZED("Transfer to Drive"),
+    COPY_RAW_UNMODIFIED("1:1 Kopie (unverändert)"),
     CONVERT_ISO_TO_WBFS("ISO → WBFS"),
     CONVERT_WBFS_TO_ISO("WBFS → ISO"),
     CONVERT_ISO_TO_CISO("ISO → CISO"),
@@ -9,6 +10,9 @@ enum class JobOperationType(val label: String) {
     CONVERT_CISO_TO_WBFS("CISO → WBFS"),
     CONVERT_RVZ_TO_ISO("RVZ / WIA → ISO"),
     CONVERT_RVZ_TO_WBFS("RVZ / WIA → WBFS"),
+    CONVERT_GCM_TO_ISO("GCM → ISO (Nintendont)"),
+    TRANSFER_RETRO_ROM("Retro ROM → Emulator"),
+    EXTRACT_RETRO_ZIP("Archiv entpacken → Emulator"),
     SPLIT_FILE("Split Image"),
     MERGE_PARTS("Merge Split Parts"),
     VERIFY_INTEGRITY("Verify & Hash"),

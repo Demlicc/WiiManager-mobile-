@@ -12,6 +12,64 @@ data class MountedFolder(
     val sourceType: StorageSourceType = StorageSourceType.INTERNAL
 )
 
+/**
+ * Per-emulator customization for any built-in Wii emulator (custom USB/SD target path and ZIP auto-extract).
+ */
+data class EmulatorOverride(
+    val targetPath: String = "",
+    val autoExtractZip: Boolean = true
+)
+
+/**
+ * User-defined custom emulator entry configured under Tools -> Systeme & Emulatoren.
+ */
+data class CustomEmulatorConfig(
+    val id: String,
+    val name: String,
+    val extensions: List<String>,
+    val targetPath: String,
+    val autoExtractZip: Boolean = true,
+    val enabled: Boolean = true
+) {
+    val normalizedExtensions: Set<String>
+        get() = extensions
+            .map { it.trim().trimStart('.').lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    val displayTargetPath: String
+        get() = EmulatorPathRules.normalizeTargetPath(targetPath)
+}
+
+object EmulatorPathRules {
+    val DEFAULT_ENABLED_SYSTEMS: Set<String> = ConsoleSystem.BUILT_IN_SELECTABLE
+        .map { it.name }
+        .toSet()
+
+    fun parseTargetPathSegments(rawPath: String): List<String> {
+        return rawPath
+            .replace('\\', '/')
+            .split('/')
+            .map { seg ->
+                seg.replace(Regex("[\\\\:*?\"<>|\\p{Cntrl}]"), "").trim()
+            }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+    }
+
+    fun normalizeTargetPath(rawPath: String): String {
+        val segments = parseTargetPathSegments(rawPath)
+        return if (segments.isEmpty()) "/roms/" else "/${segments.joinToString("/")}/"
+    }
+
+    fun parseExtensionsInput(rawInput: String): List<String> {
+        return rawInput
+            .split(',', ';', ' ', '\n', '\t')
+            .map { it.trim().trimStart('.').lowercase() }
+            .filter { it.isNotEmpty() && it.all { ch -> ch.isLetterOrDigit() } }
+            .distinct()
+    }
+}
+
 data class AppSettings(
     val mountedFolders: List<MountedFolder> = emptyList(),
     val targetDriveUri: String? = null,
@@ -23,8 +81,14 @@ data class AppSettings(
     val wbfsSectorShift: Int = 21, // 1 << 21 = 2 MiB (Single Layer standard)
     val ioBufferSizeKb: Int = 4096, // 4 MiB high-throughput streaming buffer
     val defaultConvertWiiIsoToWbfs: Boolean = true,
+    val autoConvertAndFormat: Boolean = true,
     val defaultVerifyAfterTransfer: Boolean = false,
-    val hasSeenOnboarding: Boolean = false
+    val hasSeenOnboarding: Boolean = false,
+    val useWii64Folder: Boolean = false,
+    val autoExtractRetroZipOnTransfer: Boolean = true,
+    val enabledSystems: Set<String> = EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS,
+    val emulatorOverrides: Map<String, EmulatorOverride> = emptyMap(),
+    val customEmulators: List<CustomEmulatorConfig> = emptyList()
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {
@@ -35,5 +99,45 @@ data class AppSettings(
             }
             else -> defaultSplitPreset.maxBytes
         }
+    }
+
+    fun isSystemEnabled(system: ConsoleSystem): Boolean {
+        return when (system) {
+            ConsoleSystem.CUSTOM_EMU -> customEmulators.any { it.enabled }
+            ConsoleSystem.UNKNOWN -> true
+            else -> system.name in enabledSystems
+        }
+    }
+
+    fun isBackupSystemEnabled(backup: GameBackup): Boolean {
+        if (backup.system == ConsoleSystem.CUSTOM_EMU) {
+            val id = backup.customEmulatorId ?: return customEmulators.any { it.enabled }
+            return customEmulators.firstOrNull { it.id == id }?.enabled ?: false
+        }
+        return isSystemEnabled(backup.system)
+    }
+
+    fun activeCustomEmulators(): List<CustomEmulatorConfig> =
+        customEmulators.filter { it.enabled }
+
+    fun findCustomEmulator(id: String?): CustomEmulatorConfig? =
+        if (id.isNullOrBlank()) null else customEmulators.firstOrNull { it.id == id }
+
+    /**
+     * Builds the dynamic Library filter chips containing ONLY enabled built-in systems
+     * and enabled user-defined custom emulators, plus utility filters.
+     */
+    fun buildVisibleLibraryFilters(): List<LibraryFilterOption> = buildList {
+        add(LibraryFilterOption(LibraryFilterOption.KEY_ALL, "Alle"))
+        ConsoleSystem.BUILT_IN_SELECTABLE.forEach { sys ->
+            if (sys.name in enabledSystems) {
+                add(LibraryFilterOption(sys.name, sys.label))
+            }
+        }
+        customEmulators.filter { it.enabled }.forEach { custom ->
+            add(LibraryFilterOption(LibraryFilterOption.customKey(custom.id), custom.name))
+        }
+        add(LibraryFilterOption(LibraryFilterOption.KEY_SPLIT_ONLY, "Split Sets"))
+        add(LibraryFilterOption(LibraryFilterOption.KEY_ISSUES_ONLY, "Warnungen"))
     }
 }

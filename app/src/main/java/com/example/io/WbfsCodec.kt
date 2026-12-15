@@ -699,7 +699,7 @@ object WbfsCodec {
                     } else {
                         BinaryUtils.WII_SL_SIZE
                     }
-                    ConsoleSystem.UNKNOWN -> (highestUsed + 1).toLong() * blockSize
+                    else -> (highestUsed + 1).toLong() * blockSize
                 }
 
                 val totalBlocks = ((targetIsoSize + blockSize - 1L) / blockSize).toInt()

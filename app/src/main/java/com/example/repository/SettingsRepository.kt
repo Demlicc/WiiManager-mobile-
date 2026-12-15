@@ -9,6 +9,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
+import com.example.model.ConsoleSystem
+import com.example.model.CustomEmulatorConfig
+import com.example.model.EmulatorOverride
+import com.example.model.EmulatorPathRules
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSourceType
@@ -32,8 +36,14 @@ class SettingsRepository(private val context: Context) {
         val WBFS_SHIFT = intPreferencesKey("wbfs_sector_shift")
         val BUFFER_KB = intPreferencesKey("io_buffer_kb")
         val DEFAULT_CONVERT_WBFS = booleanPreferencesKey("default_convert_wbfs")
+        val AUTO_CONVERT_AND_FORMAT = booleanPreferencesKey("auto_convert_and_format")
         val DEFAULT_VERIFY_TRANSFER = booleanPreferencesKey("default_verify_transfer")
         val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
+        val USE_WII64_FOLDER = booleanPreferencesKey("use_wii64_folder")
+        val AUTO_EXTRACT_RETRO_ZIP = booleanPreferencesKey("auto_extract_retro_zip")
+        val ENABLED_SYSTEMS = stringPreferencesKey("enabled_systems_serialized")
+        val EMULATOR_OVERRIDES = stringPreferencesKey("emulator_overrides_serialized")
+        val CUSTOM_EMULATORS = stringPreferencesKey("custom_emulators_serialized")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -42,6 +52,13 @@ class SettingsRepository(private val context: Context) {
         val splitPreset = prefs[Keys.SPLIT_PRESET]?.let { name ->
             SplitPreset.entries.firstOrNull { it.name == name }
         } ?: SplitPreset.FAT32_4GB
+
+        val enabledSystems = prefs[Keys.ENABLED_SYSTEMS]?.let { raw ->
+            parseEnabledSystems(raw)
+        } ?: EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS
+
+        val overrides = parseEmulatorOverrides(prefs[Keys.EMULATOR_OVERRIDES].orEmpty())
+        val customEmulators = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty())
 
         AppSettings(
             mountedFolders = folders,
@@ -54,8 +71,14 @@ class SettingsRepository(private val context: Context) {
             wbfsSectorShift = prefs[Keys.WBFS_SHIFT] ?: 21,
             ioBufferSizeKb = (prefs[Keys.BUFFER_KB] ?: 4096).coerceIn(1024, 8192),
             defaultConvertWiiIsoToWbfs = prefs[Keys.DEFAULT_CONVERT_WBFS] ?: true,
+            autoConvertAndFormat = prefs[Keys.AUTO_CONVERT_AND_FORMAT] ?: true,
             defaultVerifyAfterTransfer = prefs[Keys.DEFAULT_VERIFY_TRANSFER] ?: false,
-            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false
+            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
+            useWii64Folder = prefs[Keys.USE_WII64_FOLDER] ?: false,
+            autoExtractRetroZipOnTransfer = prefs[Keys.AUTO_EXTRACT_RETRO_ZIP] ?: true,
+            enabledSystems = enabledSystems,
+            emulatorOverrides = overrides,
+            customEmulators = customEmulators
         )
     }
 
@@ -147,6 +170,109 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateEmulatorSettings(
+        useWii64Folder: Boolean,
+        autoExtractRetroZipOnTransfer: Boolean
+    ) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.USE_WII64_FOLDER] = useWii64Folder
+            prefs[Keys.AUTO_EXTRACT_RETRO_ZIP] = autoExtractRetroZipOnTransfer
+        }
+    }
+
+    suspend fun updateAutoConvertAndFormat(enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CONVERT_AND_FORMAT] = enabled
+        }
+    }
+
+    suspend fun updateEnabledSystems(
+        enabledSystems: Set<String>,
+        disableCustomEmulators: Boolean = false
+    ) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.ENABLED_SYSTEMS] = serializeEnabledSystems(enabledSystems)
+            if (disableCustomEmulators) {
+                val updatedCustom = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty())
+                    .map { it.copy(enabled = false) }
+                prefs[Keys.CUSTOM_EMULATORS] = serializeCustomEmulators(updatedCustom)
+            }
+        }
+    }
+
+    suspend fun setOnlyWiiMode() {
+        updateEnabledSystems(
+            enabledSystems = setOf(ConsoleSystem.WII.name),
+            disableCustomEmulators = true
+        )
+    }
+
+    suspend fun toggleSystemEnabled(system: ConsoleSystem, enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val current = prefs[Keys.ENABLED_SYSTEMS]?.let { parseEnabledSystems(it) }
+                ?: EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS
+            val updated = if (enabled) current + system.name else current - system.name
+            prefs[Keys.ENABLED_SYSTEMS] = serializeEnabledSystems(updated)
+        }
+    }
+
+    suspend fun updateEmulatorOverride(
+        system: ConsoleSystem,
+        targetPath: String,
+        autoExtractZip: Boolean
+    ) {
+        val cleanPath = EmulatorPathRules.normalizeTargetPath(targetPath)
+        context.tinyWiiDataStore.edit { prefs ->
+            val current = parseEmulatorOverrides(prefs[Keys.EMULATOR_OVERRIDES].orEmpty()).toMutableMap()
+            current[system.name] = EmulatorOverride(
+                targetPath = cleanPath,
+                autoExtractZip = autoExtractZip
+            )
+            prefs[Keys.EMULATOR_OVERRIDES] = serializeEmulatorOverrides(current)
+            if (system == ConsoleSystem.N64) {
+                prefs[Keys.USE_WII64_FOLDER] = cleanPath.equals("/wii64/roms/", ignoreCase = true)
+            }
+        }
+    }
+
+    suspend fun upsertCustomEmulator(config: CustomEmulatorConfig) {
+        val sanitized = config.copy(
+            name = config.name.replace("\t", " ").replace("\n", " ").trim(),
+            extensions = config.extensions
+                .map { it.trim().trimStart('.').lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct(),
+            targetPath = EmulatorPathRules.normalizeTargetPath(config.targetPath)
+        )
+        context.tinyWiiDataStore.edit { prefs ->
+            val current = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty()).toMutableList()
+            val idx = current.indexOfFirst { it.id == sanitized.id }
+            if (idx >= 0) {
+                current[idx] = sanitized
+            } else {
+                current.add(sanitized)
+            }
+            prefs[Keys.CUSTOM_EMULATORS] = serializeCustomEmulators(current)
+        }
+    }
+
+    suspend fun toggleCustomEmulatorEnabled(id: String, enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val updated = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty()).map { item ->
+                if (item.id == id) item.copy(enabled = enabled) else item
+            }
+            prefs[Keys.CUSTOM_EMULATORS] = serializeCustomEmulators(updated)
+        }
+    }
+
+    suspend fun deleteCustomEmulator(id: String) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val updated = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty())
+                .filterNot { it.id == id }
+            prefs[Keys.CUSTOM_EMULATORS] = serializeCustomEmulators(updated)
+        }
+    }
+
     private fun serializeMountedFolders(list: List<MountedFolder>): String {
         return list.joinToString("\n") { folder ->
             val safeName = folder.displayName.replace("\t", " ").replace("\n", " ")
@@ -171,5 +297,78 @@ class SettingsRepository(private val context: Context) {
                     sourceType = parsedSource
                 )
             }
+    }
+
+    companion object {
+        private const val EMPTY_SET_SENTINEL = "__NONE__"
+
+        fun serializeEnabledSystems(enabled: Set<String>): String {
+            if (enabled.isEmpty()) return EMPTY_SET_SENTINEL
+            return enabled.sorted().joinToString(",")
+        }
+
+        fun parseEnabledSystems(raw: String): Set<String> {
+            if (raw.isBlank()) return EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS
+            if (raw.trim() == EMPTY_SET_SENTINEL) return emptySet()
+            val validNames = ConsoleSystem.BUILT_IN_SELECTABLE.map { it.name }.toSet()
+            return raw.split(',')
+                .map { it.trim() }
+                .filter { it in validNames }
+                .toSet()
+        }
+
+        fun serializeEmulatorOverrides(map: Map<String, EmulatorOverride>): String {
+            return map.entries.joinToString("\n") { (sysName, ov) ->
+                val safePath = ov.targetPath.replace("\t", "").replace("\n", "").trim()
+                "$sysName\t$safePath\t${ov.autoExtractZip}"
+            }
+        }
+
+        fun parseEmulatorOverrides(raw: String): Map<String, EmulatorOverride> {
+            if (raw.isBlank()) return emptyMap()
+            val out = LinkedHashMap<String, EmulatorOverride>()
+            raw.lines().filter { it.isNotBlank() }.forEach { line ->
+                val parts = line.split("\t")
+                val sysName = parts.getOrNull(0)?.trim().orEmpty()
+                if (sysName.isNotEmpty()) {
+                    val path = parts.getOrNull(1)?.trim().orEmpty()
+                    val autoExtract = parts.getOrNull(2)?.toBooleanStrictOrNull() ?: true
+                    out[sysName] = EmulatorOverride(targetPath = path, autoExtractZip = autoExtract)
+                }
+            }
+            return out
+        }
+
+        fun serializeCustomEmulators(list: List<CustomEmulatorConfig>): String {
+            return list.joinToString("\n") { cfg ->
+                val safeId = cfg.id.replace("\t", "").replace("\n", "").trim()
+                val safeName = cfg.name.replace("\t", " ").replace("\n", " ").trim()
+                val safeExts = cfg.normalizedExtensions.sorted().joinToString(",")
+                val safePath = cfg.displayTargetPath.replace("\t", "").replace("\n", "")
+                "$safeId\t$safeName\t$safeExts\t$safePath\t${cfg.autoExtractZip}\t${cfg.enabled}"
+            }
+        }
+
+        fun parseCustomEmulators(raw: String): List<CustomEmulatorConfig> {
+            if (raw.isBlank()) return emptyList()
+            return raw.lines().filter { it.isNotBlank() }.mapNotNull { line ->
+                val parts = line.split("\t")
+                val id = parts.getOrNull(0)?.trim().orEmpty()
+                val name = parts.getOrNull(1)?.trim().orEmpty()
+                if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
+                val exts = EmulatorPathRules.parseExtensionsInput(parts.getOrNull(2).orEmpty())
+                val path = EmulatorPathRules.normalizeTargetPath(parts.getOrNull(3).orEmpty())
+                val autoExtract = parts.getOrNull(4)?.toBooleanStrictOrNull() ?: true
+                val enabled = parts.getOrNull(5)?.toBooleanStrictOrNull() ?: true
+                CustomEmulatorConfig(
+                    id = id,
+                    name = name,
+                    extensions = exts,
+                    targetPath = path,
+                    autoExtractZip = autoExtract,
+                    enabled = enabled
+                )
+            }
+        }
     }
 }

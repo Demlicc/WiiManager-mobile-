@@ -13,6 +13,7 @@ import com.example.model.AppSettings
 import com.example.model.BackupJob
 import com.example.model.CheatEntry
 import com.example.model.ConsoleSystem
+import com.example.model.CustomEmulatorConfig
 import com.example.model.DiscFormat
 import com.example.model.DiscPart
 import com.example.model.DiscVerificationReport
@@ -22,6 +23,7 @@ import com.example.model.HomebrewApp
 import com.example.model.HomebrewCatalogState
 import com.example.model.HomebrewCategory
 import com.example.model.JobOperationType
+import com.example.model.LibraryFilterOption
 import com.example.model.LibrarySortOrder
 import com.example.model.LogEntry
 import com.example.model.LogSeverity
@@ -29,7 +31,6 @@ import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSourceType
 import com.example.model.StorageSpaceInfo
-import com.example.model.SystemFilter
 import com.example.model.WadFileInfo
 import com.example.repository.BackupLibraryRepository
 import com.example.repository.JobQueueManager
@@ -95,7 +96,8 @@ data class LibraryUiState(
     val internalBackupCount: Int = 0,
     val externalBackupCount: Int = 0,
     val searchQuery: String = "",
-    val systemFilter: SystemFilter = SystemFilter.ALL,
+    val activeFilterKey: String = LibraryFilterOption.KEY_ALL,
+    val availableFilters: List<LibraryFilterOption> = AppSettings().buildVisibleLibraryFilters(),
     val sortOrder: LibrarySortOrder = LibrarySortOrder.TITLE_ASC,
     val selectedIds: Set<String> = emptySet(),
     val isScanning: Boolean = false,
@@ -137,7 +139,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _allBackups = MutableStateFlow<List<GameBackup>>(emptyList())
     private val _selectedSourceTab = MutableStateFlow(StorageSourceType.INTERNAL)
     private val _searchQuery = MutableStateFlow("")
-    private val _systemFilter = MutableStateFlow(SystemFilter.ALL)
+    private val _activeFilterKey = MutableStateFlow(LibraryFilterOption.KEY_ALL)
     private val _sortOrder = MutableStateFlow(LibrarySortOrder.TITLE_ASC)
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _isScanning = MutableStateFlow(false)
@@ -215,11 +217,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val filterParamsFlow = combine(
         _selectedSourceTab,
         _searchQuery,
-        _systemFilter,
+        _activeFilterKey,
         _sortOrder,
         _selectedIds
-    ) { sourceTab, query, filter, sort, selected ->
-        FilterParams(sourceTab, query, filter, sort, selected)
+    ) { sourceTab, query, filterKey, sort, selected ->
+        FilterParams(sourceTab, query, filterKey, sort, selected)
     }
 
     private val scanStateFlow = combine(
@@ -248,12 +250,18 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         scanStateFlow,
         coverAndSpaceFlow
     ) { settings, backups, filterParams, scanParams, coverSpace ->
+        val availableFilters = settings.buildVisibleLibraryFilters()
+        val effectiveFilterKey = if (availableFilters.any { it.key == filterParams.filterKey }) {
+            filterParams.filterKey
+        } else {
+            LibraryFilterOption.KEY_ALL
+        }
         // Strict separation: never mix Internal Storage and USB/SD-Card backups in the visible list
         val sourceBackups = backups.filter { it.sourceType == filterParams.sourceTab }
         val filtered = filterAndSort(
             backups = sourceBackups,
             query = filterParams.query,
-            filter = filterParams.filter,
+            filterKey = effectiveFilterKey,
             sortOrder = filterParams.sort
         )
         val detail = scanParams.detailId?.let { id -> backups.firstOrNull { it.id == id } }
@@ -266,7 +274,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             internalBackupCount = backups.count { it.sourceType == StorageSourceType.INTERNAL },
             externalBackupCount = backups.count { it.sourceType == StorageSourceType.USB_SD },
             searchQuery = filterParams.query,
-            systemFilter = filterParams.filter,
+            activeFilterKey = effectiveFilterKey,
+            availableFilters = availableFilters,
             sortOrder = filterParams.sort,
             selectedIds = filterParams.selected.intersect(visibleIdSet),
             isScanning = scanParams.isScanning,
@@ -346,7 +355,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private data class FilterParams(
         val sourceTab: StorageSourceType,
         val query: String,
-        val filter: SystemFilter,
+        val filterKey: String,
         val sort: LibrarySortOrder,
         val selected: Set<String>
     )
@@ -380,6 +389,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         coverBatchJob = viewModelScope.launch(Dispatchers.IO) {
             var anyAdded = false
             backups.distinctBy { it.gameId }.forEach { backup ->
+                if (backup.system.isRetroEmulator) return@forEach
                 val gid = backup.gameId
                 if (!CoverArtManager.isValidGameId(gid)) return@forEach
                 launch {
@@ -566,15 +576,34 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 scrubUpdatePartitions = settings.scrubUpdatePartitions,
                 wbfsSectorShift = settings.wbfsSectorShift,
                 splitBytes = splitBytes,
-                settings = settings
+                settings = settings,
+                autoConvertAndFormat = settings.autoConvertAndFormat
             )
         }
         clearSelection()
         _activeDialog.value = null
         _detailBackupId.value = null
-        val subFolderHint = if (backups.all { it.system == ConsoleSystem.GAMECUBE }) "games" else "wbfs"
         val verb = if (isImport) "Import" else "Übertragung"
-        _snackbarMessage.value = "$verb gestartet (${backups.size}) → $destRootName/$subFolderHint/"
+        if (!settings.autoConvertAndFormat) {
+            _snackbarMessage.value = "$verb gestartet (${backups.size}) → $destRootName/ (1:1 unverändert)"
+            return
+        }
+        val subFolderHint = when {
+            backups.all { it.system == ConsoleSystem.GAMECUBE } -> "games/"
+            backups.all { it.system.isRetroEmulator } -> {
+                val distinctKeys = backups.map { it.system to it.customEmulatorId }.distinct()
+                if (distinctKeys.size == 1) {
+                    val (sys, customId) = distinctKeys.first()
+                    com.example.tools.EmulatorRomSupport
+                        .defaultTargetSegments(sys, settings, customId)
+                        .joinToString("/") + "/"
+                } else {
+                    "Emulator-Ordner/"
+                }
+            }
+            else -> "wbfs/"
+        }
+        _snackbarMessage.value = "$verb gestartet (${backups.size}) → $destRootName/$subFolderHint"
     }
 
     // --- SAF Import from Internal Storage -> USB / SD / Target ---
@@ -596,13 +625,14 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
 
-                val parsedBackups = libraryRepo.parsePickedDocumentsForImport(uris)
+                val currentSettings = settingsRepo.settingsFlow.first()
+                val parsedBackups = libraryRepo.parsePickedDocumentsForImport(uris, currentSettings)
                 if (parsedBackups.isEmpty()) {
-                    _snackbarMessage.value = "No supported Wii/GameCube backup files selected"
+                    _snackbarMessage.value = "Keine unterstützten Wii-, GameCube- oder Emulator-Dateien ausgewählt"
                     return@launch
                 }
                 parsedBackups.forEach { b ->
-                    if (CoverArtManager.isValidGameId(b.gameId)) {
+                    if (!b.system.isRetroEmulator && CoverArtManager.isValidGameId(b.gameId)) {
                         CoverArtManager.getOrFetchCover(
                             context, b.gameId, b.displayTitle, b.system, b.region, CoverArtType.COVER_3D
                         )?.let { file ->
@@ -611,21 +641,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
-                val defaultTarget = resolveValidDefaultTarget()
-                if (defaultTarget != null) {
-                    enqueueGamesWithDefaultSettings(
-                        backups = parsedBackups,
-                        destRootUri = defaultTarget.first,
-                        destRootName = defaultTarget.second,
-                        isImport = true
-                    )
-                } else {
-                    _pendingTargetRequest.value = PendingTargetRequest.GamesImportOrTransfer(
-                        backups = parsedBackups,
-                        isImportFromExternalPicker = true
-                    )
-                    _snackbarMessage.value = "Bitte einmalig Ziel-Laufwerk (USB/SD) auswählen"
-                }
+                // Resolve & persist any writable mounted USB/SD folder before opening dialog
+                resolveValidDefaultTarget()
+                _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+                    backups = parsedBackups,
+                    isImportFromExternalPicker = true
+                )
             } catch (e: Exception) {
                 val msg = e.message ?: "Failed to inspect selected files"
                 _snackbarMessage.value = msg
@@ -637,30 +658,22 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun openTransferDialogForSelection() {
         val selected = uiState.value.allBackups.filter { it.id in uiState.value.selectedIds }
         if (selected.isEmpty()) return
-        transferGamesAutomaticallyOrPromptTarget(selected)
+        viewModelScope.launch {
+            resolveValidDefaultTarget()
+            _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+                backups = selected,
+                isImportFromExternalPicker = false
+            )
+        }
     }
 
     fun openTransferDialogForSingle(backup: GameBackup) {
-        transferGamesAutomaticallyOrPromptTarget(listOf(backup))
-    }
-
-    private fun transferGamesAutomaticallyOrPromptTarget(backups: List<GameBackup>) {
         viewModelScope.launch {
-            val defaultTarget = resolveValidDefaultTarget()
-            if (defaultTarget != null) {
-                enqueueGamesWithDefaultSettings(
-                    backups = backups,
-                    destRootUri = defaultTarget.first,
-                    destRootName = defaultTarget.second,
-                    isImport = false
-                )
-            } else {
-                _pendingTargetRequest.value = PendingTargetRequest.GamesImportOrTransfer(
-                    backups = backups,
-                    isImportFromExternalPicker = false
-                )
-                _snackbarMessage.value = "Bitte einmalig Ziel-Laufwerk (USB/SD) auswählen"
-            }
+            resolveValidDefaultTarget()
+            _activeDialog.value = ActiveBackupDialog.ImportTransfer(
+                backups = listOf(backup),
+                isImportFromExternalPicker = false
+            )
         }
     }
 
@@ -675,7 +688,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         splitPreset: SplitPreset,
         customSplitMb: Int,
         customFolderName: String? = null,
-        customFileBaseName: String? = null
+        customFileBaseName: String? = null,
+        extractRetroZip: Boolean? = null,
+        autoConvertAndFormat: Boolean = true
     ) {
         viewModelScope.launch {
             val writable = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -699,7 +714,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 }
             } == true
             if (!hasCurrentValid) {
-                persistDefaultTargetDrive(destRootUri, destRootName)
+                persistDefaultTargetDrive(destRootUri, explicitName = destRootName)
             }
             val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
                 (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
@@ -718,13 +733,19 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     splitBytes = splitBytes,
                     settings = settings,
                     customFolderName = if (backups.size == 1) customFolderName else null,
-                    customFileBaseName = if (backups.size == 1) customFileBaseName else null
+                    customFileBaseName = if (backups.size == 1) customFileBaseName else null,
+                    extractRetroZip = extractRetroZip,
+                    autoConvertAndFormat = autoConvertAndFormat
                 )
             }
             clearSelection()
             _activeDialog.value = null
             _detailBackupId.value = null
-            _snackbarMessage.value = "Queued ${backups.size} import/transfer job(s) -> $destRootName"
+            _snackbarMessage.value = if (autoConvertAndFormat) {
+                "Übertragung gestartet (${backups.size}) → $destRootName"
+            } else {
+                "1:1 Kopie gestartet (${backups.size}) → $destRootName/ (unverändert)"
+            }
         }
     }
 
@@ -949,20 +970,22 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Strictly read-only mq1 / USB Loader GX path check on the target drive (or scanned library).
+     * Strictly read-only Path Checker on the target drive (or scanned library) covering
+     * Wii (/wbfs/), GameCube (/games/), and active built-in/custom emulator folders.
      * Never renames, moves, creates, or modifies any files or folders.
      */
     fun checkTargetDriveMq1Paths() {
         val state = uiState.value
-        val targetUriStr = state.settings.targetDriveUri
-        val targetName = state.settings.targetDriveName ?: "Ziel-Laufwerk"
+        val currentSettings = state.settings
+        val targetUriStr = currentSettings.targetDriveUri
+        val targetName = currentSettings.targetDriveName ?: "Ziel-Laufwerk"
         if (targetUriStr.isNullOrBlank() && state.allBackups.isEmpty()) {
             _snackbarMessage.value = "Bitte zuerst ein Ziel-Laufwerk wählen oder Ordner mounten"
             return
         }
         viewModelScope.launch {
             _isScanning.value = true
-            _scanStatusText.value = "Prüfe mq1-Pfade auf $targetName (nur lesend)…"
+            _scanStatusText.value = "Path Checker prüft $targetName (nur lesend)…"
             try {
                 val backupsToCheck: List<GameBackup>
                 val reportLabel: String
@@ -970,8 +993,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 if (!targetUriStr.isNullOrBlank()) {
                     backupsToCheck = libraryRepo.scanTargetDriveReadOnly(
                         rootUri = Uri.parse(targetUriStr),
-                        displayName = targetName
-                    ) { status -> _scanStatusText.value = "mq1-Check: $status" }
+                        displayName = targetName,
+                        settings = currentSettings
+                    ) { status -> _scanStatusText.value = "Path Checker: $status" }
                     reportLabel = targetName
                     rootNameForCheck = targetName
                 } else {
@@ -983,18 +1007,19 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 val report = SelectionTransferToolkit.checkBackupsMq1Paths(
                     backups = backupsToCheck,
                     targetLabel = reportLabel,
-                    rootFolderName = rootNameForCheck
+                    rootFolderName = rootNameForCheck,
+                    settings = currentSettings
                 )
                 val sev = if (report.issues.isEmpty()) LogSeverity.SUCCESS else LogSeverity.WARNING
                 jobQueueManager.log(
                     sev,
-                    "mq1",
-                    "mq1-Pfad-Check ($reportLabel, nur lesend): ${report.validCount}/${report.totalChecked} korrekt, ${report.invalidCount} abweichend"
+                    "PATH_CHECK",
+                    "Path Checker ($reportLabel, nur lesend): ${report.validCount}/${report.totalChecked} korrekt, ${report.invalidCount} abweichend"
                 )
                 _activeDialog.value = ActiveBackupDialog.Mq1PathCheck(report)
             } catch (e: Exception) {
-                val msg = e.message ?: "mq1-Pfadprüfung fehlgeschlagen"
-                jobQueueManager.log(LogSeverity.ERROR, "mq1", msg)
+                val msg = e.message ?: "Path Checker fehlgeschlagen"
+                jobQueueManager.log(LogSeverity.ERROR, "PATH_CHECK", msg)
                 _snackbarMessage.value = msg
             } finally {
                 _isScanning.value = false
@@ -1181,7 +1206,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun rescanLibrary() {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
-            val folders = settingsRepo.settingsFlow.first().mountedFolders
+            val currentSettings = settingsRepo.settingsFlow.first()
+            val folders = currentSettings.mountedFolders
             if (folders.isEmpty()) {
                 _allBackups.value = emptyList()
                 _scannedWads.value = emptyList()
@@ -1191,7 +1217,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             _isScanning.value = true
             _scanStatusText.value = "Initializing SAF scan…"
             try {
-                val result = libraryRepo.scanMountedFolders(folders) { status ->
+                val result = libraryRepo.scanMountedFolders(folders, currentSettings) { status ->
                     _scanStatusText.value = status
                 }
                 _allBackups.value = result.backups
@@ -1239,8 +1265,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _searchQuery.value = query
     }
 
-    fun setSystemFilter(filter: SystemFilter) {
-        _systemFilter.value = filter
+    fun setActiveFilterKey(filterKey: String) {
+        _activeFilterKey.value = filterKey
     }
 
     fun setSortOrder(order: LibrarySortOrder) {
@@ -1386,20 +1412,27 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkSingleBackupMq1Path(backup: GameBackup) {
+        val currentSettings = uiState.value.settings
         val label = backup.mountDisplayName.ifBlank { backup.sourceType.label }
-        val report = SelectionTransferToolkit.checkBackupsMq1Paths(
-            backups = listOf(backup),
+        val issue = SelectionTransferToolkit.checkBackupMq1Path(
+            backup = backup,
+            rootFolderName = backup.mountDisplayName.takeIf { it.isNotBlank() },
+            settings = currentSettings
+        )
+        val report = com.example.tools.Mq1PathCheckReport(
             targetLabel = label,
-            rootFolderName = backup.mountDisplayName.takeIf { it.isNotBlank() }
+            totalChecked = 1,
+            validCount = if (issue == null) 1 else 0,
+            issues = listOfNotNull(issue)
         )
         val sev = if (report.issues.isEmpty()) LogSeverity.SUCCESS else LogSeverity.WARNING
         jobQueueManager.log(
             sev,
-            "mq1",
+            "PATH_CHECK",
             if (report.issues.isEmpty()) {
-                "mq1-Pfad OK: ${backup.displayTitle} [${backup.gameId}] (${backup.relativeFolderLabel}/${backup.primaryFileName})"
+                "Path Checker OK: ${backup.displayTitle} [${backup.gameId}] (${backup.relativeFolderLabel}/${backup.primaryFileName})"
             } else {
-                "mq1-Pfad abweichend: ${backup.displayTitle} [${backup.gameId}] — ${report.issues.first().reason}"
+                "Path Checker abweichend: ${backup.displayTitle} [${backup.gameId}] — ${report.issues.first().reason}"
             }
         )
         _activeDialog.value = ActiveBackupDialog.Mq1PathCheck(report)
@@ -1443,6 +1476,73 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateAutoConvertAndFormat(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateAutoConvertAndFormat(enabled)
+        }
+    }
+
+    fun updateEmulatorSettings(useWii64Folder: Boolean, autoExtractRetroZip: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateEmulatorSettings(useWii64Folder, autoExtractRetroZip)
+        }
+    }
+
+    fun toggleSystemEnabled(system: ConsoleSystem, enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.toggleSystemEnabled(system, enabled)
+        }
+    }
+
+    fun updateEnabledSystems(enabledSystems: Set<String>) {
+        viewModelScope.launch {
+            settingsRepo.updateEnabledSystems(enabledSystems)
+        }
+    }
+
+    fun selectOnlyWii() {
+        viewModelScope.launch {
+            settingsRepo.setOnlyWiiMode()
+            _snackbarMessage.value = "Nur Wii aktiv – alle anderen Systeme & Emulatoren deaktiviert"
+        }
+    }
+
+    fun updateEmulatorOverride(system: ConsoleSystem, targetPath: String, autoExtractZip: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateEmulatorOverride(system, targetPath, autoExtractZip)
+            _snackbarMessage.value = "${system.label}: Zielordner & ZIP-Option gespeichert"
+        }
+    }
+
+    fun upsertCustomEmulator(config: CustomEmulatorConfig) {
+        viewModelScope.launch {
+            settingsRepo.upsertCustomEmulator(config)
+            _snackbarMessage.value = "Emulator gespeichert: ${config.name} (${config.displayTargetPath})"
+            if (uiState.value.settings.mountedFolders.isNotEmpty()) {
+                rescanLibrary()
+            }
+        }
+    }
+
+    fun toggleCustomEmulatorEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.toggleCustomEmulatorEnabled(id, enabled)
+            if (uiState.value.settings.mountedFolders.isNotEmpty()) {
+                rescanLibrary()
+            }
+        }
+    }
+
+    fun deleteCustomEmulator(id: String) {
+        viewModelScope.launch {
+            settingsRepo.deleteCustomEmulator(id)
+            _snackbarMessage.value = "Eigener Emulator entfernt"
+            if (uiState.value.settings.mountedFolders.isNotEmpty()) {
+                rescanLibrary()
+            }
+        }
+    }
+
     private fun applyVerificationToBackup(backupId: String, report: DiscVerificationReport) {
         _allBackups.update { list ->
             list.map { item ->
@@ -1454,21 +1554,25 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private fun filterAndSort(
         backups: List<GameBackup>,
         query: String,
-        filter: SystemFilter,
+        filterKey: String,
         sortOrder: LibrarySortOrder
     ): List<GameBackup> {
         val q = query.trim().lowercase()
         val filtered = backups.filter { item ->
-            val matchesSystem = when (filter) {
-                SystemFilter.ALL -> true
-                SystemFilter.WII -> item.system == ConsoleSystem.WII
-                SystemFilter.GAMECUBE -> item.system == ConsoleSystem.GAMECUBE
-                SystemFilter.SPLIT_ONLY -> item.isSplit
-                SystemFilter.ISSUES_ONLY -> item.issues.isNotEmpty()
+            val matchesSystem = when {
+                filterKey == LibraryFilterOption.KEY_ALL -> true
+                filterKey == LibraryFilterOption.KEY_SPLIT_ONLY -> item.isSplit
+                filterKey == LibraryFilterOption.KEY_ISSUES_ONLY -> item.issues.isNotEmpty()
+                filterKey.startsWith(LibraryFilterOption.CUSTOM_PREFIX) -> {
+                    val customId = filterKey.removePrefix(LibraryFilterOption.CUSTOM_PREFIX)
+                    item.system == ConsoleSystem.CUSTOM_EMU && item.customEmulatorId == customId
+                }
+                else -> item.system.name == filterKey
             }
             val matchesQuery = q.isEmpty() ||
                 item.displayTitle.lowercase().contains(q) ||
                 item.gameId.lowercase().contains(q) ||
+                item.systemDisplayLabel.lowercase().contains(q) ||
                 item.region.shortCode.lowercase().contains(q) ||
                 item.primaryFileName.lowercase().contains(q)
             matchesSystem && matchesQuery

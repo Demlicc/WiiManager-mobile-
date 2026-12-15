@@ -54,15 +54,16 @@ fun ToolsCoversCreditsSection(
 ) {
     val context = LocalContext.current
     val originalRepoUrl = stringResource(R.string.credits_original_url)
+    val dolphinUrl = "https://dolphin-emu.org/"
     val licenseUrl = stringResource(R.string.credits_license_url)
     val licenseNotice = stringResource(R.string.credits_license_notice)
 
     var showLicenseDialog by remember { mutableStateOf(false) }
 
-    // Kurzanleitung & Einstieg
-    ToolsSectionCard(title = "Kurzanleitung & Einstieg") {
+    // Kurzanleitung & Konvertierungs-Tutorial
+    ToolsSectionCard(title = "Kurzanleitung & Konvertierungs-Tutorial") {
         Text(
-            text = "Zeigt die 3-Schritte-Anleitung für Ziel-Laufwerk, Spiele-Import/Konvertierung (RVZ/WIA → WBFS) sowie Homebrew, Queue & Logs erneut an.",
+            text = "Öffnet die 4-Schritte-Anleitung für Ziel-Laufwerk, System-/Emulator-Auswahl, Schritt-für-Schritt-Konvertierung (Wii RVZ/WIA → WBFS, GameCube → Nintendont ISO, Retro-ROMs & eigene Emulatoren) sowie Path Checker & Homebrew.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -72,7 +73,7 @@ fun ToolsCoversCreditsSection(
         ) {
             Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("Kurzanleitung erneut anzeigen")
+            Text("Tutorial & Kurzanleitung öffnen")
         }
     }
 
@@ -102,7 +103,7 @@ fun ToolsCoversCreditsSection(
     ToolsSectionCard(title = "Format Codec Matrix & Pipeline") {
         val nativeReady = NativeDiscCodec.isAvailable
         Text(
-            text = "Pure Kotlin Stream Engine: RVZ / WIA → WBFS & ISO (Zstandard, LZMA, LZMA2, Bzip2, Purge, Multi-Core Cluster-Pipeline & H0/H1/H2/H3-Prüfung), ISO ↔ WBFS (Single/Split), ISO ↔ CISO, CISO → WBFS, WAD Header/TMD/Chunk Split & Unpack, Ocarina .gct Compiler, Byte Split/Merge, CRC32/SHA-1 & OSC Homebrew Downloader.",
+            text = "Pure Kotlin Stream Engine: Wii RVZ / WIA → WBFS & ISO (Zstandard, LZMA, LZMA2, Bzip2, Purge, Multi-Core Cluster-Pipeline & H0/H1/H2/H3-Prüfung), GameCube RVZ / WIA / GCM / CISO → Nintendont ISO (game.iso / disc2.iso), ISO ↔ WBFS, ISO ↔ CISO, 9 eingebaute Wii-Emulatoren + eigene Emulatoren inkl. Auto-Unzip, Path Checker (nur lesend), WAD Split/Unpack, Ocarina .gct & OSC Homebrew.",
             style = MaterialTheme.typography.bodySmall,
             color = StatusSuccess
         )
@@ -110,7 +111,7 @@ fun ToolsCoversCreditsSection(
             text = if (nativeReady) {
                 "Native JNI Codec (libtinywii_nod.so): LOADED (${NativeDiscCodec.nativeGetCodecVersion()})"
             } else {
-                "Native JNI Codec (libtinywii_nod.so): OPTIONAL (nicht erforderlich – RVZ/WIA → WBFS & ISO läuft 100% in reinem Kotlin)"
+                "Native JNI Codec (libtinywii_nod.so): OPTIONAL (nicht erforderlich – Wii & GameCube RVZ/WIA laufen 100% in reinem Kotlin)"
             },
             style = MaterialTheme.typography.bodySmall,
             color = StatusSuccess
@@ -140,7 +141,7 @@ fun ToolsCoversCreditsSection(
             )
         }
         Text(
-            text = "Wii Manager Mobile ist Freie Software und steht unter der GNU General Public License v3.0 (GPL-3.0). Der vollständige Lizenztext liegt in der Datei LICENSE im Repository-Root.",
+            text = "Wii Manager Mobile ist ein eigenständiges Open-Source-Projekt unter der GNU General Public License v3.0 (GPL-3.0). Der vollständige Lizenztext liegt in der Datei LICENSE im Repository-Root.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -172,8 +173,8 @@ fun ToolsCoversCreditsSection(
         }
     }
 
-    // Credits & Original-Projekt Card
-    ToolsSectionCard(title = "Credits & Original-Projekt") {
+    // Credits & Shoutouts Card
+    ToolsSectionCard(title = "Credits & Shoutouts") {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -184,35 +185,51 @@ fun ToolsCoversCreditsSection(
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Basierend auf TinyWii Backup Manager von mq1",
+                text = "Wii Manager Mobile – Eigenständiges Open-Source-Projekt",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
         Text(
-            text = "Diese Android-App portiert die Kernkonzepte des ursprünglichen Desktop-Tools TinyWii Backup Manager von mq1 auf Android (Storage Access Framework, automatische mq1-Ordnerstruktur, WAD-Splitting, Ocarina-Cheats, Homebrew-Download via Open Shop Channel & GameTDB-Cover).",
+            text = "Wii Manager Mobile ist eine eigenständige, freie Android-Entwicklung (GPL-3.0) für Wii-, GameCube- und Retro-Emulator-Backups ohne PC.\n\n" +
+                "Besonderer Dank & Shoutouts:\n" +
+                "• Dolphin-Team: Für die offenen Spezifikationen und Pionierarbeit rund um RVZ, WIA, GCZ, LFG-PRNG und Wii-/GameCube-Disc-Formate.\n" +
+                "• TinyWiiBackupManager / mq1: Für die Inspiration und die bewährten USB-Loader-GX-/Nintendont-Ordnerkonventionen.\n" +
+                "• Open Shop Channel (OSC) & GameTDB: Für den freien Wii-Homebrew-Katalog (API v3) und die Cover-Datenbank.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text(
-            text = originalRepoUrl,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Button(
-            onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(originalRepoUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { context.startActivity(intent) }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("credits_open_original_button")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Original-Projekt von mq1 öffnen")
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(dolphinUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier.testTag("credits_open_dolphin_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Dolphin-Team")
+            }
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(originalRepoUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                modifier = Modifier.testTag("credits_open_original_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("TinyWiiBackupManager (mq1)")
+            }
         }
     }
 
@@ -239,12 +256,12 @@ fun ToolsCoversCreditsSection(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Wii Manager Mobile – Android Port inspiriert von TinyWii Backup Manager",
+                        text = "Wii Manager Mobile – Eigenständiges Open-Source-Projekt",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Copyright (C) 2026 Wii Manager Mobile Mitwirkende\nBasierend auf TinyWii Backup Manager von mq1",
+                        text = "Copyright (C) 2026 Wii Manager Mobile Mitwirkende\nShoutouts: Dolphin-Team & TinyWiiBackupManager / mq1",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

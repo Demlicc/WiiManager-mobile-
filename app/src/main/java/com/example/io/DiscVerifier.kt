@@ -26,7 +26,7 @@ object DiscVerifier {
         var splitComplete = true
         val sortedParts = backup.parts.sortedBy { it.partIndex }
         for (i in sortedParts.indices) {
-            if (sortedParts[i].partIndex != i) {
+            if (backup.format != DiscFormat.CUE_BIN && sortedParts[i].partIndex != i) {
                 splitComplete = false
                 diagnostics.add("Missing split part #$i")
             }
@@ -37,16 +37,19 @@ object DiscVerifier {
         }
 
         // 2. Re-parse primary header & structural bounds
+        val binCompanion = sortedParts.firstOrNull { it.fileName.endsWith(".bin", ignoreCase = true) }
         val parsed = DiscHeaderParser.parseFromUri(
             context = context,
             uri = Uri.parse(backup.primaryUriString),
             fileName = backup.primaryFileName,
-            totalSizeBytes = backup.totalSizeBytes
+            totalSizeBytes = backup.totalSizeBytes,
+            relativeFolder = backup.relativeFolderLabel,
+            companionBinUri = binCompanion?.let { Uri.parse(it.uriString) }
         )
         diagnostics.addAll(parsed.issues)
 
         var structureValid = parsed.headerValid && parsed.issues.isEmpty()
-        if (backup.format == DiscFormat.ISO && parsed.headerValid) {
+        if (backup.format == DiscFormat.ISO && parsed.headerValid && parsed.system.isNintendoDisc) {
             val expectedMin = if (backup.totalSizeBytes > BinaryUtils.WII_SL_SIZE) {
                 BinaryUtils.WII_DL_SIZE
             } else {
