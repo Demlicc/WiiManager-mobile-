@@ -38,15 +38,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,6 +173,8 @@ private val onboardingSteps = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingGuideDialog(
+    stepIndex: Int,
+    onStepChange: (Int) -> Unit,
     targetDriveName: String?,
     enabledSystems: Set<String>,
     onToggleSystemEnabled: (ConsoleSystem, Boolean) -> Unit,
@@ -184,19 +183,27 @@ fun OnboardingGuideDialog(
     onPickTargetDriveNow: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var stepIndex by rememberSaveable { mutableIntStateOf(0) }
-    val step = onboardingSteps[stepIndex]
+    val safeStepIndex = stepIndex.coerceIn(0, onboardingSteps.lastIndex)
+    val step = onboardingSteps[safeStepIndex]
     val scrollState = rememberScrollState()
 
     // Always scroll back to the top when switching between onboarding steps
     // so title, subtitle, and step heading are immediately visible on every page.
-    LaunchedEffect(stepIndex) {
+    LaunchedEffect(safeStepIndex) {
         scrollState.scrollTo(0)
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            if (safeStepIndex > 0) {
+                onStepChange(safeStepIndex - 1)
+            }
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = safeStepIndex > 0,
+            dismissOnClickOutside = false
+        )
     ) {
         // Force dark color scheme inside the onboarding dialog because the backdrop
         // (BackdropDeepNavy + bg_start_onboarding) is always dark in both Light & Dark system modes.
@@ -308,8 +315,8 @@ fun OnboardingGuideDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             onboardingSteps.forEachIndexed { idx, spec ->
-                                val active = idx == stepIndex
-                                val completed = idx < stepIndex
+                                val active = idx == safeStepIndex
+                                val completed = idx < safeStepIndex
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = when {
@@ -329,7 +336,7 @@ fun OnboardingGuideDialog(
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { stepIndex = idx }
+                                        .clickable { onStepChange(idx) }
                                         .testTag("onboarding_step_pill_${idx + 1}")
                                 ) {
                                     Column(
@@ -421,7 +428,7 @@ fun OnboardingGuideDialog(
                                     )
 
                                     // Interactive System & Emulator selection on Step 2
-                                    if (stepIndex == 1) {
+                                    if (safeStepIndex == 1) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -513,22 +520,53 @@ fun OnboardingGuideDialog(
                                         }
                                     }
 
-                                    if (stepIndex == 0) {
+                                    if (safeStepIndex == 0) {
                                         Spacer(Modifier.height(2.dp))
                                         if (!targetDriveName.isNullOrBlank()) {
                                             Surface(
                                                 color = StatusSuccess.copy(alpha = 0.18f),
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.45f)),
-                                                modifier = Modifier.fillMaxWidth()
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.55f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("onboarding_target_confirmed_banner")
                                             ) {
-                                                Text(
-                                                    text = "Aktives Ziel-Laufwerk: $targetDriveName",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = StatusSuccess,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                                )
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CheckCircle,
+                                                        contentDescription = "Laufwerk verbunden",
+                                                        tint = StatusSuccess,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "Laufwerk verbunden: $targetDriveName",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = StatusSuccess,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = "Tippe unten auf „Weiter“, um Systeme & Konvertierung einzurichten.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = OnSurfaceDark.copy(alpha = 0.90f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = onPickTargetDriveNow,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("onboarding_change_target_button")
+                                            ) {
+                                                Icon(Icons.Filled.Usb, contentDescription = null)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Anderes Laufwerk wählen")
                                             }
                                         } else {
                                             FilledTonalButton(
@@ -556,7 +594,7 @@ fun OnboardingGuideDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (stepIndex == 0) {
+                            if (safeStepIndex == 0) {
                                 TextButton(
                                     onClick = onDismiss,
                                     modifier = Modifier
@@ -567,7 +605,7 @@ fun OnboardingGuideDialog(
                                 }
                             } else {
                                 TextButton(
-                                    onClick = { stepIndex -= 1 },
+                                    onClick = { onStepChange(safeStepIndex - 1) },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("onboarding_back_button")
@@ -578,9 +616,9 @@ fun OnboardingGuideDialog(
                                 }
                             }
 
-                            if (stepIndex < onboardingSteps.lastIndex) {
+                            if (safeStepIndex < onboardingSteps.lastIndex) {
                                 Button(
-                                    onClick = { stepIndex += 1 },
+                                    onClick = { onStepChange(safeStepIndex + 1) },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("onboarding_next_button")
@@ -598,7 +636,7 @@ fun OnboardingGuideDialog(
                                 ) {
                                     Icon(Icons.Filled.DoneAll, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Loslegen")
+                                    Text("Fertig")
                                 }
                             }
                         }

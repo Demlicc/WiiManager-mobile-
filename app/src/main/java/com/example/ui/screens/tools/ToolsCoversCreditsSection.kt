@@ -73,7 +73,7 @@ fun ToolsCoversCreditsSection(
         ) {
             Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("Tutorial & Kurzanleitung öffnen")
+            Text("Erstanleitung / Setup erneut öffnen")
         }
     }
 

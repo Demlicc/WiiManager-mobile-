@@ -132,17 +132,23 @@ fun TinyWiiApp(
         }
     }
 
-    // SAF Directory Launchers
+    // SAF Directory Launchers (immediately persist read+write URI grant in callback)
     val mountFolderLauncher = rememberLauncherForActivityResult(
         contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
-        if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = false)
+        if (uri != null) {
+            SafTreeHelper.takePersistablePermission(context, uri)
+            viewModel.onMountFolderPicked(uri, alsoSetAsTarget = false)
+        }
     }
 
     val targetDriveLauncher = rememberLauncherForActivityResult(
         contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
-        if (uri != null) viewModel.onMountFolderPicked(uri, alsoSetAsTarget = true)
+        if (uri != null) {
+            SafTreeHelper.takePersistablePermission(context, uri)
+            viewModel.onMountFolderPicked(uri, alsoSetAsTarget = true)
+        }
     }
 
     // SAF Multi-File Picker for importing games from Internal Storage / Downloads -> USB / SD
@@ -201,6 +207,7 @@ fun TinyWiiApp(
         contract = OpenWritableDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
+            SafTreeHelper.takePersistablePermission(context, uri)
             viewModel.onAutoTargetDrivePicked(uri)
         } else {
             viewModel.cancelPendingTargetRequest()
@@ -413,9 +420,12 @@ fun TinyWiiApp(
         }
     }
 
-    // First-Launch / Re-openable Onboarding Guide
+    // First-Launch / Re-openable Onboarding Guide (decoupled from drive mount state)
+    val currentOnboardingStep by viewModel.currentOnboardingStep.collectAsStateWithLifecycle()
     if (showOnboardingGuide) {
         OnboardingGuideDialog(
+            stepIndex = currentOnboardingStep,
+            onStepChange = { viewModel.setOnboardingStep(it) },
             targetDriveName = uiState.settings.targetDriveName,
             enabledSystems = uiState.settings.enabledSystems,
             onToggleSystemEnabled = { system, enabled ->
@@ -428,7 +438,7 @@ fun TinyWiiApp(
                 viewModel.selectOnlyWii()
             },
             onPickTargetDriveNow = {
-                viewModel.dismissOnboardingGuide()
+                // Keep onboarding open on current step so user sees confirmation and can continue with "Weiter"
                 targetDriveLauncher.launch(null)
             },
             onDismiss = { viewModel.dismissOnboardingGuide() }

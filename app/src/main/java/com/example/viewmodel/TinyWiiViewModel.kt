@@ -165,6 +165,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     val pendingTargetRequest: StateFlow<PendingTargetRequest?> = _pendingTargetRequest
     private val _showOnboardingGuide = MutableStateFlow(false)
     val showOnboardingGuide: StateFlow<Boolean> = _showOnboardingGuide
+    private val _currentOnboardingStep = MutableStateFlow(0)
+    val currentOnboardingStep: StateFlow<Int> = _currentOnboardingStep
     private var homebrewLoadedOnce = false
 
     private var scanJob: Job? = null
@@ -201,7 +203,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openOnboardingGuide() {
+        _currentOnboardingStep.value = 0
         _showOnboardingGuide.value = true
+    }
+
+    fun setOnboardingStep(stepIndex: Int) {
+        _currentOnboardingStep.value = stepIndex.coerceIn(0, 3)
     }
 
     fun dismissOnboardingGuide() {
