@@ -90,14 +90,6 @@ jobs:
           ls -lh dist/WiiManagerMobile-latest.apk
           test -s dist/WiiManagerMobile-latest.apk
 
-      - name: Upload APK Artifact (Direct Download)
-        uses: actions/upload-artifact@v4
-        with:
-          name: WiiManagerMobile-latest
-          path: dist/WiiManagerMobile-latest.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Update latest release tag
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
         run: |
