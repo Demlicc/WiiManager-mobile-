@@ -18,9 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +108,9 @@ fun ToolsSettingsScreen(
     onOpenCheatManager: (String, String) -> Unit,
     onFetchAllCovers: () -> Unit,
     onOpenOnboardingGuide: () -> Unit,
+    isCheckingUpdates: Boolean = false,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    onCheckForUpdatesNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(ToolsSectionFilter.ALL) }
@@ -251,6 +259,68 @@ fun ToolsSettingsScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.homebrew_repos_settings_manage_btn))
+                    }
+                }
+
+                ToolsSectionCard(title = stringResource(R.string.update_section_title)) {
+                    Text(
+                        text = stringResource(
+                            R.string.update_current_version,
+                            com.example.BuildConfig.VERSION_NAME
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = wii.accentCyan
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_auto_check_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.update_auto_check_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoCheckUpdates,
+                            onCheckedChange = onToggleAutoCheckUpdates,
+                            modifier = Modifier.testTag("auto_check_updates_switch")
+                        )
+                    }
+                    WiiChannelOutlinedButton(
+                        onClick = onCheckForUpdatesNow,
+                        enabled = !isCheckingUpdates,
+                        highlighted = !isCheckingUpdates,
+                        modifier = Modifier.testTag("check_updates_now_button")
+                    ) {
+                        if (isCheckingUpdates) {
+                            CircularProgressIndicator(
+                                color = wii.accentCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.update_checking))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.update_btn_check_now))
+                        }
                     }
                 }
 

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.io.LocaleHelper
@@ -51,6 +52,9 @@ class SettingsRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language_code")
         val DEMO_LIBRARY_ENABLED = booleanPreferencesKey("demo_library_enabled")
         val CUSTOM_HOMEBREW_REPOS = stringPreferencesKey("custom_homebrew_repos_serialized")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val SKIPPED_UPDATE_KEY = stringPreferencesKey("skipped_update_key")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -93,7 +97,10 @@ class SettingsRepository(private val context: Context) {
             themeMode = themeMode,
             appLanguage = appLanguage,
             demoLibraryEnabled = prefs[Keys.DEMO_LIBRARY_ENABLED] ?: false,
-            customHomebrewRepos = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty())
+            customHomebrewRepos = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty()),
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            skippedUpdateKey = prefs[Keys.SKIPPED_UPDATE_KEY]?.takeIf { it.isNotBlank() },
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
         )
     }
 
@@ -243,6 +250,28 @@ class SettingsRepository(private val context: Context) {
             val updated = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty())
                 .filterNot { it.id == id }
             prefs[Keys.CUSTOM_HOMEBREW_REPOS] = serializeCustomHomebrewRepos(updated)
+        }
+    }
+
+    suspend fun updateAutoCheckUpdates(enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setSkippedUpdateKey(updateKey: String?) {
+        context.tinyWiiDataStore.edit { prefs ->
+            if (updateKey.isNullOrBlank()) {
+                prefs.remove(Keys.SKIPPED_UPDATE_KEY)
+            } else {
+                prefs[Keys.SKIPPED_UPDATE_KEY] = updateKey
+            }
+        }
+    }
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_CHECK_MS] = timestampMs
         }
     }
 

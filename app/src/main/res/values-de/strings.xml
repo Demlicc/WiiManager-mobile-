@@ -298,4 +298,29 @@
     <string name="homebrew_repos_settings_title">Eigene Homebrew-Repos</string>
     <string name="homebrew_repos_settings_subtitle">%1$d eigene Quelle(n) für den Homebrew-Tab konfiguriert.</string>
     <string name="homebrew_repos_settings_manage_btn">Repos verwalten</string>
+
+    <!-- In-App GitHub Update Checker -->
+    <string name="update_section_title">App-Updates (GitHub)</string>
+    <string name="update_current_version">Installierte Version: v%1$s</string>
+    <string name="update_auto_check_title">Automatisch nach Updates suchen</string>
+    <string name="update_auto_check_subtitle">Prüft GitHub Releases beim Start lautlos (mit 6h Cooldown).</string>
+    <string name="update_btn_check_now">Nach Updates suchen</string>
+    <string name="update_checking">Prüfe GitHub Releases…</string>
+    <string name="update_up_to_date">Du nutzt bereits die neueste Version.</string>
+    <string name="update_check_failed">Update-Prüfung fehlgeschlagen (%1$s).</string>
+    <string name="update_dialog_title">Update verfügbar</string>
+    <string name="update_dialog_question">Möchtest du das Update jetzt herunterladen?</string>
+    <string name="update_dialog_version_label">Version: %1$s</string>
+    <string name="update_dialog_date_label">Veröffentlicht: %1$s</string>
+    <string name="update_dialog_size_label">Größe: %1$s</string>
+    <string name="update_dialog_notes_label">Änderungen / Release Notes</string>
+    <string name="update_btn_download">Herunterladen</string>
+    <string name="update_btn_later">Später</string>
+    <string name="update_btn_skip">Überspringen</string>
+    <string name="update_btn_open_browser">Im Browser öffnen</string>
+    <string name="update_btn_install_now">APK installieren</string>
+    <string name="update_downloading_progress">Lade APK herunter… %1$d%% (%2$s / %3$s)</string>
+    <string name="update_download_failed">Download fehlgeschlagen: %1$s</string>
+    <string name="update_install_permission_needed">Bitte erlaube „Unbekannte Apps installieren“ für Wii Manager Mobile und tippe erneut auf Installieren.</string>
+    <string name="update_skipped_notice">Update %1$s übersprungen.</string>
 </resources>

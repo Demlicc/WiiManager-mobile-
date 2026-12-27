@@ -3448,6 +3448,40 @@ class BinaryDiscEngineTest {
         }.isFailure
         assertTrue(threwDot)
     }
+
+    @Test
+    fun appUpdateChecker_comparesSemVerAndRollingLatestTimestampWithBuffer() {
+        val checker = com.example.io.AppUpdateChecker
+        assertEquals(
+            "https://api.github.com/repos/Demlicc/WiiManager-mobile/releases/latest",
+            checker.releaseApiUrl("Demlicc", "WiiManager-mobile")
+        )
+        assertTrue(checker.isSafeHttpsUrl("https://github.com/Demlicc/WiiManager-mobile/releases/latest"))
+        assertFalse(checker.isSafeHttpsUrl("http://github.com/Demlicc/WiiManager-mobile/releases/latest"))
+
+        assertEquals(listOf(1, 2, 3), checker.parseSemVer("v1.2.3"))
+        assertEquals(listOf(2, 0), checker.parseSemVer("2.0-beta"))
+        assertNull(checker.parseSemVer("latest"))
+        assertTrue(checker.compareSemVer(listOf(1, 2, 0), listOf(1, 1, 9)) > 0)
+        assertEquals(0, checker.compareSemVer(listOf(1, 2), listOf(1, 2, 0)))
+
+        val baseMs = checker.parseIso8601ToEpochMs("2026-12-27T12:00:00Z")
+        assertTrue(baseMs > 0L)
+        val fracMs = checker.parseIso8601ToEpochMs("2026-12-27T12:00:00.500Z")
+        assertEquals(baseMs, fracMs)
+
+        // SemVer comparison
+        assertTrue(checker.isNewerRelease("v1.1.0", baseMs, "1.0", baseMs))
+        assertFalse(checker.isNewerRelease("v1.0.0", baseMs + 3_600_000L, "1.0", baseMs))
+
+        // Rolling "latest" tag with 10-minute buffer
+        assertFalse(checker.isNewerRelease("latest", baseMs + 5L * 60_000L, "1.0", baseMs))
+        assertFalse(checker.isNewerRelease("latest", baseMs + 10L * 60_000L, "1.0", baseMs))
+        assertTrue(checker.isNewerRelease("latest", baseMs + 11L * 60_000L, "1.0", baseMs))
+
+        assertEquals("semver:1.2.0", checker.buildUpdateKey("v1.2.0", baseMs))
+        assertEquals("latest:$baseMs", checker.buildUpdateKey("latest", baseMs))
+    }
 }
 
 

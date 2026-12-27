@@ -20,6 +20,11 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val buildTimeEpochMs = System.currentTimeMillis()
+    buildConfigField("long", "BUILD_TIME_EPOCH_MS", "${buildTimeEpochMs}L")
+    buildConfigField("String", "GITHUB_OWNER", "\"Demlicc\"")
+    buildConfigField("String", "GITHUB_REPO", "\"WiiManager-mobile\"")
   }
 
   signingConfigs {

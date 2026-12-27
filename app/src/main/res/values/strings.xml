@@ -298,4 +298,29 @@
     <string name="homebrew_repos_settings_title">Custom Homebrew Repos</string>
     <string name="homebrew_repos_settings_subtitle">%1$d custom source(s) configured for the Homebrew tab.</string>
     <string name="homebrew_repos_settings_manage_btn">Manage Repos</string>
+
+    <!-- In-App GitHub Update Checker -->
+    <string name="update_section_title">App Updates (GitHub)</string>
+    <string name="update_current_version">Installed version: v%1$s</string>
+    <string name="update_auto_check_title">Check for updates automatically</string>
+    <string name="update_auto_check_subtitle">Checks GitHub Releases silently at startup (with 6h cooldown).</string>
+    <string name="update_btn_check_now">Check for updates</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_up_to_date">You are already using the latest version.</string>
+    <string name="update_check_failed">Update check failed (%1$s).</string>
+    <string name="update_dialog_title">Update available</string>
+    <string name="update_dialog_question">Do you want to download the update now?</string>
+    <string name="update_dialog_version_label">Version: %1$s</string>
+    <string name="update_dialog_date_label">Released: %1$s</string>
+    <string name="update_dialog_size_label">Size: %1$s</string>
+    <string name="update_dialog_notes_label">Release notes</string>
+    <string name="update_btn_download">Download</string>
+    <string name="update_btn_later">Later</string>
+    <string name="update_btn_skip">Skip</string>
+    <string name="update_btn_open_browser">Open in browser</string>
+    <string name="update_btn_install_now">Install APK</string>
+    <string name="update_downloading_progress">Downloading APK… %1$d%% (%2$s / %3$s)</string>
+    <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_install_permission_needed">Please allow “Install unknown apps” for Wii Manager Mobile, then tap Install again.</string>
+    <string name="update_skipped_notice">Skipped update %1$s.</string>
 </resources>

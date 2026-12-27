@@ -115,7 +115,10 @@ data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.WII_BLACK,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val demoLibraryEnabled: Boolean = false,
-    val customHomebrewRepos: List<CustomHomebrewRepo> = emptyList()
+    val customHomebrewRepos: List<CustomHomebrewRepo> = emptyList(),
+    val autoCheckUpdates: Boolean = true,
+    val skippedUpdateKey: String? = null,
+    val lastUpdateCheckMs: Long = 0L
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {

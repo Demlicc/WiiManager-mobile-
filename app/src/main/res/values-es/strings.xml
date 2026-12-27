@@ -298,4 +298,29 @@
     <string name="homebrew_repos_settings_title">Repos Homebrew propios</string>
     <string name="homebrew_repos_settings_subtitle">%1$d fuente(s) propia(s) configurada(s) para la pestaña Homebrew.</string>
     <string name="homebrew_repos_settings_manage_btn">Gestionar repos</string>
+
+    <!-- In-App GitHub Update Checker -->
+    <string name="update_section_title">Actualizaciones (GitHub)</string>
+    <string name="update_current_version">Versión instalada: v%1$s</string>
+    <string name="update_auto_check_title">Buscar actualizaciones automáticamente</string>
+    <string name="update_auto_check_subtitle">Comprueba GitHub Releases en silencio al iniciar (espera de 6h).</string>
+    <string name="update_btn_check_now">Buscar actualizaciones</string>
+    <string name="update_checking">Comprobando GitHub Releases…</string>
+    <string name="update_up_to_date">Ya estás usando la versión más reciente.</string>
+    <string name="update_check_failed">Error al comprobar actualizaciones (%1$s).</string>
+    <string name="update_dialog_title">Actualización disponible</string>
+    <string name="update_dialog_question">¿Quieres descargar la actualización ahora?</string>
+    <string name="update_dialog_version_label">Versión: %1$s</string>
+    <string name="update_dialog_date_label">Publicado: %1$s</string>
+    <string name="update_dialog_size_label">Tamaño: %1$s</string>
+    <string name="update_dialog_notes_label">Notas de la versión</string>
+    <string name="update_btn_download">Descargar</string>
+    <string name="update_btn_later">Más tarde</string>
+    <string name="update_btn_skip">Omitir</string>
+    <string name="update_btn_open_browser">Abrir en navegador</string>
+    <string name="update_btn_install_now">Instalar APK</string>
+    <string name="update_downloading_progress">Descargando APK… %1$d%% (%2$s / %3$s)</string>
+    <string name="update_download_failed">Descarga fallida: %1$s</string>
+    <string name="update_install_permission_needed">Permite «Instalar apps desconocidas» para Wii Manager Mobile y pulsa Instalar de nuevo.</string>
+    <string name="update_skipped_notice">Actualización %1$s omitida.</string>
 </resources>

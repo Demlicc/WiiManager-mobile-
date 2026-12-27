@@ -163,6 +163,7 @@ fun TinyWiiApp(
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val pendingTargetRequest by viewModel.pendingTargetRequest.collectAsStateWithLifecycle()
     val showOnboardingGuide by viewModel.showOnboardingGuide.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -611,7 +612,10 @@ fun TinyWiiApp(
                                 viewModel.openCheatManager(gid, title)
                             },
                             onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
-                            onOpenOnboardingGuide = { viewModel.openOnboardingGuide() }
+                            onOpenOnboardingGuide = { viewModel.openOnboardingGuide() },
+                            isCheckingUpdates = appUpdateState.isChecking,
+                            onToggleAutoCheckUpdates = { viewModel.updateAutoCheckUpdates(it) },
+                            onCheckForUpdatesNow = { viewModel.checkForAppUpdates(manual = true) }
                         )
                     }
                 }
@@ -641,6 +645,19 @@ fun TinyWiiApp(
                 targetDriveLauncher.launch(null)
             },
             onDismiss = { viewModel.dismissOnboardingGuide() }
+        )
+    }
+
+    // In-App GitHub Update Dialog
+    appUpdateState.availableUpdate?.let { updateInfo ->
+        com.example.ui.dialogs.AppUpdateDialog(
+            updateInfo = updateInfo,
+            updateState = appUpdateState,
+            onDownloadAndInstall = { viewModel.downloadAndInstallAvailableUpdate() },
+            onInstallDownloadedApk = { viewModel.installDownloadedUpdateApk() },
+            onOpenInBrowser = { viewModel.openUpdateInBrowser() },
+            onLater = { viewModel.dismissUpdateDialogLater() },
+            onSkip = { viewModel.skipAvailableUpdate() }
         )
     }
 
