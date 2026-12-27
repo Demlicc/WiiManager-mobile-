@@ -3279,6 +3279,175 @@ class BinaryDiscEngineTest {
             filterKeys
         )
     }
+
+    @Test
+    fun extendedFormatsAndLanguage_resolveAccurately() {
+        assertEquals(DiscFormat.CHD, DiscFormat.fromExtension("chd"))
+        assertEquals(DiscFormat.WAD, DiscFormat.fromExtension("wad"))
+        assertEquals(DiscFormat.HOMEBREW, DiscFormat.fromExtension("dol"))
+        assertEquals(DiscFormat.HOMEBREW, DiscFormat.fromExtension("elf"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("ws"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("wsc"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("ngp"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("ngc"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("col"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("dsk"))
+        assertEquals(DiscFormat.ROM, DiscFormat.fromExtension("tap"))
+
+        assertEquals(ConsoleSystem.WONDERSWAN, com.example.tools.EmulatorRomSupport.systemForDirectExtension("wsc"))
+        assertEquals(ConsoleSystem.NEOGEOPOCKET, com.example.tools.EmulatorRomSupport.systemForDirectExtension("ngc"))
+        assertEquals(ConsoleSystem.COLECO, com.example.tools.EmulatorRomSupport.systemForDirectExtension("col"))
+        assertEquals(ConsoleSystem.C64, com.example.tools.EmulatorRomSupport.systemForDirectExtension("tap"))
+        assertEquals(ConsoleSystem.WAD, com.example.tools.EmulatorRomSupport.systemForDirectExtension("wad"))
+        assertEquals(ConsoleSystem.HOMEBREW, com.example.tools.EmulatorRomSupport.systemForDirectExtension("dol"))
+
+        assertEquals(listOf("wad"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.WAD))
+        assertEquals(listOf("apps"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.HOMEBREW))
+        assertEquals(listOf("roms", "wonderswan"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.WONDERSWAN))
+        assertEquals(listOf("roms", "ngp"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.NEOGEOPOCKET))
+        assertEquals(listOf("roms", "coleco"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.COLECO))
+        assertEquals(listOf("roms", "c64"), com.example.tools.EmulatorRomSupport.builtInDefaultSegments(ConsoleSystem.C64))
+
+        val chdZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            listOf("Sonic CD (USA).chd"),
+            "genplus/roms"
+        )
+        assertTrue(chdZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.SEGA, chdZip.system)
+
+        assertEquals(com.example.model.AppLanguage.DE, com.example.model.AppLanguage.fromCode("de"))
+        assertEquals(com.example.model.AppLanguage.ES, com.example.model.AppLanguage.fromCode("es"))
+        assertEquals(com.example.model.AppLanguage.FR, com.example.model.AppLanguage.fromCode("fr"))
+        assertEquals(com.example.model.AppLanguage.IT, com.example.model.AppLanguage.fromCode("it"))
+        assertEquals(com.example.model.AppLanguage.PT, com.example.model.AppLanguage.fromCode("pt"))
+        assertEquals(com.example.model.AppLanguage.EN, com.example.model.AppLanguage.fromCode("en"))
+        assertEquals(com.example.model.AppLanguage.SYSTEM, com.example.model.AppLanguage.fromCode("unknown"))
+    }
+
+    @Test
+    fun demoLibraryFixtures_containsAllRequestedFormats() {
+        val demos = com.example.model.DemoLibraryFixtures.buildDemoBackups()
+        assertEquals(19, demos.size)
+        assertTrue(demos.all { com.example.model.DemoLibraryFixtures.isDemoBackup(it) })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.WBFS && !it.isSplit })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.WBFS && it.isSplit && it.parts.size == 2 })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.RVZ })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.WIA })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.CISO })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.NKIT })
+        assertTrue(demos.any { it.system == ConsoleSystem.WII && it.format == DiscFormat.GCZ })
+        assertTrue(demos.any { it.system == ConsoleSystem.GAMECUBE && it.format == DiscFormat.ISO })
+        assertTrue(demos.any { it.system == ConsoleSystem.GAMECUBE && it.format == DiscFormat.GCM })
+        assertTrue(demos.any { it.system == ConsoleSystem.GAMECUBE && it.format == DiscFormat.RVZ })
+        assertTrue(demos.any { it.system == ConsoleSystem.WAD && it.format == DiscFormat.WAD })
+        assertTrue(demos.any { it.system == ConsoleSystem.HOMEBREW && it.format == DiscFormat.HOMEBREW })
+        assertTrue(demos.any { it.system == ConsoleSystem.N64 && it.primaryFileName.endsWith(".z64") })
+        assertTrue(demos.any { it.system == ConsoleSystem.SNES && it.primaryFileName.endsWith(".sfc") })
+        assertTrue(demos.any { it.system == ConsoleSystem.NES && it.primaryFileName.endsWith(".nes") })
+        assertTrue(demos.any { it.system == ConsoleSystem.GBA_GB && it.primaryFileName.endsWith(".gba") })
+        assertTrue(demos.any { it.system == ConsoleSystem.SEGA && it.primaryFileName.endsWith(".md") })
+        assertTrue(demos.any { it.system == ConsoleSystem.PS1 && it.format == DiscFormat.CHD })
+        assertTrue(demos.any { it.format == DiscFormat.ZIP_ROM && it.primaryFileName.endsWith(".zip") })
+    }
+
+    @Test
+    fun demoLibraryFixtures_resolvesPlannedActionsAndTargetPaths() {
+        val settings = com.example.model.AppSettings()
+        val demos = com.example.model.DemoLibraryFixtures.buildDemoBackups().associateBy { it.id }
+
+        val wiiRvz = demos.getValue("demo_wii_rvz")
+        assertEquals(
+            com.example.model.DemoPlannedAction.CONVERT_TO_WBFS,
+            com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(wiiRvz, settings)
+        )
+        assertEquals(
+            "/wbfs/Super Mario Galaxy [RMGP01]/RMGP01.wbfs",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(wiiRvz, settings)
+        )
+
+        val wiiSplit = demos.getValue("demo_wii_wbfs_split")
+        assertEquals(
+            com.example.model.DemoPlannedAction.COPY_WBFS_SPLIT,
+            com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(wiiSplit, settings)
+        )
+        assertTrue(com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(wiiSplit, settings).contains(".wbf1"))
+
+        val wiiNkit = demos.getValue("demo_wii_nkit")
+        val nkitAction = com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(wiiNkit, settings)
+        assertEquals(com.example.model.DemoPlannedAction.WARNING_NKIT, nkitAction)
+        assertTrue(nkitAction.isWarning)
+
+        val wiiGcz = demos.getValue("demo_wii_gcz")
+        val gczAction = com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(wiiGcz, settings)
+        assertEquals(com.example.model.DemoPlannedAction.WARNING_GCZ, gczAction)
+        assertTrue(gczAction.isWarning)
+
+        val gcGcm = demos.getValue("demo_gc_gcm")
+        assertEquals(
+            com.example.model.DemoPlannedAction.CONVERT_TO_GC_ISO,
+            com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(gcGcm, settings)
+        )
+        assertEquals(
+            "/games/Super Mario Sunshine [GMSP01]/game.iso",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(gcGcm, settings)
+        )
+
+        assertEquals(
+            "/wad/USBLoaderGX_UNEO.wad",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(demos.getValue("demo_hbw_wad"), settings)
+        )
+        assertEquals(
+            "/apps/nintendont/boot.dol",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(demos.getValue("demo_hbw_dol"), settings)
+        )
+        assertEquals(
+            "/not64/roms/Super Mario 64.z64",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(demos.getValue("demo_emu_n64"), settings)
+        )
+        assertEquals(
+            "/wiisx/isos/Crash Bandicoot.chd",
+            com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(demos.getValue("demo_emu_ps1_chd"), settings)
+        )
+    }
+
+    @Test
+    fun homebrewMultiSource_validatesHttpsUrlsAndCuratedGitHubSpecs() {
+        val client = com.example.io.HomebrewMultiSourceClient
+        assertTrue(client.isValidHttpsRepoUrl("https://example.org/repo.json"))
+        assertFalse(client.isValidHttpsRepoUrl("http://example.org/repo.json"))
+        assertFalse(client.isValidHttpsRepoUrl("https://localhost"))
+        assertFalse(client.isValidHttpsRepoUrl("https://bad url.org/repo.json"))
+
+        assertEquals("WiiManagerMobile", client.USER_AGENT)
+        assertEquals(45L * 60L * 1000L, client.GITHUB_CACHE_TTL_MS)
+
+        val repoPairs = client.CURATED_GITHUB_REPOS.map { "${it.owner}/${it.repo}" }.toSet()
+        assertTrue("wiidev/usbloadergx" in repoPairs)
+        assertTrue("DacoTaco/priiloader" in repoPairs)
+        assertTrue("Extrems/Not64" in repoPairs)
+        assertTrue("niuus/Snes9xRX" in repoPairs)
+        assertTrue("niuus/FCEUltraRX" in repoPairs)
+        assertTrue("wiiflow/WiiFlow_Lite" in repoPairs)
+        assertTrue("FIX94/Nintendont" in repoPairs)
+
+        val nintendont = client.CURATED_GITHUB_REPOS.first { it.repo == "Nintendont" }
+        assertTrue(nintendont.fallbackDirectDolUrl?.endsWith("loader.dol") == true)
+    }
+
+    @Test
+    fun homebrewMultiSource_guardsArchiveRootPathAndNormalizesZipEntries() {
+        assertEquals("apps/usbloadergx/boot.dol", HomebrewClient.normalizeArchiveRootPath("apps/usbloadergx/boot.dol"))
+        assertEquals("apps/not64/meta.xml", HomebrewClient.normalizeArchiveRootPath("\\apps\\not64\\meta.xml"))
+        assertNull(HomebrewClient.normalizeArchiveRootPath("  "))
+        val threwZipSlip = runCatching {
+            HomebrewClient.normalizeArchiveRootPath("apps/../../etc/passwd")
+        }.isFailure
+        assertTrue(threwZipSlip)
+        val threwDot = runCatching {
+            HomebrewClient.normalizeArchiveRootPath("apps/./boot.dol")
+        }.isFailure
+        assertTrue(threwDot)
+    }
 }
 
 

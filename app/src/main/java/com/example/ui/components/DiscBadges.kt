@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,39 +24,44 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.VideogameAsset
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.io.BinaryUtils
 import com.example.model.ConsoleSystem
 import com.example.model.GameBackup
 import com.example.model.StorageSourceType
 import com.example.model.VerificationState
-import com.example.ui.theme.StatusGameCube
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
-import com.example.ui.theme.StatusWii
+import com.example.ui.theme.WiiBadgeShape
+import com.example.ui.theme.WiiChannelShape
+import com.example.ui.theme.WiiTheme
 import java.io.File
 
 @Composable
@@ -60,17 +69,20 @@ fun MonoTagChip(
     text: String,
     containerColor: Color,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    borderColor: Color? = null
 ) {
     Surface(
         color = containerColor,
         contentColor = contentColor,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(7.dp),
+        border = borderColor?.let { BorderStroke(1.dp, it) },
         modifier = modifier
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -78,6 +90,11 @@ fun MonoTagChip(
     }
 }
 
+/**
+ * Console-grade cover/disc artwork tile with stylized optical disc Canvas graphics
+ * in the system's signature gradient (Wii Cyan, GameCube Indigo, Retro Warm Amber).
+ * Overlays real cover art seamlessly if cached.
+ */
 @Composable
 fun SystemMonogramTile(
     gameId: String,
@@ -88,50 +105,106 @@ fun SystemMonogramTile(
     modifier: Modifier = Modifier
 ) {
     val labelText = systemDisplayLabel?.takeIf { it.isNotBlank() } ?: system.label
-    val accent = when (system) {
-        ConsoleSystem.WII -> StatusWii
-        ConsoleSystem.GAMECUBE -> StatusGameCube
-        ConsoleSystem.N64,
-        ConsoleSystem.SNES,
-        ConsoleSystem.NES,
-        ConsoleSystem.GBA_GB -> MaterialTheme.colorScheme.tertiary
-        ConsoleSystem.SEGA,
-        ConsoleSystem.PS1 -> MaterialTheme.colorScheme.secondary
-        ConsoleSystem.PCE,
-        ConsoleSystem.ATARI,
-        ConsoleSystem.ARCADE -> StatusWarning
-        ConsoleSystem.CUSTOM_EMU -> MaterialTheme.colorScheme.primary
-        ConsoleSystem.UNKNOWN -> MaterialTheme.colorScheme.outline
+    val wii = WiiTheme.colors
+    val sysAccent = systemAccentColor(system)
+
+    val (topColor, bottomColor) = when {
+        system == ConsoleSystem.WII -> Color(0xFF00B4FF) to Color(0xFF006499)
+        system == ConsoleSystem.GAMECUBE -> Color(0xFF7B6CFF) to Color(0xFF392B9E)
+        system == ConsoleSystem.WAD || system == ConsoleSystem.HOMEBREW -> Color(0xFF10B981) to Color(0xFF047857)
+        system.isRetroEmulator -> Color(0xFFFBBF24) to Color(0xFFB45309)
+        else -> sysAccent to sysAccent.copy(alpha = 0.6f)
     }
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            accent.copy(alpha = if (isSelected) 0.35f else 0.18f),
-            accent.copy(alpha = if (isSelected) 0.16f else 0.06f)
-        )
-    )
+
+    val tileShape = RoundedCornerShape(12.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 68.dp, height = 88.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(gradient)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = if (system.isRetroEmulator) Icons.Outlined.VideogameAsset else Icons.Outlined.Album,
-                contentDescription = labelText,
-                tint = accent,
-                modifier = Modifier.size(22.dp)
+            .size(width = 68.dp, height = 84.dp)
+            .clip(tileShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        topColor.copy(alpha = if (wii.isDark) 0.30f else 0.22f),
+                        bottomColor.copy(alpha = if (wii.isDark) 0.42f else 0.30f)
+                    )
+                )
             )
+            .border(
+                width = 1.dp,
+                color = if (isSelected) wii.accentCyan else topColor.copy(alpha = if (wii.isDark) 0.42f else 0.35f),
+                shape = tileShape
+            )
+    ) {
+        // Stylized optical disc background artwork
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(6.dp)
+        ) {
+            val discRadius = size.minDimension * 0.47f
+            val center = Offset(size.width / 2f, size.height * 0.44f)
+
+            // Disc sheen
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    colors = listOf(
+                        topColor.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = if (wii.isDark) 0.28f else 0.70f),
+                        bottomColor.copy(alpha = 0.80f),
+                        topColor.copy(alpha = 0.45f),
+                        topColor.copy(alpha = 0.85f)
+                    ),
+                    center = center
+                ),
+                radius = discRadius,
+                center = center
+            )
+
+            // Crisp specular edge
+            drawCircle(
+                color = Color.White.copy(alpha = if (wii.isDark) 0.34f else 0.72f),
+                radius = discRadius,
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
+
+            // Inner groove ring
+            drawCircle(
+                color = Color.White.copy(alpha = 0.26f),
+                radius = discRadius * 0.45f,
+                center = center,
+                style = Stroke(width = 0.9.dp.toPx())
+            )
+
+            // Spindle center hole
+            drawCircle(
+                color = if (wii.isDark) Color(0xFF101620) else Color(0xFFF3F7FA),
+                radius = discRadius * 0.23f,
+                center = center
+            )
+        }
+
+        // System micro-badge pill pinned at the bottom of the tile
+        Surface(
+            color = if (wii.isDark) Color(0xCC0B0E14) else Color(0xE6FFFFFF),
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 5.dp)
+        ) {
             Text(
-                text = if (system.isRetroEmulator) labelText.take(6).uppercase() else gameId.take(6),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = when {
+                    system == ConsoleSystem.WII -> "WII"
+                    system == ConsoleSystem.GAMECUBE -> "GC"
+                    else -> labelText.take(6).uppercase()
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1
+                color = if (wii.isDark) topColor else bottomColor,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
             )
         }
 
@@ -139,10 +212,10 @@ fun SystemMonogramTile(
             AsyncImage(
                 model = File(coverFilePath),
                 contentDescription = "$gameId cover art",
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(2.dp)
+                    .clip(tileShape)
             )
         }
 
@@ -154,11 +227,11 @@ fun SystemMonogramTile(
                     .padding(4.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(wii.accentCyan)
             ) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Selected",
+                    contentDescription = stringResource(R.string.cd_selected),
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -176,29 +249,50 @@ fun GameBackupCard(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onTransferClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else if (backup.issues.isNotEmpty()) {
-        StatusWarning.copy(alpha = 0.5f)
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val wii = WiiTheme.colors
+    val sysAccent = systemAccentColor(backup.system)
+    val (sysBg, sysFg) = systemBadgeColors(backup.system)
+
+    val borderColor = when {
+        isSelected -> wii.accentCyan
+        backup.issues.isNotEmpty() -> StatusWarning.copy(alpha = 0.65f)
+        else -> wii.tileBorder
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
-        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    val cardBrush = if (isSelected) {
+        Brush.verticalGradient(
+            colors = listOf(
+                wii.accentCyan.copy(alpha = if (wii.isDark) 0.20f else 0.14f),
+                wii.accentCyan.copy(alpha = if (wii.isDark) 0.10f else 0.08f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(wii.cardGradientTop, wii.cardGradientBottom)
+        )
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (!wii.isDark) {
+                    Modifier.shadow(
+                        elevation = 3.dp,
+                        shape = WiiChannelShape,
+                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(WiiChannelShape)
+            .background(cardBrush)
+            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, WiiChannelShape)
             .testTag("game_backup_card_${backup.gameId}")
             .combinedClickable(
                 onClick = {
@@ -207,11 +301,28 @@ fun GameBackupCard(
                 onLongClick = onLongClick
             )
     ) {
+        // Subtle 1dp top specular light edge for console card depth
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            wii.cardTopHighlight,
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(14.dp)
         ) {
             SystemMonogramTile(
                 gameId = backup.gameId,
@@ -221,124 +332,148 @@ fun GameBackupCard(
                 systemDisplayLabel = backup.systemDisplayLabel
             )
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = backup.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    VerificationStatusBadge(state = backup.verificationState)
-                }
-
-                val originLabel = backup.mountDisplayName.ifBlank { backup.sourceType.shortBadge }
-                val locationSnippet = backup.relativeFolderLabel
-                    .takeIf { it.isNotBlank() && it != "/" && it != originLabel }
-                    ?.let { "$originLabel/$it" }
-                    ?: "$originLabel • ${backup.primaryFileName}"
+                // Title (max 2 lines, bold, crisp contrast)
                 Text(
-                    text = if (backup.system.isRetroEmulator) {
-                        "${backup.systemDisplayLabel} • $locationSnippet"
-                    } else {
-                        "${backup.gameId} • ${backup.region.shortCode} • $locationSnippet"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    text = backup.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
+                // Calm Metadata Pill Row: Format | Monospace Game-ID | Size | Split/DL
+                val formatTag = when {
+                    backup.system.isRetroEmulator && !backup.compressionLabel.isNullOrBlank() -> {
+                        backup.compressionLabel.substringBefore(" (").take(12)
+                    }
+                    else -> backup.format.name
+                }
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     MonoTagChip(
-                        text = backup.sourceType.shortBadge,
-                        containerColor = if (backup.sourceType == StorageSourceType.USB_SD) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        contentColor = if (backup.sourceType == StorageSourceType.USB_SD) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }
+                        text = formatTag,
+                        containerColor = sysBg,
+                        contentColor = sysFg,
+                        borderColor = sysAccent.copy(alpha = 0.28f)
                     )
-                    MonoTagChip(
-                        text = backup.systemDisplayLabel.uppercase(),
-                        containerColor = when {
-                            backup.system == ConsoleSystem.WII -> MaterialTheme.colorScheme.primaryContainer
-                            backup.system.isRetroEmulator -> MaterialTheme.colorScheme.tertiaryContainer
-                            else -> MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        contentColor = when {
-                            backup.system == ConsoleSystem.WII -> MaterialTheme.colorScheme.onPrimaryContainer
-                            backup.system.isRetroEmulator -> MaterialTheme.colorScheme.onTertiaryContainer
-                            else -> MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    )
-                    val formatTag = when {
-                        backup.system.isRetroEmulator && !backup.compressionLabel.isNullOrBlank() -> {
-                            backup.compressionLabel.substringBefore(" (").take(16)
-                        }
-                        else -> backup.compressionLabel
-                            ?.substringAfter('(', "")
-                            ?.substringBefore(')')
-                            ?.takeIf { it.isNotBlank() && it.length <= 10 }
-                            ?.let { "${backup.format.name} • $it" }
-                            ?: backup.format.name
+                    if (!backup.system.isRetroEmulator) {
+                        MonoTagChip(
+                            text = backup.gameId,
+                            containerColor = wii.tileSurfaceElevated,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                     MonoTagChip(
-                        text = formatTag,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    MonoTagChip(
                         text = BinaryUtils.formatByteSize(backup.totalSizeBytes),
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface
+                        containerColor = wii.tileSurfaceElevated,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (backup.isSplit) {
                         MonoTagChip(
-                            text = "${backup.parts.size} TEILE",
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            text = stringResource(R.string.split_parts_short, backup.parts.size),
+                            containerColor = wii.retroBadgeContainer,
+                            contentColor = wii.retroBadgeAccent
                         )
                     }
                     if (backup.isDualLayer) {
                         MonoTagChip(
                             text = "DL",
-                            containerColor = StatusWarning.copy(alpha = 0.2f),
-                            contentColor = StatusWarning
-                        )
-                    }
-                    if (backup.discNumber > 0) {
-                        MonoTagChip(
-                            text = backup.discLabel,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            containerColor = StatusWarning.copy(alpha = 0.18f),
+                            contentColor = wii.retroBadgeAccent
                         )
                     }
                 }
 
+                // Bottom Status & Direct Action Row
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val isExternal = backup.sourceType == StorageSourceType.USB_SD
+                        val dotColor = if (isExternal) wii.homebrewBadgeAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isExternal) R.string.source_badge_usb_sd else R.string.source_badge_internal
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isExternal) wii.homebrewBadgeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        VerificationStatusBadge(state = backup.verificationState)
+                    }
+
+                    if (onTransferClick != null && !selectionMode) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onTransferClick)
+                                .testTag("card_transfer_${backup.gameId}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(wii.cyanGlowSubtle)
+                                    .border(1.dp, wii.accentCyan.copy(alpha = 0.36f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DriveFileMove,
+                                    contentDescription = "${stringResource(R.string.action_transfer_selected)} ${backup.displayTitle}",
+                                    tint = wii.accentCyan,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_send),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = wii.accentCyan,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (backup.issues.isNotEmpty()) {
+                    val issueText = when {
+                        com.example.model.DemoLibraryFixtures.isDemoBackup(backup) &&
+                            backup.format == com.example.model.DiscFormat.NKIT ->
+                            stringResource(R.string.demo_issue_nkit_short)
+                        com.example.model.DemoLibraryFixtures.isDemoBackup(backup) &&
+                            backup.format == com.example.model.DiscFormat.GCZ ->
+                            stringResource(R.string.demo_issue_gcz_short)
+                        else -> backup.issues.first()
+                    }
                     Text(
-                        text = backup.issues.first(),
+                        text = issueText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StatusWarning,
+                        color = wii.retroBadgeAccent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -350,43 +485,44 @@ fun GameBackupCard(
 
 @Composable
 fun VerificationStatusBadge(state: VerificationState) {
+    val wii = WiiTheme.colors
     val (label, icon, tint, container) = when (state) {
         VerificationState.VERIFIED_FULL -> QuadStatus(
-            "Geprüft",
+            stringResource(R.string.status_verified),
             Icons.Filled.VerifiedUser,
-            StatusSuccess,
-            StatusSuccess.copy(alpha = 0.16f)
+            wii.homebrewBadgeAccent,
+            wii.homebrewBadgeContainer
         )
         VerificationState.HEADER_OK -> QuadStatus(
-            "Bereit",
+            stringResource(R.string.status_header_ok),
             Icons.Outlined.Shield,
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            wii.wiiBadgeAccent,
+            wii.wiiBadgeContainer
         )
         VerificationState.WARNING -> QuadStatus(
-            "Prüfen",
+            stringResource(R.string.status_warning),
             Icons.Filled.ErrorOutline,
-            StatusWarning,
-            StatusWarning.copy(alpha = 0.18f)
+            wii.retroBadgeAccent,
+            wii.retroBadgeContainer
         )
         VerificationState.CORRUPT -> QuadStatus(
-            "Defekt",
+            stringResource(R.string.status_corrupt),
             Icons.Filled.ErrorOutline,
             MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+            MaterialTheme.colorScheme.errorContainer
         )
         VerificationState.UNVERIFIED -> QuadStatus(
-            "Neu",
+            stringResource(R.string.status_unverified),
             Icons.Filled.Layers,
-            MaterialTheme.colorScheme.outline,
-            MaterialTheme.colorScheme.surfaceVariant
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            wii.tileSurfaceElevated
         )
     }
 
     Surface(
         color = container,
         contentColor = tint,
-        shape = RoundedCornerShape(6.dp)
+        shape = WiiBadgeShape
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -397,11 +533,12 @@ fun VerificationStatusBadge(state: VerificationState) {
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(12.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -421,25 +558,25 @@ fun VerificationMiniIcon(state: VerificationState) {
     when (state) {
         VerificationState.VERIFIED_FULL -> Icon(
             imageVector = Icons.Filled.VerifiedUser,
-            contentDescription = "Verified hash and structure",
+            contentDescription = stringResource(R.string.cd_status_verified),
             tint = StatusSuccess,
             modifier = Modifier.size(18.dp)
         )
         VerificationState.HEADER_OK -> Icon(
             imageVector = Icons.Outlined.Shield,
-            contentDescription = "Header valid",
-            tint = MaterialTheme.colorScheme.primary,
+            contentDescription = stringResource(R.string.cd_status_header_ok),
+            tint = WiiTheme.colors.wiiBadgeAccent,
             modifier = Modifier.size(18.dp)
         )
         VerificationState.WARNING, VerificationState.CORRUPT -> Icon(
             imageVector = Icons.Filled.ErrorOutline,
-            contentDescription = "Warning or corrupt",
+            contentDescription = stringResource(R.string.cd_status_warning),
             tint = StatusWarning,
             modifier = Modifier.size(18.dp)
         )
         VerificationState.UNVERIFIED -> Icon(
             imageVector = Icons.Filled.Layers,
-            contentDescription = "Unverified",
+            contentDescription = stringResource(R.string.cd_status_unverified),
             tint = MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(16.dp)
         )

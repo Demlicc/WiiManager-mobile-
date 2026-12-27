@@ -398,7 +398,9 @@ private fun BuiltInEmulatorOverrideEditor(
     val defaultPath = remember(system.name) {
         "/${EmulatorRomSupport.builtInDefaultSegments(system, useWii64Folder = false).joinToString("/")}/"
     }
-    val defaultExtract = remember(system.name) { system != ConsoleSystem.ARCADE }
+    val defaultExtract = remember(system.name) {
+        system != ConsoleSystem.ARCADE && system != ConsoleSystem.WAD && system != ConsoleSystem.HOMEBREW
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -454,12 +456,15 @@ private fun BuiltInEmulatorOverrideEditor(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(".zip-Archive automatisch entpacken", style = MaterialTheme.typography.bodySmall)
                 Text(
-                    text = if (system == ConsoleSystem.ARCADE) {
-                        "Für Arcade / Neo Geo wird „Aus“ empfohlen (ROMsets bleiben gepackt)"
+                    androidx.compose.ui.res.stringResource(com.example.R.string.settings_auto_extract_zip),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = if (system == ConsoleSystem.ARCADE || system == ConsoleSystem.WAD || system == ConsoleSystem.HOMEBREW) {
+                        androidx.compose.ui.res.stringResource(com.example.R.string.settings_keep_arcade_zip)
                     } else {
-                        "Entpackt ROM-Archive beim Übertragen direkt in den Zielordner"
+                        androidx.compose.ui.res.stringResource(com.example.R.string.settings_systems_subtitle)
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -632,12 +637,12 @@ private fun CustomEmulatorEditDialog(
                 },
                 modifier = Modifier.testTag("custom_emu_save_button")
             ) {
-                Text("Speichern")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Abbrechen")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel))
             }
         }
     )

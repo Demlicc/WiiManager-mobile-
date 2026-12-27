@@ -19,6 +19,9 @@ enum class DiscFormat(
     CUE_BIN("CUE/BIN Disc", "cue", false, false),
     PBP("PS1 EBOOT (PBP)", "pbp", false, false),
     IMG("Disc Image (IMG)", "img", false, false),
+    CHD("CHD Disc Image", "chd", false, false),
+    WAD("WAD (WiiWare/VC)", "wad", false, false),
+    HOMEBREW("Homebrew (DOL/ELF)", "dol", false, false),
     UNKNOWN("Unknown", "", false, false);
 
     companion object {
@@ -34,13 +37,20 @@ enum class DiscFormat(
             "cue", "bin" -> CUE_BIN
             "pbp" -> PBP
             "img" -> IMG
+            "chd" -> CHD
+            "wad" -> WAD
+            "dol", "elf" -> HOMEBREW
             "z64", "n64", "v64",
             "sfc", "smc",
             "nes", "fds",
             "gba", "gb", "gbc",
             "md", "gen", "smd", "sms", "gg", "sg",
             "pce",
-            "a26", "a78", "atr", "xex" -> ROM
+            "a26", "a78", "atr", "xex",
+            "ws", "wsc",
+            "ngp", "ngc",
+            "col",
+            "dsk", "tap" -> ROM
             else -> UNKNOWN
         }
     }
@@ -58,6 +68,12 @@ enum class ConsoleSystem(val label: String) {
     PCE("PC Engine"),
     ATARI("Atari"),
     ARCADE("Arcade"),
+    WONDERSWAN("WonderSwan"),
+    NEOGEOPOCKET("Neo Geo Pocket"),
+    COLECO("ColecoVision"),
+    C64("C64"),
+    WAD("WiiWare / VC"),
+    HOMEBREW("Homebrew"),
     CUSTOM_EMU("Emulator"),
     UNKNOWN("Disc");
 
@@ -74,6 +90,12 @@ enum class ConsoleSystem(val label: String) {
             this == PCE ||
             this == ATARI ||
             this == ARCADE ||
+            this == WONDERSWAN ||
+            this == NEOGEOPOCKET ||
+            this == COLECO ||
+            this == C64 ||
+            this == WAD ||
+            this == HOMEBREW ||
             this == CUSTOM_EMU
 
     companion object {
@@ -88,7 +110,13 @@ enum class ConsoleSystem(val label: String) {
             PS1,
             PCE,
             ATARI,
-            ARCADE
+            ARCADE,
+            WONDERSWAN,
+            NEOGEOPOCKET,
+            COLECO,
+            C64,
+            WAD,
+            HOMEBREW
         )
     }
 }

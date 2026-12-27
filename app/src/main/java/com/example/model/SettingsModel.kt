@@ -5,6 +5,29 @@ enum class StorageSourceType(val label: String, val shortBadge: String) {
     USB_SD("USB / SD-Karte", "USB / SD")
 }
 
+enum class AppThemeMode(val label: String, val subtitle: String) {
+    WII_BLACK("Wii Black", "Graphit & Cyan (Standard)"),
+    WII_WHITE("Wii White", "Classic Menü-Weiß")
+}
+
+enum class AppLanguage(val code: String, val nativeLabel: String) {
+    SYSTEM("system", "System Default"),
+    EN("en", "English"),
+    DE("de", "Deutsch"),
+    ES("es", "Español"),
+    FR("fr", "Français"),
+    IT("it", "Italiano"),
+    PT("pt", "Português");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage {
+            val clean = code?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.code == clean || it.name.equals(clean, ignoreCase = true) }
+                ?: SYSTEM
+        }
+    }
+}
+
 data class MountedFolder(
     val uriString: String,
     val displayName: String,
@@ -88,7 +111,11 @@ data class AppSettings(
     val autoExtractRetroZipOnTransfer: Boolean = true,
     val enabledSystems: Set<String> = EmulatorPathRules.DEFAULT_ENABLED_SYSTEMS,
     val emulatorOverrides: Map<String, EmulatorOverride> = emptyMap(),
-    val customEmulators: List<CustomEmulatorConfig> = emptyList()
+    val customEmulators: List<CustomEmulatorConfig> = emptyList(),
+    val themeMode: AppThemeMode = AppThemeMode.WII_BLACK,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val demoLibraryEnabled: Boolean = false,
+    val customHomebrewRepos: List<CustomHomebrewRepo> = emptyList()
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {

@@ -32,13 +32,9 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +58,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.model.ConsoleSystem
 import com.example.model.EmulatorPathRules
+import com.example.ui.components.WiiChannelButton
+import com.example.ui.components.WiiChannelChip
+import com.example.ui.components.WiiChannelOutlinedButton
+import com.example.ui.components.systemAccentColor
 import com.example.ui.theme.BackdropDeepNavy
 import com.example.ui.theme.OnSurfaceDark
 import com.example.ui.theme.StatusSuccess
@@ -465,21 +465,12 @@ fun OnboardingGuideDialog(
                                         ) {
                                             ConsoleSystem.BUILT_IN_SELECTABLE.forEach { sys ->
                                                 val selected = sys.name in enabledSystems
-                                                FilterChip(
+                                                WiiChannelChip(
+                                                    label = sys.label,
                                                     selected = selected,
                                                     onClick = { onToggleSystemEnabled(sys, !selected) },
-                                                    leadingIcon = if (selected) {
-                                                        {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.Check,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    label = { Text(sys.label) },
+                                                    accentColor = systemAccentColor(sys),
+                                                    leadingIcon = if (selected) Icons.Filled.Check else null,
                                                     modifier = Modifier.testTag("onboarding_system_chip_${sys.name.lowercase()}")
                                                 )
                                             }
@@ -557,11 +548,10 @@ fun OnboardingGuideDialog(
                                                     }
                                                 }
                                             }
-                                            OutlinedButton(
+                                            WiiChannelOutlinedButton(
                                                 onClick = onPickTargetDriveNow,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
                                                     .testTag("onboarding_change_target_button")
                                             ) {
                                                 Icon(Icons.Filled.Usb, contentDescription = null)
@@ -569,16 +559,16 @@ fun OnboardingGuideDialog(
                                                 Text("Anderes Laufwerk wählen")
                                             }
                                         } else {
-                                            FilledTonalButton(
+                                            WiiChannelButton(
                                                 onClick = onPickTargetDriveNow,
+                                                accented = true,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
                                                     .testTag("onboarding_pick_target_button")
                                             ) {
                                                 Icon(Icons.Filled.Usb, contentDescription = null)
                                                 Spacer(Modifier.width(8.dp))
-                                                Text("Ziel-Laufwerk jetzt wählen")
+                                                Text("Ziel-Laufwerk jetzt wählen", fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -612,31 +602,29 @@ fun OnboardingGuideDialog(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Zurück")
+                                    Text(androidx.compose.ui.res.stringResource(R.string.action_back))
                                 }
                             }
 
                             if (safeStepIndex < onboardingSteps.lastIndex) {
-                                Button(
+                                WiiChannelButton(
                                     onClick = { onStepChange(safeStepIndex + 1) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("onboarding_next_button")
+                                    accented = true,
+                                    modifier = Modifier.testTag("onboarding_next_button")
                                 ) {
-                                    Text("Weiter")
+                                    Text(androidx.compose.ui.res.stringResource(R.string.action_next), fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.width(6.dp))
                                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                                 }
                             } else {
-                                Button(
+                                WiiChannelButton(
                                     onClick = onDismiss,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("onboarding_finish_button")
+                                    accented = true,
+                                    modifier = Modifier.testTag("onboarding_finish_button")
                                 ) {
                                     Icon(Icons.Filled.DoneAll, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Fertig")
+                                    Text(androidx.compose.ui.res.stringResource(R.string.action_done), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

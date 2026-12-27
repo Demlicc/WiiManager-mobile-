@@ -10,34 +10,48 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -46,19 +60,33 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.io.LocaleHelper
 import com.example.io.SafTreeHelper
+import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
+import com.example.ui.components.WiiBottomNavBar
+import com.example.ui.components.WiiDiscLogoMark
+import com.example.ui.components.WiiDriveStatusChip
+import com.example.ui.components.WiiNavBarItem
 import com.example.ui.dialogs.BackupDetailBottomSheet
 import com.example.ui.dialogs.CheatManagerDialog
 import com.example.ui.dialogs.ConfirmDeleteDialog
@@ -74,17 +102,36 @@ import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.ToolsSettingsScreen
 import com.example.ui.theme.TinyWiiTheme
+import com.example.ui.theme.WiiTheme
 import com.example.viewmodel.ActiveBackupDialog
 import com.example.viewmodel.AppTab
 import com.example.viewmodel.TinyWiiViewModel
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TinyWiiTheme {
-                TinyWiiApp()
+            val viewModel: TinyWiiViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val themeMode = uiState.settings.themeMode
+            val isDark = themeMode == AppThemeMode.WII_BLACK
+            val view = LocalView.current
+
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
+                }
+            }
+
+            TinyWiiTheme(themeMode = themeMode) {
+                TinyWiiApp(viewModel = viewModel)
             }
         }
     }
@@ -221,47 +268,156 @@ fun TinyWiiApp(
     }
 
     val activeJobsCount = jobs.count { !it.status.isTerminal }
+    val wii = WiiTheme.colors
+    val navItems = AppTab.entries.map { tab ->
+        WiiNavBarItem(
+            id = tab.name,
+            label = tabLabel(tab),
+            selectedIcon = tabIconVector(tab, selected = true),
+            unselectedIcon = tabIconVector(tab, selected = false),
+            badgeCount = if (tab == AppTab.QUEUE) activeJobsCount else 0
+        )
+    }
+
+    var showDriveMenu by remember { mutableStateOf(false) }
+    val hasTargetDrive = !uiState.settings.targetDriveName.isNullOrBlank()
+    val driveChipLabel = if (hasTargetDrive) {
+        uiState.settings.targetDriveName ?: stringResource(R.string.drive_active_target)
+    } else {
+        stringResource(R.string.drive_select_target)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 720.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = stringResource(R.string.app_subtitle),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                Column {
+                    TopAppBar(
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                WiiDiscLogoMark(size = 30.dp, accentColor = wii.accentCyan)
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        actions = {
+                            if (currentTab == AppTab.LIBRARY) {
+                                Box {
+                                    WiiDriveStatusChip(
+                                        label = driveChipLabel,
+                                        isConnected = hasTargetDrive,
+                                        onClick = { showDriveMenu = true },
+                                        modifier = Modifier.testTag("set_target_drive_button")
+                                    )
+                                    DropdownMenu(
+                                        expanded = showDriveMenu,
+                                        onDismissRequest = { showDriveMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null) },
+                                            text = {
+                                                Text(
+                                                    text = uiState.settings.targetDriveName?.let {
+                                                        "${stringResource(R.string.action_change_target)} ($it)"
+                                                    } ?: stringResource(R.string.action_set_target)
+                                                )
+                                            },
+                                            onClick = {
+                                                showDriveMenu = false
+                                                targetDriveLauncher.launch(null)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null) },
+                                            text = { Text(stringResource(R.string.action_add_folder)) },
+                                            onClick = {
+                                                showDriveMenu = false
+                                                mountFolderLauncher.launch(null)
+                                            }
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.rescanLibrary() },
+                                    enabled = !uiState.isScanning && uiState.settings.mountedFolders.isNotEmpty(),
+                                    modifier = Modifier.testTag("rescan_library_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = stringResource(R.string.action_rescan),
+                                        tint = if (!uiState.isScanning && uiState.settings.mountedFolders.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = wii.navBarContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
-                )
+                    HorizontalDivider(thickness = 1.dp, color = wii.navBarBorder)
+                }
+            },
+            floatingActionButton = {
+                if (currentTab == AppTab.LIBRARY && uiState.selectedIds.isEmpty()) {
+                    ExtendedFloatingActionButton(
+                        onClick = { importGamesLauncher.launch(arrayOf("*/*")) },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = wii.accentCyan,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = if (wii.isDark) 8.dp else 6.dp,
+                            pressedElevation = 10.dp
+                        ),
+                        modifier = Modifier
+                            .shadow(
+                                elevation = 12.dp,
+                                shape = RoundedCornerShape(16.dp),
+                                ambientColor = wii.accentCyan.copy(alpha = 0.48f),
+                                spotColor = wii.accentCyan.copy(alpha = 0.56f)
+                            )
+                            .testTag("import_games_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_add_game),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
-                        AppTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = tab },
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                                icon = { TabIcon(tab = tab, selected = selected, activeJobsCount = activeJobsCount) },
-                                label = { Text(tabLabel(tab), maxLines = 1) }
-                            )
+                    WiiBottomNavBar(
+                        items = navItems,
+                        selectedId = currentTab.name,
+                        onSelect = { id ->
+                            currentTab = AppTab.valueOf(id)
                         }
-                    }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -271,13 +427,22 @@ fun TinyWiiApp(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = wii.navBarContainer
+                    ) {
                         AppTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { currentTab = tab },
                                 modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}"),
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = wii.accentCyan,
+                                    selectedTextColor = wii.accentCyan,
+                                    indicatorColor = wii.cyanGlowSubtle,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 icon = { TabIcon(tab = tab, selected = selected, activeJobsCount = activeJobsCount) },
                                 label = { Text(tabLabel(tab), maxLines = 1) }
                             )
@@ -298,6 +463,13 @@ fun TinyWiiApp(
                             onFilterChange = { viewModel.setActiveFilterKey(it) },
                             onSortChange = { viewModel.setSortOrder(it) },
                             onCardClick = { viewModel.openDetail(it) },
+                            onTransferSingle = { backup ->
+                                if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+                                    viewModel.simulateDemoTransfer(backup)
+                                } else {
+                                    viewModel.openTransferDialogForSingle(backup)
+                                }
+                            },
                             onToggleSelect = { viewModel.toggleSelection(it) },
                             onSelectAll = { viewModel.selectAllVisible() },
                             onClearSelection = { viewModel.clearSelection() },
@@ -319,6 +491,12 @@ fun TinyWiiApp(
                             onRefresh = { viewModel.refreshHomebrewCatalog() },
                             onSearchChange = { viewModel.setHomebrewSearch(it) },
                             onCategoryChange = { viewModel.setHomebrewCategory(it) },
+                            onSourceFilterChange = { viewModel.setHomebrewSourceFilter(it) },
+                            onAddCustomRepo = { viewModel.upsertCustomHomebrewRepo(it) },
+                            onToggleCustomRepoEnabled = { id, enabled ->
+                                viewModel.toggleCustomHomebrewRepoEnabled(id, enabled)
+                            },
+                            onDeleteCustomRepo = { viewModel.deleteCustomHomebrewRepo(it) },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
                             onRequestInstallApp = { app ->
                                 viewModel.requestInstallHomebrewApp(app)
@@ -360,6 +538,17 @@ fun TinyWiiApp(
                             onSetMountAsTarget = { viewModel.setExistingMountAsTarget(it) },
                             onToggleMountSourceType = { viewModel.toggleMountSourceType(it) },
                             onRemoveMount = { viewModel.removeMountedFolder(it) },
+                            onUpdateThemeMode = { viewModel.updateThemeMode(it) },
+                            onUpdateAppLanguage = { lang ->
+                                if (lang != uiState.settings.appLanguage) {
+                                    LocaleHelper.saveLanguage(context, lang)
+                                    viewModel.updateAppLanguage(lang)
+                                    (context as? ComponentActivity)?.recreate()
+                                }
+                            },
+                            onUpdateDemoLibraryEnabled = { enabled ->
+                                viewModel.updateDemoLibraryEnabled(enabled)
+                            },
                             onUpdateSplitPreset = { preset, mb -> viewModel.updateSplitPreset(preset, mb) },
                             onUpdateConversionOptions = { empty, upd, shift, buf ->
                                 viewModel.updateConversionOptions(empty, upd, shift, buf)
@@ -390,6 +579,16 @@ fun TinyWiiApp(
                             },
                             onDeleteCustomEmulator = { id ->
                                 viewModel.deleteCustomEmulator(id)
+                            },
+                            customHomebrewRepoErrors = homebrewState.customRepoErrors,
+                            onUpsertCustomHomebrewRepo = { repo ->
+                                viewModel.upsertCustomHomebrewRepo(repo)
+                            },
+                            onToggleCustomHomebrewRepoEnabled = { id, enabled ->
+                                viewModel.toggleCustomHomebrewRepoEnabled(id, enabled)
+                            },
+                            onDeleteCustomHomebrewRepo = { id ->
+                                viewModel.deleteCustomHomebrewRepo(id)
                             },
                             onExportGameList = { asCsv -> viewModel.exportGameListToTarget(asCsv) },
                             onCheckMq1Paths = { viewModel.checkTargetDriveMq1Paths() },
@@ -445,25 +644,34 @@ fun TinyWiiApp(
         )
     }
 
-    // Detail Sheet
+    // Detail Sheet (or interactive read-only Format & Target Preview for Demo entries)
     uiState.detailBackup?.let { backup ->
-        BackupDetailBottomSheet(
-            backup = backup,
-            settings = uiState.settings,
-            coverFilePath = uiState.coverPaths[backup.gameId],
-            discArtFilePath = uiState.discArtPaths[backup.gameId],
-            onDismiss = { viewModel.openDetail(null) },
-            onRefreshArtwork = { viewModel.fetchDetailArtwork(backup, forceRefresh = true) },
-            onTransferToTarget = { viewModel.openTransferDialogForSingle(backup) },
-            onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
-            onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },
-            onOpenMerge = { viewModel.openDialog(ActiveBackupDialog.Merge(backup)) },
-            onOpenCheats = { viewModel.openCheatManager(backup.gameId, backup.displayTitle) },
-            onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
-            onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
-            onCheckMq1Path = { viewModel.checkSingleBackupMq1Path(backup) },
-            onRequestDelete = { viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(listOf(backup))) }
-        )
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            com.example.ui.dialogs.DemoFormatDetailDialog(
+                backup = backup,
+                settings = uiState.settings,
+                onSimulateTransfer = { viewModel.simulateDemoTransfer(backup) },
+                onDismiss = { viewModel.openDetail(null) }
+            )
+        } else {
+            BackupDetailBottomSheet(
+                backup = backup,
+                settings = uiState.settings,
+                coverFilePath = uiState.coverPaths[backup.gameId],
+                discArtFilePath = uiState.discArtPaths[backup.gameId],
+                onDismiss = { viewModel.openDetail(null) },
+                onRefreshArtwork = { viewModel.fetchDetailArtwork(backup, forceRefresh = true) },
+                onTransferToTarget = { viewModel.openTransferDialogForSingle(backup) },
+                onOpenConvert = { viewModel.openDialog(ActiveBackupDialog.Convert(backup)) },
+                onOpenSplit = { viewModel.openDialog(ActiveBackupDialog.Split(backup)) },
+                onOpenMerge = { viewModel.openDialog(ActiveBackupDialog.Merge(backup)) },
+                onOpenCheats = { viewModel.openCheatManager(backup.gameId, backup.displayTitle) },
+                onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
+                onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
+                onCheckMq1Path = { viewModel.checkSingleBackupMq1Path(backup) },
+                onRequestDelete = { viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(listOf(backup))) }
+            )
+        }
     }
 
     // Operation Dialogs
@@ -586,15 +794,17 @@ fun TinyWiiApp(
     }
 }
 
+private fun tabIconVector(tab: AppTab, selected: Boolean) = when (tab) {
+    AppTab.LIBRARY -> if (selected) Icons.Filled.Album else Icons.Outlined.Album
+    AppTab.HOMEBREW -> if (selected) Icons.Filled.CloudDownload else Icons.Outlined.CloudDownload
+    AppTab.QUEUE -> if (selected) Icons.Filled.SwapVert else Icons.Outlined.SwapVert
+    AppTab.LOGS -> if (selected) Icons.AutoMirrored.Filled.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong
+    AppTab.TOOLS -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
+}
+
 @Composable
 private fun TabIcon(tab: AppTab, selected: Boolean, activeJobsCount: Int) {
-    val icon = when (tab) {
-        AppTab.LIBRARY -> if (selected) Icons.Filled.Album else Icons.Outlined.Album
-        AppTab.HOMEBREW -> if (selected) Icons.Filled.CloudDownload else Icons.Outlined.CloudDownload
-        AppTab.QUEUE -> if (selected) Icons.Filled.SwapVert else Icons.Outlined.SwapVert
-        AppTab.LOGS -> if (selected) Icons.Filled.ReceiptLong else Icons.Outlined.ReceiptLong
-        AppTab.TOOLS -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
-    }
+    val icon = tabIconVector(tab, selected)
     if (tab == AppTab.QUEUE && activeJobsCount > 0) {
         BadgedBox(badge = { Badge { Text(activeJobsCount.toString()) } }) {
             Icon(imageVector = icon, contentDescription = tabLabel(tab))

@@ -295,7 +295,7 @@ fun ToolsCoversCreditsSection(
             },
             dismissButton = {
                 TextButton(onClick = { showLicenseDialog = false }) {
-                    Text("Schließen")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )

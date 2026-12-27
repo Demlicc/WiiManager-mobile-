@@ -8,7 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.io.LocaleHelper
+import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.AppThemeMode
 import com.example.model.ConsoleSystem
 import com.example.model.CustomEmulatorConfig
 import com.example.model.EmulatorOverride
@@ -44,6 +47,10 @@ class SettingsRepository(private val context: Context) {
         val ENABLED_SYSTEMS = stringPreferencesKey("enabled_systems_serialized")
         val EMULATOR_OVERRIDES = stringPreferencesKey("emulator_overrides_serialized")
         val CUSTOM_EMULATORS = stringPreferencesKey("custom_emulators_serialized")
+        val THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language_code")
+        val DEMO_LIBRARY_ENABLED = booleanPreferencesKey("demo_library_enabled")
+        val CUSTOM_HOMEBREW_REPOS = stringPreferencesKey("custom_homebrew_repos_serialized")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -59,6 +66,10 @@ class SettingsRepository(private val context: Context) {
 
         val overrides = parseEmulatorOverrides(prefs[Keys.EMULATOR_OVERRIDES].orEmpty())
         val customEmulators = parseCustomEmulators(prefs[Keys.CUSTOM_EMULATORS].orEmpty())
+        val themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
+            AppThemeMode.entries.firstOrNull { it.name == raw }
+        } ?: AppThemeMode.WII_BLACK
+        val appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE])
 
         AppSettings(
             mountedFolders = folders,
@@ -78,7 +89,11 @@ class SettingsRepository(private val context: Context) {
             autoExtractRetroZipOnTransfer = prefs[Keys.AUTO_EXTRACT_RETRO_ZIP] ?: true,
             enabledSystems = enabledSystems,
             emulatorOverrides = overrides,
-            customEmulators = customEmulators
+            customEmulators = customEmulators,
+            themeMode = themeMode,
+            appLanguage = appLanguage,
+            demoLibraryEnabled = prefs[Keys.DEMO_LIBRARY_ENABLED] ?: false,
+            customHomebrewRepos = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty())
         )
     }
 
@@ -183,6 +198,51 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateAutoConvertAndFormat(enabled: Boolean) {
         context.tinyWiiDataStore.edit { prefs ->
             prefs[Keys.AUTO_CONVERT_AND_FORMAT] = enabled
+        }
+    }
+
+    suspend fun updateThemeMode(mode: AppThemeMode) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun updateAppLanguage(language: AppLanguage) {
+        LocaleHelper.saveLanguage(context, language)
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = language.code
+        }
+    }
+
+    suspend fun updateDemoLibraryEnabled(enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.DEMO_LIBRARY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun upsertCustomHomebrewRepo(repo: com.example.model.CustomHomebrewRepo) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val current = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty()).toMutableList()
+            val idx = current.indexOfFirst { it.id == repo.id }
+            if (idx >= 0) current[idx] = repo else current.add(repo)
+            prefs[Keys.CUSTOM_HOMEBREW_REPOS] = serializeCustomHomebrewRepos(current)
+        }
+    }
+
+    suspend fun toggleCustomHomebrewRepoEnabled(id: String, enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val updated = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty()).map { repo ->
+                if (repo.id == id) repo.copy(enabled = enabled) else repo
+            }
+            prefs[Keys.CUSTOM_HOMEBREW_REPOS] = serializeCustomHomebrewRepos(updated)
+        }
+    }
+
+    suspend fun deleteCustomHomebrewRepo(id: String) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val updated = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty())
+                .filterNot { it.id == id }
+            prefs[Keys.CUSTOM_HOMEBREW_REPOS] = serializeCustomHomebrewRepos(updated)
         }
     }
 
@@ -366,6 +426,33 @@ class SettingsRepository(private val context: Context) {
                     extensions = exts,
                     targetPath = path,
                     autoExtractZip = autoExtract,
+                    enabled = enabled
+                )
+            }
+        }
+
+        fun serializeCustomHomebrewRepos(list: List<com.example.model.CustomHomebrewRepo>): String {
+            return list.joinToString("\n") { repo ->
+                val safeId = repo.id.replace("\t", "").replace("\n", "").trim()
+                val safeName = repo.name.replace("\t", " ").replace("\n", " ").trim()
+                val safeUrl = repo.url.replace("\t", "").replace("\n", "").trim()
+                "$safeId\t$safeName\t$safeUrl\t${repo.enabled}"
+            }
+        }
+
+        fun parseCustomHomebrewRepos(raw: String): List<com.example.model.CustomHomebrewRepo> {
+            if (raw.isBlank()) return emptyList()
+            return raw.lines().filter { it.isNotBlank() }.mapNotNull { line ->
+                val parts = line.split("\t")
+                val id = parts.getOrNull(0)?.trim().orEmpty()
+                val name = parts.getOrNull(1)?.trim().orEmpty()
+                val url = parts.getOrNull(2)?.trim().orEmpty()
+                if (id.isEmpty() || name.isEmpty() || url.isEmpty()) return@mapNotNull null
+                val enabled = parts.getOrNull(3)?.toBooleanStrictOrNull() ?: true
+                com.example.model.CustomHomebrewRepo(
+                    id = id,
+                    name = name,
+                    url = url,
                     enabled = enabled
                 )
             }

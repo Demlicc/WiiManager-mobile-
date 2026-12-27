@@ -1,0 +1,301 @@
+<resources>
+    <string name="app_name">Wii Manager Mobile</string>
+    <string name="app_subtitle">Suite de Wii, GameCube y Emuladores</string>
+
+    <!-- Navigation -->
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_homebrew">Homebrew</string>
+    <string name="nav_queue">Cola</string>
+    <string name="nav_tools">Herram.</string>
+    <string name="nav_logs">Registros</string>
+
+    <!-- Primary Actions -->
+    <string name="action_add_game">Añadir juego</string>
+    <string name="action_add_folder">Montar carpeta</string>
+    <string name="action_import_games">Importar</string>
+    <string name="action_set_target">Unidad destino</string>
+    <string name="action_change_target">Cambiar unidad destino</string>
+    <string name="action_mount_usb_sd">Montar USB / SD</string>
+    <string name="action_rescan">Reescanear</string>
+    <string name="action_refresh">Actualizar</string>
+    <string name="action_transfer_selected">Transferir</string>
+    <string name="action_send">Enviar</string>
+    <string name="action_verify">Verificar</string>
+    <string name="action_convert">Crear / Convertir</string>
+    <string name="action_split">Dividir</string>
+    <string name="action_merge">Unir</string>
+    <string name="action_rename">Revisar rutas</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_done">Hecho</string>
+    <string name="action_back">Atrás</string>
+    <string name="action_next">Siguiente</string>
+    <string name="action_skip">Omitir</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_add">Añadir</string>
+    <string name="action_reset">Restablecer</string>
+    <string name="action_open_guide">Abrir guía inicial</string>
+
+    <!-- Top Bar & Drive Status -->
+    <string name="drive_no_target">Sin destino</string>
+    <string name="drive_select_target">Elegir unidad</string>
+    <string name="drive_active_target">Destino activo</string>
+    <string name="drive_mounted_count">%1$d montada(s)</string>
+
+    <!-- Library Screen -->
+    <string name="source_internal">Interno</string>
+    <string name="source_usb_sd">USB / SD</string>
+    <string name="source_internal_full">Almacenamiento interno</string>
+    <string name="source_usb_sd_full">USB / Tarjeta SD</string>
+    <string name="search_placeholder">Buscar título, Game ID o región…</string>
+    <string name="sort_label">Ordenar</string>
+    <string name="sort_title_asc">Título A–Z</string>
+    <string name="sort_size_desc">Más grandes primero</string>
+    <string name="sort_game_id">Game ID</string>
+    <string name="sort_recent">Añadidos recientemente</string>
+    <string name="filter_all">Todos</string>
+    <string name="filter_split_only">Divididos</string>
+    <string name="filter_issues_only">Avisos</string>
+    <string name="library_count_summary">%1$d elemento(s)</string>
+    <string name="library_selected_count">%1$d seleccionado(s)</string>
+    <string name="library_clear_selection">Limpiar</string>
+    <string name="library_select_all">Seleccionar todo</string>
+    <string name="library_scanning">Escaneando almacenamiento…</string>
+    <string name="empty_library_title">No hay carpetas montadas</string>
+    <string name="empty_library_body">Monta una tarjeta SD, unidad USB OTG o carpeta local, o importa archivos de Wii/GameCube y emuladores desde el almacenamiento interno.</string>
+    <string name="empty_filter_title">Sin juegos coincidentes</string>
+    <string name="empty_filter_body">Ajusta la búsqueda, la fuente o el filtro de sistema para mostrar más títulos.</string>
+    <string name="banner_illustration_desc">Ilustración de discos ópticos, tarjeta SD y unidad USB</string>
+
+    <!-- Verification & Format Notices -->
+    <string name="status_verified">OK</string>
+    <string name="status_header_ok">Listo</string>
+    <string name="status_warning">Revisar</string>
+    <string name="status_corrupt">Dañado</string>
+    <string name="status_unverified">Nuevo</string>
+    <string name="split_parts_badge">%1$d partes</string>
+    <string name="format_notice_nkit_unsupported">La recuperación NKit requiere datos externos o la librería nativa `libtinywii_nod.so`. Convierte primero el archivo NKit a ISO en PC y transfiérelo aquí.</string>
+    <string name="format_notice_gcz_unsupported">La transcodificación directa de bloques GCZ requiere la librería nativa opcional `libtinywii_nod.so`. La cabecera se lee correctamente; puedes convertir GCZ a ISO o RVZ en Dolphin primero.</string>
+    <string name="format_notice_chd_info">Las imágenes CHD se reconocen para WiiSX / WiiSXRX (PS1) y Genesis Plus GX (Sega CD) y se copian a la carpeta configurada.</string>
+    <string name="format_notice_wad_info">Los paquetes WAD se envían directamente a `/wad/` en tu unidad USB/SD.</string>
+    <string name="format_notice_homebrew_info">Los ejecutables Homebrew (.dol / .elf) se envían directamente a `/apps/` en tu unidad USB/SD.</string>
+
+    <!-- Homebrew Screen -->
+    <string name="homebrew_search_placeholder">Buscar apps Homebrew…</string>
+    <string name="homebrew_empty_title">Sin apps Homebrew cargadas</string>
+    <string name="homebrew_empty_body">Conéctate a internet y pulsa actualizar para explorar el catálogo Open Shop Channel.</string>
+    <string name="homebrew_install">Instalar</string>
+    <string name="homebrew_category_all">Todas</string>
+
+    <!-- Queue Screen -->
+    <string name="queue_title">Cola de tareas</string>
+    <string name="queue_subtitle">Transferencias, conversiones y verificaciones activas</string>
+    <string name="queue_clear_finished">Limpiar finalizadas</string>
+    <string name="queue_empty_title">La cola está vacía</string>
+    <string name="queue_empty_body">Inicia una transferencia, conversión o verificación desde la Biblioteca para seguir el progreso aquí.</string>
+    <string name="queue_status_pending">En cola</string>
+    <string name="queue_status_running">En curso</string>
+    <string name="queue_status_completed">Hecho</string>
+    <string name="queue_status_failed">Error</string>
+    <string name="queue_status_cancelled">Cancelado</string>
+
+    <!-- Logs Screen -->
+    <string name="logs_title">Registros de actividad</string>
+    <string name="logs_subtitle">Eventos detallados de transferencias, conversiones y escaneos</string>
+    <string name="logs_clear">Limpiar</string>
+    <string name="logs_copy">Copiar</string>
+    <string name="logs_empty_title">Aún no hay registros</string>
+    <string name="logs_empty_body">Los eventos de escaneo, conversión WBFS/ISO y transferencias USB/SD aparecen aquí.</string>
+
+    <!-- Tools & Settings -->
+    <string name="tools_title">Herramientas y ajustes</string>
+    <string name="tools_tab_all">Todo</string>
+    <string name="tools_tab_design">Diseño</string>
+    <string name="tools_tab_systems">Sistemas</string>
+    <string name="tools_tab_transfer">Transferir</string>
+    <string name="tools_tab_wad">WAD</string>
+    <string name="tools_tab_cheats">Trucos</string>
+    <string name="tools_tab_about">Info</string>
+
+    <!-- Theme Section -->
+    <string name="settings_theme_title">Diseño de consola y tema</string>
+    <string name="settings_theme_subtitle">Elige entre el estilo oscuro Wii Black grafito y el blanco clásico del menú Wii.</string>
+    <string name="theme_wii_black_title">Wii Black</string>
+    <string name="theme_wii_black_subtitle">Grafito y cian (predeterminado)</string>
+    <string name="theme_wii_white_title">Wii White</string>
+    <string name="theme_wii_white_subtitle">Blanco menú clásico</string>
+    <string name="settings_theme_badges_label">Insignias unificadas del sistema</string>
+    <string name="badge_legend_retro">RETRO / EMU</string>
+    <string name="badge_legend_homebrew">HOMEBREW / WAD</string>
+
+    <!-- Language Section -->
+    <string name="settings_language_title">Idioma / Language</string>
+    <string name="settings_language_subtitle">Elige el idioma de la interfaz. Predeterminado del sistema sigue el idioma de tu dispositivo Android.</string>
+    <string name="language_system_default">Predeterminado del sistema</string>
+
+    <!-- Systems & Emulators -->
+    <string name="settings_systems_title">Sistemas y emuladores</string>
+    <string name="settings_systems_subtitle">Activa o desactiva consolas en los filtros de la biblioteca y personaliza carpetas o extracción ZIP por emulador.</string>
+    <string name="settings_add_custom_emulator">Añadir emulador personalizado</string>
+    <string name="settings_auto_extract_zip">Extraer ZIP/7z/GZ automáticamente</string>
+    <string name="settings_keep_arcade_zip">Mantener comprimido (recomendado para Arcade / WAD)</string>
+    <string name="settings_only_wii_preset">Solo modo Wii</string>
+    <string name="settings_enable_all_systems">Activar todos</string>
+
+    <!-- Transfer & Conversion Settings -->
+    <string name="settings_transfer_title">Transferencia y conversión</string>
+    <string name="settings_auto_convert_label">Conversión y formato automáticos</string>
+    <string name="settings_auto_convert_desc">Convierte Wii a WBFS, GameCube a ISO y organiza ROMs automáticamente.</string>
+    <string name="settings_split_preset_label">Tamaño de división predeterminado</string>
+    <string name="settings_scrub_empty_label">Limpiar bloques vacíos en WBFS</string>
+    <string name="settings_verify_after_transfer">Verificar tras transferir</string>
+
+    <!-- Path Checker -->
+    <string name="path_checker_title">Comprobador de rutas y nombres</string>
+    <string name="path_checker_scan_btn">Comprobar unidad destino</string>
+    <string name="path_checker_ok">Ruta OK</string>
+    <string name="path_checker_fix_needed">Revisar ruta</string>
+    <string name="path_checker_empty">Aún no se ha escaneado una unidad destino. Selecciona una unidad USB/SD e inicia la comprobación.</string>
+
+    <!-- WAD Section -->
+    <string name="wad_section_title">Gestor y divisor WAD</string>
+    <string name="wad_section_subtitle">Inspecciona WADs de WiiWare/Consola Virtual, divide archivos grandes o extrae sus componentes.</string>
+    <string name="wad_empty_hint">Aún no se encontraron archivos .wad en las carpetas montadas.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Bienvenido a Wii Manager Mobile</string>
+    <string name="onboarding_step_1_title">Conecta tu almacenamiento</string>
+    <string name="onboarding_step_1_desc">Monta tu tarjeta SD, unidad USB OTG o carpeta interna. Siempre puedes cambiar de unidad en la barra superior.</string>
+    <string name="onboarding_step_2_title">Conversor automático</string>
+    <string name="onboarding_step_2_desc">Las imágenes Wii (RVZ/WIA/ISO/CISO) se convierten automáticamente en WBFS divididos para FAT32 (.wbfs/.wbf1/.wbf2). GameCube pasa a ISO para Nintendont.</string>
+    <string name="onboarding_step_3_title">Sistemas y emuladores</string>
+    <string name="onboarding_step_3_desc">Elige las consolas que deseas gestionar. Solo los sistemas activos aparecen en los filtros de la biblioteca.</string>
+    <string name="onboarding_step_4_title">¡Todo listo!</string>
+    <string name="onboarding_step_4_desc">La configuración está completa. Puedes volver a abrir esta guía en Herramientas y ajustes.</string>
+    <string name="onboarding_target_ready">Unidad destino seleccionada: %1$s</string>
+    <string name="onboarding_finish">Iniciar app</string>
+
+    <!-- Credits & License -->
+    <string name="credits_original_url">https://github.com/mq1/TinyWiiBackupManager</string>
+    <string name="credits_license_title">Licencia y código abierto</string>
+    <string name="credits_license_badge">GPL-3.0</string>
+    <string name="credits_license_url">https://www.gnu.org/licenses/gpl-3.0.html</string>
+    <string name="credits_license_notice">Wii Manager Mobile es Software Libre bajo la Licencia Pública General GNU v3.0 (GPL-3.0).\n\nPuedes redistribuirlo y/o modificarlo bajo los términos de la GNU General Public License publicada por la Free Software Foundation, ya sea en su versión 3 o cualquier versión posterior.\n\nEste programa se distribuye con la esperanza de que sea útil, pero SIN NINGUNA GARANTÍA. Consulta la GNU General Public License para más detalles.\n\nEl texto completo está disponible en el archivo LICENSE del repositorio y en https://www.gnu.org/licenses/gpl-3.0.html.</string>
+    <!-- Developer / Demo Mode -->
+    <string name="settings_dev_section_title">Desarrollador / Prueba</string>
+    <string name="settings_demo_library_title">Biblioteca demo (probar todos los formatos)</string>
+    <string name="settings_demo_library_subtitle">Muestra entradas simuladas en memoria para Wii, GameCube, WAD/Homebrew y ROMs retro sin acceder a USB/SD.</string>
+    <string name="demo_mode_active_banner">Modo demo activo: toca una tarjeta para ver detalles del formato o Enviar para simular una transferencia (sin escribir en USB/SD).</string>
+    <string name="demo_mode_action_blocked">Modo demo activo: acción real bloqueada.</string>
+
+    <!-- Library Summary, Badges & Empty States -->
+    <string name="library_free_space">%1$s libres</string>
+    <string name="library_duplicate_short">%1$d dup.</string>
+    <string name="library_sort_cd">Ordenar: %1$s</string>
+    <string name="source_badge_internal">INTERNO</string>
+    <string name="source_badge_usb_sd">USB / SD</string>
+    <string name="split_parts_short">%1$dP</string>
+    <string name="empty_source_no_folder_title">No hay carpeta %1$s conectada</string>
+    <string name="empty_source_no_games_title">Aún no se encontraron juegos</string>
+    <string name="empty_no_matches_title">Sin resultados</string>
+    <string name="empty_source_no_folder_body">Vincula una carpeta para «%1$s» o importa juegos directamente con el botón.</string>
+    <string name="empty_source_no_games_body">Vuelve a escanear o añade nuevos archivos de Wii, GameCube o retro.</string>
+    <string name="empty_no_matches_body">Ningún juego coincide con la búsqueda o el filtro de sistema actual.</string>
+    <string name="empty_switch_source_btn">Cambiar a %1$s (%2$d)</string>
+    <string name="empty_mount_source_btn">Montar carpeta para %1$s</string>
+    <string name="empty_scan_import_btn">Escanear carpeta / Importar juegos</string>
+    <string name="empty_rescan_btn">Volver a escanear</string>
+
+    <!-- Verification Accessibility -->
+    <string name="cd_status_verified">Hash y estructura verificados</string>
+    <string name="cd_status_header_ok">Cabecera válida</string>
+    <string name="cd_status_warning">Advertencia o dañado</string>
+    <string name="cd_status_unverified">Sin verificar</string>
+
+    <!-- Queue Additions -->
+    <string name="queue_error_prefix">Error: %1$s</string>
+    <string name="queue_cancel_cleanup">Cancelar y limpiar</string>
+
+    <!-- Interactive Demo Format Detail Dialog & Simulation -->
+    <string name="demo_dialog_title">Vista previa de formato y destino</string>
+    <string name="demo_dialog_badge">DEMO</string>
+    <string name="demo_dialog_subtitle">Simulación segura: no se modifica ningún archivo en USB/SD ni en la memoria interna.</string>
+    <string name="demo_label_console">Consola detectada</string>
+    <string name="demo_label_source_file">Archivo origen</string>
+    <string name="demo_label_source_format">Formato origen</string>
+    <string name="demo_label_planned_action">Acción prevista</string>
+    <string name="demo_label_target_path">Ruta destino en USB/SD</string>
+    <string name="demo_action_convert_wbfs">Conversión automática a WBFS (.wbfs)</string>
+    <string name="demo_action_convert_wbfs_split">Split listo: copia directa (.wbfs + .wbf1)</string>
+    <string name="demo_action_convert_gc_iso">Conversión a ISO de Nintendont (game.iso)</string>
+    <string name="demo_action_extract_zip">Extraer archivo en la carpeta del emulador</string>
+    <string name="demo_action_keep_zip">Mantener comprimido y copiar al emulador</string>
+    <string name="demo_action_direct_copy">Copia directa a la carpeta destino</string>
+    <string name="demo_action_route_wad">Copiar paquete WAD directamente a /wad/</string>
+    <string name="demo_action_route_homebrew">Copiar app Homebrew a /apps/</string>
+    <string name="demo_action_warning_nkit">Aviso: NKit ISO debe convertirse a ISO limpia en PC antes de pasar a WBFS.</string>
+    <string name="demo_action_warning_gcz">Aviso: la conversión directa de GCZ requiere libtinywii_nod.so. Convierte primero a ISO/RVZ en Dolphin.</string>
+    <string name="demo_btn_simulate">Simular transferencia</string>
+    <string name="demo_sim_started">Simulación demo iniciada: %1$s</string>
+    <string name="demo_sim_stage_reading">[DEMO] Leyendo %1$s…</string>
+    <string name="demo_sim_stage_processing">[DEMO] Simulando %1$s…</string>
+    <string name="demo_sim_stage_verifying">[DEMO] Verificando ruta %1$s…</string>
+    <string name="demo_sim_done">[DEMO] Simulación completada → %1$s (sin escribir archivos)</string>
+    <string name="demo_sim_cancelled">[DEMO] Simulación cancelada</string>
+    <string name="demo_sim_op_label">Simulación demo</string>
+    <string name="demo_log_simulated">[DEMO] Simulado: %1$s (%2$s → %3$s)</string>
+    <string name="demo_issue_nkit_short">NKit ISO: Convertir primero a ISO limpia en PC</string>
+    <string name="demo_issue_gcz_short">GCZ: Códec nativo opcional requerido</string>
+    <string name="sort_title_desc">Título Z–A</string>
+    <string name="sort_size_asc">Más pequeños primero</string>
+    <string name="sort_format">Formato</string>
+    <string name="cd_selected">Seleccionado</string>
+    <string name="queue_op_copy_raw">Copia 1:1 (sin cambios)</string>
+    <string name="queue_op_extract_zip">Extraer archivo → Emulador</string>
+    <string name="queue_op_transfer">Transferir a unidad</string>
+
+    <!-- Multi-Source Homebrew Browser -->
+    <string name="homebrew_source_all">Todos</string>
+    <string name="homebrew_source_osc">Open Shop Channel</string>
+    <string name="homebrew_source_github">GitHub Releases</string>
+    <string name="homebrew_source_custom">Repos propios</string>
+    <string name="homebrew_badge_osc">OSC</string>
+    <string name="homebrew_badge_github">GitHub</string>
+    <string name="homebrew_badge_custom">Custom</string>
+    <string name="homebrew_btn_repo">+ Repo</string>
+    <string name="homebrew_btn_install">Instalar</string>
+    <string name="homebrew_btn_reconnect">Reconectar</string>
+    <string name="homebrew_refresh_desc">Actualizar fuentes de Homebrew</string>
+    <string name="homebrew_search_all_placeholder">Buscar en OSC, GitHub y repos propios…</string>
+    <string name="homebrew_catalog_loading">Cargando fuentes de Homebrew…</string>
+    <string name="homebrew_catalog_unreachable">Catálogo no disponible</string>
+    <string name="homebrew_count_summary">%1$d app(s) • Destino: %2$s/apps/&lt;slug&gt;/</string>
+    <string name="homebrew_select_on_download">elegir al descargar</string>
+    <string name="homebrew_download_failed">Error de descarga</string>
+    <string name="homebrew_installed_in">Instalado en /apps/%1$s/</string>
+    <string name="homebrew_github_loading">Cargando últimos lanzamientos de GitHub…</string>
+    <string name="homebrew_github_rate_limited">Límite de la API de GitHub alcanzado (HTTP 403/429). Se muestran datos en caché si existen; Open Shop Channel sigue activo.</string>
+    <string name="homebrew_github_error">GitHub Releases no disponible temporalmente (%1$s). Open Shop Channel sigue activo.</string>
+    <string name="homebrew_github_cached_hint">Mostrando caché de GitHub Releases (45 min).</string>
+    <string name="homebrew_custom_repo_error">Error en repo «%1$s»: %2$s</string>
+    <string name="homebrew_empty_source_custom">Aún no hay repos propios activos. Toca «+ Repo» para añadir un feed JSON HTTPS.</string>
+    <string name="homebrew_empty_source_github">Aún no se cargaron GitHub Releases. Toca actualizar para consultar los proyectos de Wii.</string>
+    <string name="homebrew_empty_filtered">Ninguna app coincide con la fuente, categoría o búsqueda seleccionada.</string>
+    <string name="homebrew_category_utilities">Utilidades</string>
+    <string name="homebrew_category_emulators">Emuladores</string>
+    <string name="homebrew_category_games">Juegos</string>
+    <string name="homebrew_category_media">Multimedia</string>
+    <string name="homebrew_category_demos">Demos</string>
+    <string name="homebrew_repos_dialog_title">Gestionar repos propios</string>
+    <string name="homebrew_repos_dialog_subtitle">Añade feeds JSON HTTPS en formato OSC o array JSON simple. Los errores no bloquean otras fuentes.</string>
+    <string name="homebrew_repos_name_label">Nombre del repo</string>
+    <string name="homebrew_repos_url_label">URL JSON HTTPS</string>
+    <string name="homebrew_repos_add_btn">Añadir repo</string>
+    <string name="homebrew_repos_empty">Aún no se han añadido repositorios propios.</string>
+    <string name="homebrew_repos_error_https">Solo se permiten URLs https:// válidas.</string>
+    <string name="homebrew_repos_error_name">Introduce un nombre para el repositorio.</string>
+    <string name="homebrew_repos_settings_title">Repos Homebrew propios</string>
+    <string name="homebrew_repos_settings_subtitle">%1$d fuente(s) propia(s) configurada(s) para la pestaña Homebrew.</string>
+    <string name="homebrew_repos_settings_manage_btn">Gestionar repos</string>
+</resources>

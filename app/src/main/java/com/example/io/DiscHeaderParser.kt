@@ -163,12 +163,13 @@ object DiscHeaderParser {
     private val bracketGameIdRegex = Regex("\\[([A-Za-z0-9]{6})]")
     private val bareGameIdRegex = Regex("^[A-Za-z][A-Za-z0-9]{5}$")
     private val multiExtensionRegex = Regex(
-        "\\.(?:nkit\\.(?:iso|gcz)|part\\d+\\.(?:iso|gcm|wbfs|ciso|gcz|wia|rvz)|(?:iso|gcm|ciso|gcz|wia|rvz)\\.\\d+|wbf\\d+|wbfs|iso|gcm|ciso|gcz|wia|rvz|z64|n64|v64|sfc|smc|nes|fds|gba|gb|gbc|md|gen|smd|sms|gg|sg|cue|bin|img|pbp|pce|a26|a78|atr|xex|zip|7z|gz)$",
+        "\\.(?:nkit\\.(?:iso|gcz)|part\\d+\\.(?:iso|gcm|wbfs|ciso|gcz|wia|rvz)|(?:iso|gcm|ciso|gcz|wia|rvz)\\.\\d+|wbf\\d+|wbfs|iso|gcm|ciso|gcz|wia|rvz|z64|n64|v64|sfc|smc|nes|fds|gba|gb|gbc|md|gen|smd|sms|gg|sg|cue|bin|img|pbp|chd|pce|a26|a78|atr|xex|ws|wsc|ngp|ngc|col|dsk|tap|wad|dol|elf|zip|7z|gz)$",
         RegexOption.IGNORE_CASE
     )
     private val genericFolderNames = setOf(
         "", "/", "wbfs", "games", "roms", "isos", "wii", "gamecube", "gc", "iso", "gcm", "rvz", "wia",
         "not64", "wii64", "snes9xgx", "fceugx", "vbagx", "genplus", "wiisx", "pce", "atari", "arcade",
+        "wonderswan", "ngp", "coleco", "c64", "wad", "apps", "homebrew",
         "downloads", "download", "internal", "usb", "sd", "internal / picked"
     )
     private val genericFileNames = setOf("game", "disc1", "disc2", "disc3", "backup", "rom", "image")
@@ -388,6 +389,31 @@ object DiscHeaderParser {
                 compressionLabel = label,
                 headerValid = totalSizeBytes > 0L,
                 issues = emptyList()
+            )
+        }
+
+        // 3b. Compressed CHD disc images (Sega CD vs PlayStation 1)
+        if (ext == "chd") {
+            val detectedSystem = EmulatorRomSupport.detectCueBinSystem(null, fileName, relativeFolder)
+            val label = if (detectedSystem == ConsoleSystem.SEGA) {
+                "Sega CD (CHD)"
+            } else {
+                "PS1 (CHD)"
+            }
+            return ParsedMetadata(
+                format = DiscFormat.CHD,
+                system = detectedSystem,
+                gameId = EmulatorRomSupport.generateRetroStableId(detectedSystem, fileName),
+                internalTitle = "",
+                makerCode = "",
+                discNumber = 0,
+                discVersion = 0,
+                region = DiscRegion.FREE,
+                virtualDiscSizeBytes = totalSizeBytes,
+                isDualLayer = false,
+                compressionLabel = label,
+                headerValid = totalSizeBytes > 0L,
+                issues = if (totalSizeBytes <= 0L) listOf("Empty CHD file (0 B)") else emptyList()
             )
         }
 

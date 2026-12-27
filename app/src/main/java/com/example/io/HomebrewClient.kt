@@ -463,8 +463,16 @@ object HomebrewClient {
 
         ZipFile(zipFile).use { zip ->
             val fileEntries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+            val archiveHasAppsRoot = fileEntries.any { entry ->
+                val norm = entry.name.replace('\\', '/').trimStart('/')
+                norm.startsWith("apps/", ignoreCase = true)
+            }
             val preparedEntries = fileEntries.mapNotNull { entry ->
-                val rel = normalizeHomebrewArchivePath(entry.name, cleanSlug) ?: return@mapNotNull null
+                val rel = if (archiveHasAppsRoot) {
+                    normalizeArchiveRootPath(entry.name)
+                } else {
+                    normalizeHomebrewArchivePath(entry.name, cleanSlug)
+                } ?: return@mapNotNull null
                 entry to rel
             }
             val totalUncompressed = preparedEntries.sumOf { it.first.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
@@ -478,6 +486,7 @@ object HomebrewClient {
 
                 val fileName = segments.last()
                 val baseSegments = when {
+                    archiveHasAppsRoot -> segments.dropLast(1)
                     segments.first().equals("wad", ignoreCase = true) ||
                         segments.first().equals("wads", ignoreCase = true) ||
                         segments.first().equals("codes", ignoreCase = true) ||
@@ -872,5 +881,19 @@ object HomebrewClient {
             else -> parts
         }
         return if (stripped.isEmpty()) null else stripped.joinToString("/")
+    }
+
+    /**
+     * Validates and normalizes an archive entry path relative to the drive root when the ZIP
+     * already contains a top-level `apps/` directory (blocks Zip-Slip `..` traversal).
+     */
+    internal fun normalizeArchiveRootPath(rawEntryName: String): String? {
+        val clean = rawEntryName.replace('\\', '/').trimStart('/')
+        if (clean.isBlank()) return null
+        val parts = clean.split('/').filter { it.isNotBlank() }
+        if (parts.any { it == ".." || it == "." }) {
+            throw IOException("Blocked unsafe ZIP path traversal entry: $rawEntryName")
+        }
+        return if (parts.isEmpty()) null else parts.joinToString("/")
     }
 }

@@ -104,6 +104,110 @@ class JobQueueManager(
         }
     }
 
+    /**
+     * Enqueues a strictly in-memory simulation job for Demo Mode (ZERO disk/SAF I/O).
+     * Animates progress from 0% to 100% over ~2.4 seconds and emits a [DEMO] log entry.
+     */
+    fun enqueueDemoSimulation(
+        backup: GameBackup,
+        operationLabel: String,
+        targetPath: String,
+        stageReading: String,
+        stageProcessing: String,
+        stageVerifying: String,
+        doneSummary: String,
+        cancelledSummary: String,
+        logMessage: String,
+        isWarning: Boolean
+    ) {
+        val jobId = "demo_sim_${UUID.randomUUID().toString().take(8)}"
+        val totalBytes = backup.totalSizeBytes.coerceAtLeast(1024L * 1024L)
+        val initialJob = BackupJob(
+            id = jobId,
+            title = "[$operationLabel] ${backup.displayTitle}",
+            gameId = backup.gameId,
+            operation = JobOperationType.TRANSFER_ORGANIZED,
+            sourceSummary = backup.primaryFileName,
+            targetSummary = targetPath,
+            status = JobStatus.RUNNING,
+            bytesProcessed = 0L,
+            totalBytes = totalBytes,
+            speedBytesPerSec = 0.0,
+            etaSeconds = 2L,
+            currentFileName = backup.primaryFileName,
+            stageDescription = stageReading
+        )
+        _jobs.update { current -> listOf(initialJob) + current }
+        log(
+            severity = if (isWarning) LogSeverity.WARNING else LogSeverity.INFO,
+            tag = "DEMO",
+            message = logMessage,
+            detail = targetPath
+        )
+
+        val simHandle = scope.launch {
+            try {
+                val steps = 12
+                val stepDelayMs = 200L
+                for (step in 1..steps) {
+                    kotlinx.coroutines.delay(stepDelayMs)
+                    val fraction = step.toDouble() / steps.toDouble()
+                    val processed = (totalBytes * fraction).toLong().coerceAtMost(totalBytes)
+                    val remainingSteps = steps - step
+                    val eta = ((remainingSteps * stepDelayMs) / 1000.0).toLong().coerceAtLeast(0L)
+                    val stage = when {
+                        step <= 3 -> stageReading
+                        step <= 9 -> stageProcessing
+                        else -> stageVerifying
+                    }
+                    val speed = processed.toDouble() / ((step * stepDelayMs) / 1000.0).coerceAtLeast(0.1)
+                    updateJob(jobId) { job ->
+                        job.copy(
+                            bytesProcessed = processed,
+                            speedBytesPerSec = speed,
+                            etaSeconds = eta,
+                            stageDescription = stage
+                        )
+                    }
+                }
+                updateJob(jobId) { job ->
+                    job.copy(
+                        status = JobStatus.COMPLETED,
+                        bytesProcessed = totalBytes,
+                        speedBytesPerSec = 0.0,
+                        etaSeconds = null,
+                        stageDescription = "",
+                        resultSummary = doneSummary,
+                        finishedAtMillis = System.currentTimeMillis()
+                    )
+                }
+                log(
+                    severity = if (isWarning) LogSeverity.WARNING else LogSeverity.SUCCESS,
+                    tag = "DEMO",
+                    message = doneSummary,
+                    detail = backup.primaryFileName
+                )
+            } catch (_: CancellationException) {
+                updateJob(jobId) { job ->
+                    job.copy(
+                        status = JobStatus.CANCELLED,
+                        stageDescription = cancelledSummary,
+                        finishedAtMillis = System.currentTimeMillis()
+                    )
+                }
+                log(
+                    severity = LogSeverity.WARNING,
+                    tag = "DEMO",
+                    message = cancelledSummary,
+                    detail = backup.primaryFileName
+                )
+            } finally {
+                runningHandles.remove(jobId)
+            }
+        }
+        runningHandles[jobId] = simHandle
+    }
+
     private fun resolveGameBaseSubdir(
         targetRootUri: Uri,
         targetRootName: String,
@@ -743,7 +847,7 @@ class JobQueueManager(
             title = app.name,
             gameId = app.slug,
             operation = JobOperationType.HOMEBREW_INSTALL,
-            sourceSummary = "OSC v${app.version} (${BinaryUtils.formatByteSize(app.archiveSizeBytes)})",
+            sourceSummary = "${app.sourceBadgeLabel} v${app.version} (${BinaryUtils.formatByteSize(app.archiveSizeBytes)})",
             targetSummary = "$targetRootName/apps/${app.slug}/",
             totalBytes = app.archiveSizeBytes.coerceAtLeast(1L)
         ) { jobId ->

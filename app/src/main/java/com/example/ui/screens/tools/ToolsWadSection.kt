@@ -12,21 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,13 +31,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.io.BinaryUtils
 import com.example.model.AppSettings
 import com.example.model.WadFileInfo
+import com.example.ui.components.MonoTagChip
+import com.example.ui.components.WiiChannelButton
+import com.example.ui.components.WiiChannelChip
+import com.example.ui.components.WiiChannelOutlinedButton
+import com.example.ui.components.homebrewBadgeColors
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.WiiChipShape
+import com.example.ui.theme.WiiTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -58,8 +61,12 @@ fun ToolsWadSection(
     onUnpackWad: (WadFileInfo, Uri, String) -> Unit
 ) {
     var wadChunkMb by remember { mutableIntStateOf(4) }
+    val wii = WiiTheme.colors
+    val (hbBg, hbFg) = homebrewBadgeColors()
 
     ToolsSectionCard(title = "WAD-Manager & WAD-Splitting") {
+        MonoTagChip(text = "HOMEBREW / WAD", containerColor = hbBg, contentColor = hbFg)
+
         Text(
             text = "Erkennt Wii-.wad-Container (Channels, WiiWare, Virtual Console, IOS), prüft Ticket/TMD/Zertifikate und teilt WADs verlustfrei in Chunks oder in ihre Wii-Komponenten (.app / .tmd / .tik).",
             style = MaterialTheme.typography.bodySmall,
@@ -70,16 +77,16 @@ fun ToolsWadSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilledTonalButton(
+            WiiChannelButton(
                 onClick = onPickWadFile,
                 modifier = Modifier.testTag("wad_pick_file_button")
             ) {
                 Icon(Icons.Filled.FileOpen, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(".WAD laden / prüfen")
+                Text(".WAD laden / prüfen", fontWeight = FontWeight.SemiBold)
             }
 
-            OutlinedButton(
+            WiiChannelOutlinedButton(
                 onClick = onPickWadPartsForMerge,
                 modifier = Modifier.testTag("wad_merge_parts_button")
             ) {
@@ -90,24 +97,23 @@ fun ToolsWadSection(
         }
 
         if (scannedWads.isNotEmpty()) {
-            HorizontalDivider()
+            HorizontalDivider(color = wii.tileBorder)
             Text(
                 text = "Gefundene WAD-Dateien (${scannedWads.size})",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
+                color = wii.homebrewBadgeAccent
             )
             scannedWads.take(8).forEach { wad ->
                 val isSelected = activeWad?.uriString == wad.uriString
                 Card(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = WiiChipShape,
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        }
+                        containerColor = if (isSelected) hbBg else wii.tileSurfaceElevated.copy(alpha = 0.65f)
                     ),
-                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) wii.homebrewBadgeAccent else wii.tileBorder
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSelectWad(wad) }
@@ -128,7 +134,8 @@ fun ToolsWadSection(
                         Text(
                             text = BinaryUtils.formatByteSize(wad.fileSizeBytes),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = wii.homebrewBadgeAccent,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -148,7 +155,7 @@ fun ToolsWadSection(
                     append("Cert ${BinaryUtils.formatByteSize(activeWad.certSize)} • Ticket ${BinaryUtils.formatByteSize(activeWad.ticketSize)} • TMD ${BinaryUtils.formatByteSize(activeWad.tmdSize)} • ${activeWad.contents.size} Content(s)")
                 },
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace
+                fontFamily = MonoFontFamily
             )
             Text(
                 text = if (activeWad.isValid) {
@@ -163,10 +170,11 @@ fun ToolsWadSection(
             Text("WAD Chunk-Größe (.wad.0 / .wad.1)", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 2, 4, 16, 64).forEach { mb ->
-                    FilterChip(
+                    WiiChannelChip(
+                        label = "$mb MiB",
                         selected = wadChunkMb == mb,
                         onClick = { wadChunkMb = mb },
-                        label = { Text("$mb MiB") }
+                        accentColor = wii.homebrewBadgeAccent
                     )
                 }
             }
@@ -175,7 +183,7 @@ fun ToolsWadSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
+                WiiChannelButton(
                     onClick = {
                         val tUri = settings.targetDriveUri
                         if (tUri != null) {
@@ -186,14 +194,15 @@ fun ToolsWadSection(
                             }
                         }
                     },
+                    accented = true,
                     modifier = Modifier.testTag("wad_split_chunks_button")
                 ) {
                     Icon(Icons.Filled.ContentCut, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("WAD splitten (.wad.0)")
+                    Text("WAD splitten (.wad.0)", fontWeight = FontWeight.Bold)
                 }
 
-                FilledTonalButton(
+                WiiChannelOutlinedButton(
                     onClick = {
                         val tUri = settings.targetDriveUri
                         if (tUri != null) {

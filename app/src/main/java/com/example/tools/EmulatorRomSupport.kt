@@ -86,6 +86,13 @@ object EmulatorRomSupport {
     val DISC_SHEET_EXTENSIONS = setOf("cue", "bin")
     val PCE_EXTENSIONS = setOf("pce")
     val ATARI_EXTENSIONS = setOf("a26", "a78", "atr", "xex")
+    val CHD_EXTENSIONS = setOf("chd")
+    val WONDERSWAN_EXTENSIONS = setOf("ws", "wsc")
+    val NGP_EXTENSIONS = setOf("ngp", "ngc")
+    val COLECO_EXTENSIONS = setOf("col")
+    val C64_EXTENSIONS = setOf("dsk", "tap")
+    val WAD_EXTENSIONS = setOf("wad")
+    val HOMEBREW_EXTENSIONS = setOf("dol", "elf")
 
     val ALL_UNAMBIGUOUS_RETRO_EXTENSIONS: Set<String> =
         N64_EXTENSIONS +
@@ -95,12 +102,18 @@ object EmulatorRomSupport {
             SEGA_ROM_EXTENSIONS +
             PS1_DIRECT_EXTENSIONS +
             PCE_EXTENSIONS +
-            ATARI_EXTENSIONS
+            ATARI_EXTENSIONS +
+            WONDERSWAN_EXTENSIONS +
+            NGP_EXTENSIONS +
+            COLECO_EXTENSIONS +
+            C64_EXTENSIONS +
+            WAD_EXTENSIONS +
+            HOMEBREW_EXTENSIONS
 
     val ARCHIVE_EXTENSIONS = setOf("zip", "7z", "gz")
 
     val ALL_SCAN_RETRO_EXTENSIONS: Set<String> =
-        ALL_UNAMBIGUOUS_RETRO_EXTENSIONS + DISC_SHEET_EXTENSIONS + ARCHIVE_EXTENSIONS
+        ALL_UNAMBIGUOUS_RETRO_EXTENSIONS + DISC_SHEET_EXTENSIONS + CHD_EXTENSIONS + ARCHIVE_EXTENSIONS
 
     private val ARCADE_INNER_EXTS = setOf(
         "rom", "bin", "prom", "68k", "z80", "prg", "chr", "snd", "pcm", "adpcm",
@@ -143,14 +156,14 @@ object EmulatorRomSupport {
             system = ConsoleSystem.SEGA,
             emulatorName = "Genesis Plus GX",
             defaultSegments = listOf("genplus", "roms"),
-            extensions = SEGA_ROM_EXTENSIONS + setOf("cue", "bin"),
+            extensions = SEGA_ROM_EXTENSIONS + setOf("cue", "bin", "chd"),
             defaultExtractZip = true
         ),
         EmulatorTargetProfile(
             system = ConsoleSystem.PS1,
             emulatorName = "WiiSX / WiiSXRX",
             defaultSegments = listOf("wiisx", "isos"),
-            extensions = setOf("bin", "cue", "iso", "img", "pbp"),
+            extensions = setOf("bin", "cue", "iso", "img", "pbp", "chd"),
             defaultExtractZip = true
         ),
         EmulatorTargetProfile(
@@ -173,6 +186,48 @@ object EmulatorRomSupport {
             defaultSegments = listOf("roms", "arcade"),
             extensions = setOf("zip"),
             defaultExtractZip = false
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.WONDERSWAN,
+            emulatorName = "RetroArch Wii (Beetle WS)",
+            defaultSegments = listOf("roms", "wonderswan"),
+            extensions = WONDERSWAN_EXTENSIONS,
+            defaultExtractZip = true
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.NEOGEOPOCKET,
+            emulatorName = "RetroArch Wii (Beetle NGP)",
+            defaultSegments = listOf("roms", "ngp"),
+            extensions = NGP_EXTENSIONS,
+            defaultExtractZip = true
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.COLECO,
+            emulatorName = "WiiColEm",
+            defaultSegments = listOf("roms", "coleco"),
+            extensions = COLECO_EXTENSIONS,
+            defaultExtractZip = true
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.C64,
+            emulatorName = "Frodo / VICE Wii",
+            defaultSegments = listOf("roms", "c64"),
+            extensions = C64_EXTENSIONS,
+            defaultExtractZip = true
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.WAD,
+            emulatorName = "WiiWare / Virtual Console",
+            defaultSegments = listOf("wad"),
+            extensions = WAD_EXTENSIONS,
+            defaultExtractZip = false
+        ),
+        EmulatorTargetProfile(
+            system = ConsoleSystem.HOMEBREW,
+            emulatorName = "Homebrew Channel",
+            defaultSegments = listOf("apps"),
+            extensions = HOMEBREW_EXTENSIONS,
+            defaultExtractZip = false
         )
     )
 
@@ -188,6 +243,12 @@ object EmulatorRomSupport {
         in PS1_DIRECT_EXTENSIONS -> ConsoleSystem.PS1
         in PCE_EXTENSIONS -> ConsoleSystem.PCE
         in ATARI_EXTENSIONS -> ConsoleSystem.ATARI
+        in WONDERSWAN_EXTENSIONS -> ConsoleSystem.WONDERSWAN
+        in NGP_EXTENSIONS -> ConsoleSystem.NEOGEOPOCKET
+        in COLECO_EXTENSIONS -> ConsoleSystem.COLECO
+        in C64_EXTENSIONS -> ConsoleSystem.C64
+        in WAD_EXTENSIONS -> ConsoleSystem.WAD
+        in HOMEBREW_EXTENSIONS -> ConsoleSystem.HOMEBREW
         else -> null
     }
 
@@ -207,6 +268,9 @@ object EmulatorRomSupport {
         "cue", "bin" -> DiscFormat.CUE_BIN
         "pbp" -> DiscFormat.PBP
         "img" -> DiscFormat.IMG
+        "chd" -> DiscFormat.CHD
+        "wad" -> DiscFormat.WAD
+        "dol", "elf" -> DiscFormat.HOMEBREW
         "iso" -> DiscFormat.ISO
         in ALL_UNAMBIGUOUS_RETRO_EXTENSIONS -> DiscFormat.ROM
         else -> DiscFormat.UNKNOWN
@@ -291,6 +355,12 @@ object EmulatorRomSupport {
         ConsoleSystem.PCE -> listOf("roms", "pce")
         ConsoleSystem.ATARI -> listOf("roms", "atari")
         ConsoleSystem.ARCADE -> listOf("roms", "arcade")
+        ConsoleSystem.WONDERSWAN -> listOf("roms", "wonderswan")
+        ConsoleSystem.NEOGEOPOCKET -> listOf("roms", "ngp")
+        ConsoleSystem.COLECO -> listOf("roms", "coleco")
+        ConsoleSystem.C64 -> listOf("roms", "c64")
+        ConsoleSystem.WAD -> listOf("wad")
+        ConsoleSystem.HOMEBREW -> listOf("apps")
         ConsoleSystem.CUSTOM_EMU -> listOf("roms", "custom")
         ConsoleSystem.UNKNOWN -> listOf("wbfs")
     }
@@ -332,7 +402,11 @@ object EmulatorRomSupport {
                 ?: settings.autoExtractRetroZipOnTransfer
         }
         settings.emulatorOverrides[system.name]?.let { return it.autoExtractZip }
-        return if (system == ConsoleSystem.ARCADE) false else settings.autoExtractRetroZipOnTransfer
+        return if (system == ConsoleSystem.ARCADE || system == ConsoleSystem.WAD || system == ConsoleSystem.HOMEBREW) {
+            false
+        } else {
+            settings.autoExtractRetroZipOnTransfer
+        }
     }
 
     /**
@@ -490,27 +564,7 @@ object EmulatorRomSupport {
             return ZipRomInspection(false, ConsoleSystem.UNKNOWN, null, null, 0, 0L, false, null)
         }
 
-        // 1. Check unambiguous built-in console ROM extensions
-        val directMatches = cleanNames.mapNotNull { entry ->
-            val ext = entry.substringAfterLast('.', "").lowercase()
-            val sys = systemForDirectExtension(ext) ?: return@mapNotNull null
-            Triple(entry, ext, sys)
-        }
-        if (directMatches.isNotEmpty()) {
-            val primary = directMatches.first()
-            return ZipRomInspection(
-                isSupportedRomArchive = true,
-                system = primary.third,
-                primaryEntryName = primary.first.substringAfterLast('/'),
-                primaryEntryExtension = primary.second,
-                matchingEntryCount = directMatches.size,
-                totalUncompressedBytes = totalUncompressedBytes,
-                defaultExtractZip = true,
-                summaryLabel = "ZIP → .${primary.second}"
-            )
-        }
-
-        // 1b. Check enabled user-defined custom emulator extensions
+        // 1. Check enabled user-defined custom emulator extensions first so explicit overrides always win
         if (customEmulators.isNotEmpty()) {
             val customMatches = cleanNames.mapNotNull { entry ->
                 val ext = entry.substringAfterLast('.', "").lowercase()
@@ -534,6 +588,26 @@ object EmulatorRomSupport {
             }
         }
 
+        // 1b. Check unambiguous built-in console ROM extensions
+        val directMatches = cleanNames.mapNotNull { entry ->
+            val ext = entry.substringAfterLast('.', "").lowercase()
+            val sys = systemForDirectExtension(ext) ?: return@mapNotNull null
+            Triple(entry, ext, sys)
+        }
+        if (directMatches.isNotEmpty()) {
+            val primary = directMatches.first()
+            return ZipRomInspection(
+                isSupportedRomArchive = true,
+                system = primary.third,
+                primaryEntryName = primary.first.substringAfterLast('/'),
+                primaryEntryExtension = primary.second,
+                matchingEntryCount = directMatches.size,
+                totalUncompressedBytes = totalUncompressedBytes,
+                defaultExtractZip = true,
+                summaryLabel = "ZIP → .${primary.second}"
+            )
+        }
+
         // 2. Check .cue/.bin or .iso disc images inside ZIP
         val cueEntry = cleanNames.firstOrNull { it.endsWith(".cue", ignoreCase = true) }
         if (cueEntry != null) {
@@ -551,6 +625,21 @@ object EmulatorRomSupport {
                 totalUncompressedBytes = totalUncompressedBytes,
                 defaultExtractZip = true,
                 summaryLabel = "ZIP → CUE/BIN"
+            )
+        }
+
+        val chdEntry = cleanNames.firstOrNull { it.endsWith(".chd", ignoreCase = true) }
+        if (chdEntry != null) {
+            val sys = detectCueBinSystem(null, chdEntry, relativeFolder)
+            return ZipRomInspection(
+                isSupportedRomArchive = true,
+                system = sys,
+                primaryEntryName = chdEntry.substringAfterLast('/'),
+                primaryEntryExtension = "chd",
+                matchingEntryCount = cleanNames.count { it.endsWith(".chd", ignoreCase = true) }.coerceAtLeast(1),
+                totalUncompressedBytes = totalUncompressedBytes,
+                defaultExtractZip = true,
+                summaryLabel = "ZIP → .chd"
             )
         }
 
@@ -793,6 +882,12 @@ object EmulatorRomSupport {
             ConsoleSystem.PCE -> "PCE"
             ConsoleSystem.ATARI -> "ATR"
             ConsoleSystem.ARCADE -> "ARC"
+            ConsoleSystem.WONDERSWAN -> "WSW"
+            ConsoleSystem.NEOGEOPOCKET -> "NGP"
+            ConsoleSystem.COLECO -> "COL"
+            ConsoleSystem.C64 -> "C64"
+            ConsoleSystem.WAD -> "WAD"
+            ConsoleSystem.HOMEBREW -> "HBW"
             ConsoleSystem.CUSTOM_EMU -> "EMU"
             else -> "ROM"
         }

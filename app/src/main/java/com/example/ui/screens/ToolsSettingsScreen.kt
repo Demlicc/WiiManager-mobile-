@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -9,35 +10,55 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.AppThemeMode
 import com.example.model.ConsoleSystem
 import com.example.model.CustomEmulatorConfig
+import com.example.model.CustomHomebrewRepo
 import com.example.model.GameBackup
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
+import com.example.ui.components.WiiChannelChip
+import com.example.ui.components.WiiChannelOutlinedButton
+import com.example.ui.components.WiiConsoleBackdrop
+import com.example.ui.dialogs.ManageCustomReposDialog
+import com.example.ui.screens.tools.ToolsSectionCard
 import com.example.ui.screens.tools.ToolsCheatsSection
 import com.example.ui.screens.tools.ToolsCoversCreditsSection
+import com.example.ui.screens.tools.ToolsDemoSection
+import com.example.ui.screens.tools.ToolsLanguageSection
 import com.example.ui.screens.tools.ToolsSectionFilter
 import com.example.ui.screens.tools.ToolsSystemsEmulatorsSection
+import com.example.ui.screens.tools.ToolsThemeSection
 import com.example.ui.screens.tools.ToolsTransferSection
 import com.example.ui.screens.tools.ToolsWadSection
+import com.example.ui.theme.WiiTheme
 import com.example.viewmodel.ToolsUiState
 
 @Composable
@@ -54,6 +75,9 @@ fun ToolsSettingsScreen(
     onSetMountAsTarget: (MountedFolder) -> Unit,
     onToggleMountSourceType: (MountedFolder) -> Unit,
     onRemoveMount: (String) -> Unit,
+    onUpdateThemeMode: (AppThemeMode) -> Unit,
+    onUpdateAppLanguage: (AppLanguage) -> Unit,
+    onUpdateDemoLibraryEnabled: (Boolean) -> Unit,
     onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
     onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
     onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
@@ -65,6 +89,10 @@ fun ToolsSettingsScreen(
     onUpsertCustomEmulator: (CustomEmulatorConfig) -> Unit,
     onToggleCustomEmulatorEnabled: (String, Boolean) -> Unit,
     onDeleteCustomEmulator: (String) -> Unit,
+    customHomebrewRepoErrors: Map<String, String> = emptyMap(),
+    onUpsertCustomHomebrewRepo: (CustomHomebrewRepo) -> Unit = {},
+    onToggleCustomHomebrewRepoEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteCustomHomebrewRepo: (String) -> Unit = {},
     onExportGameList: (asCsv: Boolean) -> Unit,
     onCheckMq1Paths: () -> Unit,
     onPickWadFile: () -> Unit,
@@ -78,43 +106,78 @@ fun ToolsSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(ToolsSectionFilter.ALL) }
+    var showManageCustomReposDialog by remember { mutableStateOf(false) }
+    val wii = WiiTheme.colors
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Text("Tools & Einstellungen", style = MaterialTheme.typography.titleLarge)
+    Box(modifier = modifier.fillMaxSize()) {
+        WiiConsoleBackdrop(emphasizeArtwork = false)
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 2.dp),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            items(ToolsSectionFilter.entries) { filter ->
-                FilterChip(
-                    selected = selectedSection == filter,
-                    onClick = { selectedSection = filter },
-                    label = { Text(filter.label) },
-                    modifier = Modifier.testTag("tools_filter_${filter.name.lowercase()}")
+            Text(
+                text = stringResource(R.string.tools_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(ToolsSectionFilter.entries) { filter ->
+                    val chipAccent = when (filter) {
+                        ToolsSectionFilter.WAD -> wii.homebrewBadgeAccent
+                        ToolsSectionFilter.SYSTEMS -> wii.retroBadgeAccent
+                        else -> wii.accentCyan
+                    }
+                    val filterLabel = when (filter) {
+                        ToolsSectionFilter.ALL -> stringResource(R.string.tools_tab_all)
+                        ToolsSectionFilter.DESIGN -> stringResource(R.string.tools_tab_design)
+                        ToolsSectionFilter.SYSTEMS -> stringResource(R.string.tools_tab_systems)
+                        ToolsSectionFilter.TRANSFER -> stringResource(R.string.tools_tab_transfer)
+                        ToolsSectionFilter.WAD -> stringResource(R.string.tools_tab_wad)
+                        ToolsSectionFilter.CHEATS -> stringResource(R.string.tools_tab_cheats)
+                        ToolsSectionFilter.COVERS_INFO -> stringResource(R.string.tools_tab_about)
+                    }
+                    WiiChannelChip(
+                        label = filterLabel,
+                        selected = selectedSection == filter,
+                        onClick = { selectedSection = filter },
+                        accentColor = chipAccent,
+                        modifier = Modifier.testTag("tools_filter_${filter.name.lowercase()}")
+                    )
+                }
+            }
+
+            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.DESIGN) {
+                ToolsThemeSection(
+                    selectedMode = settings.themeMode,
+                    onSelectThemeMode = onUpdateThemeMode
+                )
+                ToolsLanguageSection(
+                    selectedLanguage = settings.appLanguage,
+                    onSelectLanguage = onUpdateAppLanguage
                 )
             }
-        }
 
-        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.SYSTEMS) {
-            ToolsSystemsEmulatorsSection(
-                settings = settings,
-                onToggleSystemEnabled = onToggleSystemEnabled,
-                onUpdateEnabledSystems = onUpdateEnabledSystems,
-                onSelectOnlyWii = onSelectOnlyWii,
-                onUpdateEmulatorOverride = onUpdateEmulatorOverride,
-                onUpsertCustomEmulator = onUpsertCustomEmulator,
-                onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
-                onDeleteCustomEmulator = onDeleteCustomEmulator
-            )
-        }
+            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.SYSTEMS) {
+                ToolsSystemsEmulatorsSection(
+                    settings = settings,
+                    onToggleSystemEnabled = onToggleSystemEnabled,
+                    onUpdateEnabledSystems = onUpdateEnabledSystems,
+                    onSelectOnlyWii = onSelectOnlyWii,
+                    onUpdateEmulatorOverride = onUpdateEmulatorOverride,
+                    onUpsertCustomEmulator = onUpsertCustomEmulator,
+                    onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
+                    onDeleteCustomEmulator = onDeleteCustomEmulator
+                )
+            }
 
         if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.TRANSFER) {
             ToolsTransferSection(
@@ -166,6 +229,49 @@ fun ToolsSettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.COVERS_INFO) {
+                ToolsSectionCard(title = stringResource(R.string.homebrew_repos_settings_title)) {
+                    Text(
+                        text = stringResource(
+                            R.string.homebrew_repos_settings_subtitle,
+                            settings.customHomebrewRepos.size
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    WiiChannelOutlinedButton(
+                        onClick = { showManageCustomReposDialog = true },
+                        highlighted = settings.customHomebrewRepos.any { it.enabled },
+                        modifier = Modifier.testTag("settings_manage_custom_repos_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.homebrew_repos_settings_manage_btn))
+                    }
+                }
+
+                ToolsDemoSection(
+                    demoLibraryEnabled = settings.demoLibraryEnabled,
+                    onToggleDemoLibrary = onUpdateDemoLibraryEnabled
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    if (showManageCustomReposDialog) {
+        ManageCustomReposDialog(
+            repos = settings.customHomebrewRepos,
+            repoErrors = customHomebrewRepoErrors,
+            onAddRepo = onUpsertCustomHomebrewRepo,
+            onToggleRepoEnabled = onToggleCustomHomebrewRepoEnabled,
+            onDeleteRepo = onDeleteCustomHomebrewRepo,
+            onDismiss = { showManageCustomReposDialog = false }
+        )
     }
 }

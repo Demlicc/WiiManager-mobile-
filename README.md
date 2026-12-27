@@ -34,7 +34,9 @@
 - **Vollautomatische Erkennung & „Auto-Konvertieren / Formatieren“ (Standard: AN):** Egal ob komprimiert (`.rvz`, `.wia`, `.ciso`, `.zip`, `.7z`, `.gz`) oder unkomprimiert (`.iso`, `.gcm`, `.wbfs`, `.z64`/`.v64`/`.n64`, `.sfc`, `.nes`, `.gba`, `.cue`/`.bin` u. v. m.) – die App erkennt Konsole & Format automatisch, konvertiert/splittet/entpackt (inkl. N64 `.v64`/`.n64` → Big-Endian `.z64`) und sortiert direkt in den passenden Zielordner. Bei ausgeschaltetem Schalter werden Dateien **1:1 unverändert** kopiert.
 - **Wii ohne PC:** Dekomprimiert Dolphin-**RVZ** und **WIA** (Zstandard, LZMA, LZMA2, Bzip2, Purge, None inkl. RVZ-LFG-PRNG-Unpacking) zu **100 % in reinem Kotlin** direkt in bootfähige **WBFS**- oder **ISO**-Dateien mit Live-**H0/H1/H2/H3-Integritätsprüfung**.
 - **GameCube für Nintendont:** Konvertiert GameCube-Images (`.rvz`, `.wia`, `.gcm`, `.ciso`, `.iso`, erkannt über Magic `0xC2339F3D`) automatisch in unkomprimierte `.iso`-Dateien unter `/games/<Titel> [<GAMEID>]/game.iso` (Disc 2: `disc2.iso`).
-- **9 eingebaute Wii-Emulatoren + Eigene Emulatoren + „Nur Wii“-Modus:** Automatische Erkennung, Zielordner-Zuordnung und Entpacken von `.zip`/`.7z`/`.gz`-Archiven (N64, SNES, NES, GBA/GB/GBC, Sega & Sega CD, PS1, PC Engine, Atari, Arcade) sowie frei definierbare eigene Emulatoren und **„Nur Wii“**-Schnellauswahl unter *Tools → Systeme & Emulatoren*.
+- **Modern Wii Design (Wii Black & Wii White):** Eigenständige Konsolen-Ästhetik mit zwei wählbaren Modi (*Wii Black* Graphit/Cyan als Standard und *Wii White* Classic Menü-Weiß), schlanker Top-App-Bar, Disc-Artwork-Kacheln und einheitlichen System-Badges (Wii Cyan, GameCube Indigo, Retro Amber, Homebrew/WAD Emerald).
+- **Mehrsprachig (6 Sprachen):** Vollständig lokalisierte Oberfläche in **Englisch (Standard)**, **Deutsch**, **Spanisch**, **Französisch**, **Italienisch** und **Portugiesisch** – direkt umschaltbar unter *Tools → Design → Sprache / Language* (inkl. Systemstandard).
+- **Erweiterte Emulatoren-, WAD- & Homebrew-Formate:** Automatische Erkennung und Zielordner-Zuordnung für **N64**, **SNES**, **NES**, **GBA/GB/GBC**, **Sega / Sega CD (inkl. `.chd`)**, **PS1 (inkl. `.chd`)**, **PC Engine**, **Atari**, **Arcade**, **WonderSwan (`.ws`, `.wsc`)**, **Neo Geo Pocket (`.ngp`, `.ngc`)**, **ColecoVision (`.col`)**, **C64 (`.dsk`, `.tap`)**, **WiiWare/VC (`.wad` → `/wad/`)** und **Homebrew (`.dol`, `.elf` → `/apps/`)** sowie frei definierbare eigene Emulatoren und **„Nur Wii“**-Schnellauswahl.
 - **Path Checker (streng nur lesend):** Prüft Wii (`/wbfs/`), GameCube (`/games/`) und alle aktiven Emulator-Ordner auf korrekte Pfade, SAF-Duplikate (` (1)`) und unentpackte ROM-Archive – ohne jemals Dateien umzubenennen, zu verschieben oder neu zu erstellen.
 - **Konstante USB/SD-Schreibgeschwindigkeit:** Mehrkern-Cluster-Dekodierung (`Dispatchers.Default`), entkoppelte Producer-Consumer-Pipeline mit Buffer-Pool (`Channel`) und 4–8 MiB gepuffertem SAF-I/O bzw. `FileChannel.transferTo`.
 
@@ -58,12 +60,18 @@
 | **SNES** | Snes9x GX | `.sfc`, `.smc` | `/snes9xgx/roms/` | Entpacken |
 | **NES** | FCE Ultra GX | `.nes`, `.fds` | `/fceugx/roms/` | Entpacken |
 | **GBA / GB / GBC** | VBA GX / mGBA | `.gba`, `.gb`, `.gbc` | `/vbagx/roms/` | Entpacken |
-| **Sega / Sega CD** | Genesis Plus GX | `.md`, `.gen`, `.smd`, `.sms`, `.gg`, `.sg`, `.cue`+`.bin` | `/genplus/roms/` | Entpacken |
-| **PlayStation 1** | WiiSX / WiiSXRX | `.cue`+`.bin`, `.iso`, `.img`, `.pbp` | `/wiisx/isos/` | Entpacken |
+| **Sega / Sega CD** | Genesis Plus GX | `.md`, `.gen`, `.smd`, `.sms`, `.gg`, `.sg`, `.cue`+`.bin`, `.chd` | `/genplus/roms/` | Entpacken |
+| **PlayStation 1** | WiiSX / WiiSXRX | `.cue`+`.bin`, `.iso`, `.img`, `.pbp`, `.chd` | `/wiisx/isos/` | Entpacken |
 | **PC Engine** | WiiEngine | `.pce` | `/roms/pce/` | Entpacken |
 | **Atari** | Wii2600 / Wii7800 / WiiXL | `.a26`, `.a78`, `.atr`, `.xex` | `/roms/atari/` | Entpacken |
 | **Arcade / Neo Geo** | RetroArch Wii / FBA | `.zip` | `/roms/arcade/` | Gepackt lassen |
-| **Eigene Emulatoren** | Frei definierbar | Beliebig (z. B. `.ws`, `.wsc`) | Frei konfigurierbar | Pro Emulator wählbar |
+| **WonderSwan** | RetroArch Wii (Beetle WS) | `.ws`, `.wsc` | `/roms/wonderswan/` | Entpacken |
+| **Neo Geo Pocket** | RetroArch Wii (Beetle NGP) | `.ngp`, `.ngc` | `/roms/ngp/` | Entpacken |
+| **ColecoVision** | WiiColEm | `.col` | `/roms/coleco/` | Entpacken |
+| **C64** | Frodo / VICE Wii | `.dsk`, `.tap` | `/roms/c64/` | Entpacken |
+| **WiiWare / VC** | WAD-Installer / Manager | `.wad` | `/wad/` | Gepackt lassen |
+| **Homebrew** | Homebrew Channel | `.dol`, `.elf` | `/apps/` | Gepackt lassen |
+| **Eigene Emulatoren** | Frei definierbar | Beliebig | Frei konfigurierbar | Pro Emulator wählbar |
 
 ### 4. Systeme, Emulatoren & Auto-Konvertieren (Erststart & Einstellungen)
 - **Auswahl beim Erststart (Onboarding):** Bereits beim ersten Öffnen wählst du per Chips oder Schnellwahl (**„Alle aktivieren“**, **„Nur Wii & GameCube“**, **„Nur Wii“**) aus, welche Systeme/Emulatoren du nutzt.
@@ -96,11 +104,12 @@
 | :--- | :--- | :--- | :---: | :---: |
 | **Dolphin RVZ (Wii & GC)** | `.rvz` | `RVZ\1` (`0x52565A01`) | Ja | **Wii → WBFS/ISO & GC → Nintendont ISO (100 % Kotlin)** |
 | **Wiimm WIA (Wii & GC)** | `.wia` | `WIA\1` (`0x57494101`) | Ja | **Wii → WBFS/ISO & GC → Nintendont ISO (100 % Kotlin)** |
-| **WBFS (Single / Split)** | `.wbfs`, `.wbf1`… | `WBFS` (`0x57424653`) | Ja | **WBFS ↔ ISO, Split & Merge (reines Kotlin)** |
+| **WBFS (Multi-Split)** | `.wbfs`, `.wbf1`, `.wbf2`, `.wbf3`… | `WBFS` (`0x57424653`) | Ja | **WBFS ↔ ISO, Split & Merge (reines Kotlin)** |
 | **Wii / GC Plain ISO & GCM** | `.iso`, `.gcm`, `.iso.0`… | `0x5D1C9EA3` / `0xC2339F3D` | Ja | **Wii ISO ↔ WBFS/CISO, GC GCM → game.iso** |
 | **Compact ISO (CISO)** | `.ciso` | `CISO` (`0x4349534F`) | Ja | **Wii → ISO/WBFS, GC → game.iso (reines Kotlin)** |
-| **Retro-ROMs & Archive** | `.z64`, `.v64`, `.n64`, `.sfc`, `.nes`, `.gba`, `.md`, `.cue`/`.bin`, `.pbp`, `.pce`, `.a26`, `.zip`, `.7z`, `.gz` u. v. m. | Endung, CUE/BIN-, PS1-, N64-Endian- & Archiv-Prüfung | Ja | **Auto-Entpacken (`.zip`/`.7z`/`.gz`), N64 → `.z64` & Zielordner-Transfer (oder 1:1 Kopie)** |
-| **Wii WAD Package** | `.wad` | WAD Header (`Is`, `ib`…) | Ja | **Inspektion, Split, Merge & Unpack (reines Kotlin)** |
+| **GCZ / NKit ISO** | `.gcz`, `.nkit.iso` | `0xB10BC001` / `NKIT` | Ja (Header & Info) | **Hinweis im Konvertierdialog (externe Konvertierung nötig)** |
+| **Retro-ROMs, CHD & Archive** | `.z64`, `.v64`, `.n64`, `.sfc`, `.nes`, `.gba`, `.md`, `.cue`/`.bin`, `.chd`, `.pbp`, `.pce`, `.a26`, `.ws`, `.wsc`, `.ngp`, `.ngc`, `.col`, `.dsk`, `.tap`, `.zip`, `.7z`, `.gz` | Endung, CUE/BIN-, CHD-, PS1-, N64-Endian- & Archiv-Prüfung | Ja | **Auto-Entpacken (`.zip`/`.7z`/`.gz`), N64 → `.z64` & Zielordner-Transfer (oder 1:1 Kopie)** |
+| **Wii WAD & Homebrew** | `.wad`, `.dol`, `.elf` | WAD Header (`Is`, `ib`…) / Endung | Ja | **`.wad` → `/wad/` (Inspektion, Split, Merge, Unpack) & `.dol`/`.elf` → `/apps/`** |
 
 ---
 

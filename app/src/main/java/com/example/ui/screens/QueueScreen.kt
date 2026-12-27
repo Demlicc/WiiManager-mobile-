@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,12 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -25,22 +25,27 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.io.BinaryUtils
 import com.example.model.BackupJob
 import com.example.model.JobStatus
 import com.example.ui.components.MonoTagChip
+import com.example.ui.components.WiiChannelOutlinedButton
+import com.example.ui.components.WiiConsoleBackdrop
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.WiiChannelShape
+import com.example.ui.theme.WiiTheme
 
 @Composable
 fun QueueScreen(
@@ -49,60 +54,68 @@ fun QueueScreen(
     onClearFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp)
-        ) {
-            Column {
-                Text("Transfer & Conversion Queue", style = MaterialTheme.typography.titleLarge)
-                val activeCount = jobs.count { !it.status.isTerminal }
-                Text(
-                    text = "$activeCount active/queued • ${jobs.size} total",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (jobs.any { it.status.isTerminal }) {
-                TextButton(
-                    onClick = onClearFinished,
-                    modifier = Modifier.testTag("clear_finished_jobs_button")
-                ) {
-                    Icon(Icons.Filled.CleaningServices, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Clear Done")
-                }
-            }
-        }
+    Box(modifier = modifier.fillMaxSize()) {
+        WiiConsoleBackdrop(emphasizeArtwork = false)
 
-        if (jobs.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .padding(vertical = 10.dp)
             ) {
-                Text(
-                    text = "No queued jobs. Start a transfer, conversion, split, merge, or CRC32/SHA-1 check from the Library.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.queue_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val activeCount = jobs.count { !it.status.isTerminal }
+                    Text(
+                        text = "$activeCount • ${jobs.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (jobs.any { it.status.isTerminal }) {
+                    TextButton(
+                        onClick = onClearFinished,
+                        modifier = Modifier.testTag("clear_finished_jobs_button")
+                    ) {
+                        Icon(Icons.Filled.CleaningServices, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.queue_clear_finished))
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(jobs, key = { it.id }) { job ->
-                    JobCard(job = job, onCancel = { onCancelJob(job.id) })
+
+            if (jobs.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_empty_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(jobs, key = { it.id }) { job ->
+                        JobCard(job = job, onCancel = { onCancelJob(job.id) })
+                    }
                 }
             }
         }
@@ -114,9 +127,18 @@ private fun JobCard(
     job: BackupJob,
     onCancel: () -> Unit
 ) {
+    val wii = WiiTheme.colors
+    val borderColor = when (job.status) {
+        JobStatus.RUNNING -> wii.accentCyan.copy(alpha = 0.65f)
+        JobStatus.COMPLETED -> StatusSuccess.copy(alpha = 0.45f)
+        JobStatus.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+        else -> wii.tileBorder
+    }
+
     Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = WiiChannelShape,
+        colors = CardDefaults.cardColors(containerColor = wii.tileSurface.copy(alpha = if (wii.isDark) 0.94f else 0.98f)),
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("job_card_${job.id}")
@@ -137,8 +159,18 @@ private fun JobCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val opText = when {
+                        job.id.startsWith("demo_sim_") -> stringResource(R.string.demo_sim_op_label)
+                        job.operation == com.example.model.JobOperationType.COPY_RAW_UNMODIFIED ->
+                            stringResource(R.string.queue_op_copy_raw)
+                        job.operation == com.example.model.JobOperationType.EXTRACT_RETRO_ZIP ->
+                            stringResource(R.string.queue_op_extract_zip)
+                        job.operation == com.example.model.JobOperationType.TRANSFER_ORGANIZED ->
+                            stringResource(R.string.queue_op_transfer)
+                        else -> job.operation.label
+                    }
                     Text(
-                        text = "${job.operation.label} • ${job.sourceSummary} → ${job.targetSummary}",
+                        text = "$opText • ${job.sourceSummary} → ${job.targetSummary}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -152,6 +184,8 @@ private fun JobCard(
             if (job.status == JobStatus.RUNNING) {
                 LinearProgressIndicator(
                     progress = { job.progressFraction },
+                    color = wii.accentCyan,
+                    trackColor = wii.tileBorder,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -192,7 +226,7 @@ private fun JobCard(
 
             job.errorMessage?.let { err ->
                 Text(
-                    text = "Error: $err",
+                    text = stringResource(R.string.queue_error_prefix, err),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -203,13 +237,13 @@ private fun JobCard(
                     horizontalArrangement = Arrangement.End,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedButton(
+                    WiiChannelOutlinedButton(
                         onClick = onCancel,
                         modifier = Modifier.testTag("cancel_job_${job.id}")
                     ) {
-                        Icon(Icons.Filled.Cancel, contentDescription = null)
+                        Icon(Icons.Filled.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Cancel & Cleanup")
+                        Text(stringResource(R.string.queue_cancel_cleanup))
                     }
                 }
             }
@@ -219,18 +253,19 @@ private fun JobCard(
 
 @Composable
 private fun JobStatusBadge(status: JobStatus) {
+    val wii = WiiTheme.colors
     when (status) {
         JobStatus.RUNNING -> MonoTagChip(
-            text = "RUNNING",
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            text = stringResource(R.string.queue_status_running).uppercase(),
+            containerColor = wii.wiiBadgeContainer,
+            contentColor = wii.wiiBadgeAccent
         )
         JobStatus.QUEUED -> Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.HourglassTop, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.width(4.dp))
             MonoTagChip(
-                text = "QUEUED",
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                text = stringResource(R.string.queue_status_pending).uppercase(),
+                containerColor = wii.tileSurfaceElevated,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -238,21 +273,21 @@ private fun JobStatusBadge(status: JobStatus) {
             Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusSuccess)
             Spacer(Modifier.width(4.dp))
             MonoTagChip(
-                text = "DONE",
-                containerColor = StatusSuccess.copy(alpha = 0.16f),
-                contentColor = StatusSuccess
+                text = stringResource(R.string.queue_status_completed).uppercase(),
+                containerColor = wii.homebrewBadgeContainer,
+                contentColor = wii.homebrewBadgeAccent
             )
         }
         JobStatus.CANCELLED -> MonoTagChip(
-            text = "CANCELLED",
-            containerColor = StatusWarning.copy(alpha = 0.16f),
-            contentColor = StatusWarning
+            text = stringResource(R.string.queue_status_cancelled).uppercase(),
+            containerColor = wii.retroBadgeContainer,
+            contentColor = wii.retroBadgeAccent
         )
         JobStatus.FAILED -> Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Error, contentDescription = null, tint = MaterialTheme.colorScheme.error)
             Spacer(Modifier.width(4.dp))
             MonoTagChip(
-                text = "FAILED",
+                text = stringResource(R.string.queue_status_failed).uppercase(),
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer
             )

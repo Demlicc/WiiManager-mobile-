@@ -579,10 +579,10 @@ fun ImportTransferDialog(
                     TextButton(onClick = { reviewMode = false }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Zurück")
+                        Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_back))
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Abbrechen") }
+                TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel)) }
             }
         }
     )

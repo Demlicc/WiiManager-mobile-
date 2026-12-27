@@ -271,7 +271,7 @@ fun CheatManagerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Schließen") }
+            TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_close)) }
         }
     )
 }

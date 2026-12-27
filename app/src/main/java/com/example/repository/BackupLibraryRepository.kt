@@ -37,7 +37,7 @@ class BackupLibraryRepository(private val context: Context) {
     private val wbfsPartRegex = Regex("^(.+)\\.(wbfs|wbf(\\d+))$", RegexOption.IGNORE_CASE)
     private val dotIndexPartRegex = Regex("^(.+\\.(?:nkit\\.(?:iso|gcz)|iso|gcm|ciso|gcz|wia|rvz))\\.(\\d+)$", RegexOption.IGNORE_CASE)
     private val partTagRegex = Regex("^(.+)\\.part(\\d+)\\.(nkit\\.iso|nkit\\.gcz|iso|gcm|wbfs|ciso|gcz|wia|rvz)$", RegexOption.IGNORE_CASE)
-    private val supportedSingleExt = setOf("iso", "gcm", "wbfs", "ciso", "gcz", "wia", "rvz") +
+    private val supportedSingleExt = setOf("iso", "gcm", "wbfs", "ciso", "gcz", "wia", "rvz", "chd") +
         EmulatorRomSupport.ALL_UNAMBIGUOUS_RETRO_EXTENSIONS +
         EmulatorRomSupport.ARCHIVE_EXTENSIONS
 

@@ -589,10 +589,19 @@ fun ConvertBackupDialog(
                 }
 
                 if (needsNative) {
+                    val noticeRes = when (backup.format) {
+                        DiscFormat.NKIT -> com.example.R.string.format_notice_nkit_unsupported
+                        DiscFormat.GCZ -> com.example.R.string.format_notice_gcz_unsupported
+                        else -> null
+                    }
                     Text(
-                        text = NativeDiscCodec.describeMissingNativeRequirement(
-                            if (!backup.format.supportsPureKotlinConversion) backup.format else selectedFormat
-                        ),
+                        text = if (noticeRes != null) {
+                            androidx.compose.ui.res.stringResource(noticeRes)
+                        } else {
+                            NativeDiscCodec.describeMissingNativeRequirement(
+                                if (!backup.format.supportsPureKotlinConversion) backup.format else selectedFormat
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = StatusWarning
                     )
@@ -967,7 +976,7 @@ fun Mq1PathCheckDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("mq1_path_check_close_button")
             ) {
-                Text("Schließen")
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_close))
             }
         }
     )

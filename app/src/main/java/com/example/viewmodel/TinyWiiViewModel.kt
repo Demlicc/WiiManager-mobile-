@@ -10,6 +10,7 @@ import com.example.io.CoverArtType
 import com.example.io.HomebrewClient
 import com.example.io.SafTreeHelper
 import com.example.model.AppSettings
+import com.example.model.AppThemeMode
 import com.example.model.BackupJob
 import com.example.model.CheatEntry
 import com.example.model.ConsoleSystem
@@ -125,6 +126,12 @@ data class HomebrewUiState(
     val visibleApps: List<HomebrewApp> = emptyList(),
     val searchQuery: String = "",
     val selectedCategory: HomebrewCategory = HomebrewCategory.ALL,
+    val selectedSourceFilter: com.example.model.HomebrewSourceFilter = com.example.model.HomebrewSourceFilter.ALL,
+    val githubStatus: com.example.model.GitHubFeedStatus = com.example.model.GitHubFeedStatus.IDLE,
+    val githubFromCache: Boolean = false,
+    val githubErrorDetail: String? = null,
+    val customRepos: List<com.example.model.CustomHomebrewRepo> = emptyList(),
+    val customRepoErrors: Map<String, String> = emptyMap(),
     val homebrewJobsBySlug: Map<String, BackupJob> = emptyMap()
 )
 
@@ -159,6 +166,14 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _isFetchingCheats = MutableStateFlow(false)
 
     private val _homebrewCatalog = MutableStateFlow<HomebrewCatalogState>(HomebrewCatalogState.Loading)
+    private val _homebrewOscApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
+    private val _homebrewGithubApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
+    private val _homebrewCustomApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
+    private val _homebrewSourceFilter = MutableStateFlow(com.example.model.HomebrewSourceFilter.ALL)
+    private val _homebrewGithubStatus = MutableStateFlow(com.example.model.GitHubFeedStatus.IDLE)
+    private val _homebrewGithubFromCache = MutableStateFlow(false)
+    private val _homebrewGithubError = MutableStateFlow<String?>(null)
+    private val _homebrewCustomRepoErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _homebrewSearch = MutableStateFlow("")
     private val _homebrewCategory = MutableStateFlow(HomebrewCategory.ALL)
     private val _pendingTargetRequest = MutableStateFlow<PendingTargetRequest?>(null)
@@ -256,7 +271,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         filterParamsFlow,
         scanStateFlow,
         coverAndSpaceFlow
-    ) { settings, backups, filterParams, scanParams, coverSpace ->
+    ) { settings, realBackups, filterParams, scanParams, coverSpace ->
+        val backups = if (settings.demoLibraryEnabled) {
+            realBackups + com.example.model.DemoLibraryFixtures.buildDemoBackups()
+        } else {
+            realBackups
+        }
         val availableFilters = settings.buildVisibleLibraryFilters()
         val effectiveFilterKey = if (availableFilters.any { it.key == filterParams.filterKey }) {
             filterParams.filterKey
@@ -322,37 +342,90 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         initialValue = ToolsUiState()
     )
 
+    private data class HomebrewMetaState(
+        val sourceFilter: com.example.model.HomebrewSourceFilter,
+        val githubStatus: com.example.model.GitHubFeedStatus,
+        val githubFromCache: Boolean,
+        val githubError: String?,
+        val customRepos: List<com.example.model.CustomHomebrewRepo>,
+        val customRepoErrors: Map<String, String>
+    )
+
+    private val homebrewMetaFlow = combine(
+        _homebrewSourceFilter,
+        _homebrewGithubStatus,
+        _homebrewGithubFromCache,
+        _homebrewGithubError,
+        settingsRepo.settingsFlow
+    ) { sourceFilter, ghStatus, ghCache, ghError, settings ->
+        HomebrewMetaState(
+            sourceFilter = sourceFilter,
+            githubStatus = ghStatus,
+            githubFromCache = ghCache,
+            githubError = ghError,
+            customRepos = settings.customHomebrewRepos,
+            customRepoErrors = emptyMap()
+        )
+    }.combine(_homebrewCustomRepoErrors) { meta, errors ->
+        meta.copy(customRepoErrors = errors)
+    }
+
+    private val combinedHomebrewAppsFlow = combine(
+        _homebrewOscApps,
+        _homebrewGithubApps,
+        _homebrewCustomApps
+    ) { osc, gh, custom ->
+        gh + custom + osc
+    }
+
     val homebrewUiState: StateFlow<HomebrewUiState> = combine(
         _homebrewCatalog,
+        combinedHomebrewAppsFlow,
         _homebrewSearch,
         _homebrewCategory,
-        jobQueueManager.jobs
-    ) { catalog, query, category, allJobs ->
-        val visible = if (catalog is HomebrewCatalogState.Success) {
-            val q = query.trim().lowercase()
-            catalog.apps.filter { app ->
-                val catMatch = category == HomebrewCategory.ALL || app.category == category
-                val qMatch = q.isEmpty() ||
-                    app.name.lowercase().contains(q) ||
-                    app.slug.lowercase().contains(q) ||
-                    app.author.lowercase().contains(q) ||
-                    app.shortDescription.lowercase().contains(q)
-                catMatch && qMatch
+        homebrewMetaFlow
+    ) { catalog, mergedApps, query, category, meta ->
+        val q = query.trim().lowercase()
+        val visible = mergedApps.filter { app ->
+            val srcMatch = when (meta.sourceFilter) {
+                com.example.model.HomebrewSourceFilter.ALL -> true
+                com.example.model.HomebrewSourceFilter.OSC -> app.source == com.example.model.HomebrewSource.OSC
+                com.example.model.HomebrewSourceFilter.GITHUB -> app.source == com.example.model.HomebrewSource.GITHUB
+                com.example.model.HomebrewSourceFilter.CUSTOM -> app.source == com.example.model.HomebrewSource.CUSTOM
             }
-        } else {
-            emptyList()
+            val catMatch = category == HomebrewCategory.ALL || app.category == category
+            val qMatch = q.isEmpty() ||
+                app.name.lowercase().contains(q) ||
+                app.slug.lowercase().contains(q) ||
+                app.author.lowercase().contains(q) ||
+                app.shortDescription.lowercase().contains(q)
+            srcMatch && catMatch && qMatch
         }
+        val effectiveCatalog = if (mergedApps.isNotEmpty() && catalog !is HomebrewCatalogState.Success) {
+            HomebrewCatalogState.Success(mergedApps)
+        } else if (catalog is HomebrewCatalogState.Success) {
+            HomebrewCatalogState.Success(mergedApps)
+        } else {
+            catalog
+        }
+        HomebrewUiState(
+            catalogState = effectiveCatalog,
+            visibleApps = visible,
+            searchQuery = query,
+            selectedCategory = category,
+            selectedSourceFilter = meta.sourceFilter,
+            githubStatus = meta.githubStatus,
+            githubFromCache = meta.githubFromCache,
+            githubErrorDetail = meta.githubError,
+            customRepos = meta.customRepos,
+            customRepoErrors = meta.customRepoErrors
+        )
+    }.combine(jobQueueManager.jobs) { state, allJobs ->
         val jobsBySlug = allJobs
             .filter { it.operation == JobOperationType.HOMEBREW_INSTALL }
             .distinctBy { it.gameId }
             .associateBy { it.gameId }
-        HomebrewUiState(
-            catalogState = catalog,
-            visibleApps = visible,
-            searchQuery = query,
-            selectedCategory = category,
-            homebrewJobsBySlug = jobsBySlug
-        )
+        state.copy(homebrewJobsBySlug = jobsBySlug)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -700,6 +773,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         autoConvertAndFormat: Boolean = true
     ) {
         viewModelScope.launch {
+            if (backups.any { com.example.model.DemoLibraryFixtures.isDemoBackup(it) }) {
+                _activeDialog.value = null
+                _snackbarMessage.value = demoBlockedNotice()
+                return@launch
+            }
             val writable = kotlinx.coroutines.withContext(Dispatchers.IO) {
                 SafTreeHelper.hasTreeWritePermission(context, destRootUri)
             }
@@ -1039,28 +1117,97 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     fun ensureHomebrewCatalogLoaded() {
         if (!homebrewLoadedOnce) {
-            refreshHomebrewCatalog()
+            refreshHomebrewCatalog(forceGitHub = false)
         }
     }
 
-    fun refreshHomebrewCatalog() {
+    fun refreshHomebrewCatalog(forceGitHub: Boolean = true) {
         homebrewLoadedOnce = true
         viewModelScope.launch {
-            _homebrewCatalog.value = HomebrewCatalogState.Loading
-            try {
-                val apps = HomebrewClient.fetchCatalog()
-                _homebrewCatalog.value = HomebrewCatalogState.Success(apps)
-                jobQueueManager.log(
-                    LogSeverity.SUCCESS,
-                    "HOMEBREW",
-                    "Loaded ${apps.size} apps from Open Shop Channel v3"
+            if (_homebrewOscApps.value.isEmpty() && _homebrewGithubApps.value.isEmpty()) {
+                _homebrewCatalog.value = HomebrewCatalogState.Loading
+            }
+            // Launch OSC, GitHub Releases, and Custom Repos independently so one failing source never blocks others
+            launch {
+                try {
+                    val apps = HomebrewClient.fetchCatalog()
+                    _homebrewOscApps.value = apps
+                    _homebrewCatalog.value = HomebrewCatalogState.Success(apps)
+                    jobQueueManager.log(
+                        LogSeverity.SUCCESS,
+                        "HOMEBREW",
+                        "Loaded ${apps.size} apps from Open Shop Channel v3"
+                    )
+                } catch (e: Exception) {
+                    val msg = e.message ?: "Failed to fetch Open Shop Channel catalog"
+                    if (_homebrewOscApps.value.isEmpty() && _homebrewGithubApps.value.isEmpty()) {
+                        _homebrewCatalog.value = HomebrewCatalogState.Error(msg)
+                    }
+                    jobQueueManager.log(LogSeverity.ERROR, "HOMEBREW", msg)
+                }
+            }
+            launch {
+                _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.LOADING
+                val res = com.example.io.HomebrewMultiSourceClient.fetchCuratedGitHubReleases(
+                    context = context,
+                    forceRefresh = forceGitHub
                 )
-            } catch (e: Exception) {
-                val msg = e.message ?: "Failed to fetch Open Shop Channel catalog"
-                _homebrewCatalog.value = HomebrewCatalogState.Error(msg)
-                jobQueueManager.log(LogSeverity.ERROR, "HOMEBREW", msg)
+                _homebrewGithubApps.value = res.apps
+                _homebrewGithubStatus.value = res.status
+                _homebrewGithubFromCache.value = res.fromCache
+                _homebrewGithubError.value = res.errorDetail
+                when (res.status) {
+                    com.example.model.GitHubFeedStatus.OK ->
+                        jobQueueManager.log(
+                            LogSeverity.SUCCESS,
+                            "GITHUB",
+                            "Loaded ${res.apps.size} curated GitHub releases" + if (res.fromCache) " (cache)" else ""
+                        )
+                    com.example.model.GitHubFeedStatus.RATE_LIMITED ->
+                        jobQueueManager.log(
+                            LogSeverity.WARNING,
+                            "GITHUB",
+                            "GitHub API rate limit reached (${res.errorDetail ?: "403/429"})"
+                        )
+                    com.example.model.GitHubFeedStatus.ERROR ->
+                        jobQueueManager.log(
+                            LogSeverity.WARNING,
+                            "GITHUB",
+                            "GitHub Releases error: ${res.errorDetail}"
+                        )
+                    else -> Unit
+                }
+            }
+            launch {
+                refreshCustomHomebrewReposInternal()
             }
         }
+    }
+
+    private suspend fun refreshCustomHomebrewReposInternal() {
+        val repos = settingsRepo.settingsFlow.first().customHomebrewRepos
+        val results = com.example.io.HomebrewMultiSourceClient.fetchCustomRepos(repos)
+        val mergedApps = results.flatMap { it.apps }
+        val errors = LinkedHashMap<String, String>()
+        results.forEach { res ->
+            if (res.errorDetail != null) {
+                errors[res.repo.id] = res.errorDetail
+                jobQueueManager.log(
+                    LogSeverity.WARNING,
+                    "REPO",
+                    "${res.repo.name}: ${res.errorDetail}",
+                    res.repo.url
+                )
+            } else {
+                jobQueueManager.log(
+                    LogSeverity.SUCCESS,
+                    "REPO",
+                    "Loaded ${res.apps.size} app(s) from ${res.repo.name}"
+                )
+            }
+        }
+        _homebrewCustomApps.value = mergedApps
+        _homebrewCustomRepoErrors.value = errors
     }
 
     fun setHomebrewSearch(query: String) {
@@ -1069,6 +1216,31 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     fun setHomebrewCategory(category: HomebrewCategory) {
         _homebrewCategory.value = category
+    }
+
+    fun setHomebrewSourceFilter(filter: com.example.model.HomebrewSourceFilter) {
+        _homebrewSourceFilter.value = filter
+    }
+
+    fun upsertCustomHomebrewRepo(repo: com.example.model.CustomHomebrewRepo) {
+        viewModelScope.launch {
+            settingsRepo.upsertCustomHomebrewRepo(repo)
+            refreshCustomHomebrewReposInternal()
+        }
+    }
+
+    fun toggleCustomHomebrewRepoEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.toggleCustomHomebrewRepoEnabled(id, enabled)
+            refreshCustomHomebrewReposInternal()
+        }
+    }
+
+    fun deleteCustomHomebrewRepo(id: String) {
+        viewModelScope.launch {
+            settingsRepo.deleteCustomHomebrewRepo(id)
+            refreshCustomHomebrewReposInternal()
+        }
     }
 
     fun requestInstallHomebrewApp(app: HomebrewApp) {
@@ -1294,9 +1466,51 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _selectedIds.value = emptySet()
     }
 
+    private fun demoBlockedNotice(): String {
+        val localizedCtx = com.example.io.LocaleHelper.wrapContext(context)
+        return localizedCtx.getString(com.example.R.string.demo_mode_action_blocked)
+    }
+
+    fun simulateDemoTransfer(backup: GameBackup) {
+        val localizedCtx = com.example.io.LocaleHelper.wrapContext(context)
+        val settings = uiState.value.settings
+        val planned = com.example.model.DemoLibraryFixtures.resolveDemoPlannedAction(backup, settings)
+        val targetPath = com.example.model.DemoLibraryFixtures.resolveDemoTargetPath(backup, settings)
+        val opLabel = localizedCtx.getString(com.example.R.string.demo_sim_op_label)
+        val fileName = backup.primaryFileName
+        val stageReading = localizedCtx.getString(com.example.R.string.demo_sim_stage_reading, fileName)
+        val stageProcessing = localizedCtx.getString(com.example.R.string.demo_sim_stage_processing, fileName)
+        val stageVerifying = localizedCtx.getString(com.example.R.string.demo_sim_stage_verifying, targetPath)
+        val doneSummary = localizedCtx.getString(com.example.R.string.demo_sim_done, targetPath)
+        val cancelledSummary = localizedCtx.getString(com.example.R.string.demo_sim_cancelled)
+        val logMessage = localizedCtx.getString(
+            com.example.R.string.demo_log_simulated,
+            backup.displayTitle,
+            com.example.model.DemoLibraryFixtures.resolveDemoSourceFormatLabel(backup),
+            targetPath
+        )
+
+        jobQueueManager.enqueueDemoSimulation(
+            backup = backup,
+            operationLabel = opLabel,
+            targetPath = targetPath,
+            stageReading = stageReading,
+            stageProcessing = stageProcessing,
+            stageVerifying = stageVerifying,
+            doneSummary = doneSummary,
+            cancelledSummary = cancelledSummary,
+            logMessage = logMessage,
+            isWarning = planned.isWarning
+        )
+        _snackbarMessage.value = localizedCtx.getString(
+            com.example.R.string.demo_sim_started,
+            backup.displayTitle
+        )
+    }
+
     fun openDetail(backup: GameBackup?) {
         _detailBackupId.value = backup?.id
-        if (backup != null) {
+        if (backup != null && !com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
             fetchDetailArtwork(backup, forceRefresh = false)
         }
     }
@@ -1312,6 +1526,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun verifySelected(fullHash: Boolean) {
         val state = uiState.value
         val selected = state.allBackups.filter { it.id in state.selectedIds }
+        if (selected.any { com.example.model.DemoLibraryFixtures.isDemoBackup(it) }) {
+            clearSelection()
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         selected.forEach { backup ->
             jobQueueManager.enqueueVerify(backup, fullHash, state.settings.ioBufferSizeKb)
         }
@@ -1320,6 +1539,10 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun verifySingle(backup: GameBackup, fullHash: Boolean) {
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         jobQueueManager.enqueueVerify(backup, fullHash, uiState.value.settings.ioBufferSizeKb)
         _snackbarMessage.value = if (fullHash) {
             "Queued full CRC32/SHA-1 check"
@@ -1339,6 +1562,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         scrubUpdatePartitions: Boolean,
         wbfsSectorShift: Int
     ) {
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            _activeDialog.value = null
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         viewModelScope.launch {
             val writable = kotlinx.coroutines.withContext(Dispatchers.IO) {
                 SafTreeHelper.hasTreeWritePermission(context, destDirUri)
@@ -1391,6 +1619,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         splitPreset: SplitPreset,
         customSplitMb: Int
     ) {
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            _activeDialog.value = null
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         val splitBytes = if (splitPreset == SplitPreset.CUSTOM) {
             (customSplitMb.coerceAtLeast(64).toLong() * 1024L * 1024L / 32768L) * 32768L
         } else {
@@ -1408,6 +1641,11 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startMerge(backup: GameBackup, destDirUri: Uri, destDirName: String) {
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            _activeDialog.value = null
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         jobQueueManager.enqueueMerge(
             backup = backup,
             targetDirUri = destDirUri,
@@ -1446,6 +1684,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun confirmDeleteBackups(backups: List<GameBackup>) {
+        if (backups.any { com.example.model.DemoLibraryFixtures.isDemoBackup(it) }) {
+            _activeDialog.value = null
+            clearSelection()
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
         viewModelScope.launch {
             var deletedCount = 0
             for (b in backups) {
@@ -1486,6 +1730,31 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun updateAutoConvertAndFormat(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateAutoConvertAndFormat(enabled)
+        }
+    }
+
+    fun updateThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepo.updateThemeMode(mode)
+        }
+    }
+
+    fun updateAppLanguage(language: com.example.model.AppLanguage) {
+        viewModelScope.launch {
+            settingsRepo.updateAppLanguage(language)
+        }
+    }
+
+    fun updateDemoLibraryEnabled(enabled: Boolean) {
+        if (!enabled) {
+            val activeDetail = _detailBackupId.value
+            if (activeDetail != null && activeDetail.startsWith("demo_")) {
+                _detailBackupId.value = null
+            }
+            _selectedIds.update { ids -> ids.filterNot { it.startsWith("demo_") }.toSet() }
+        }
+        viewModelScope.launch {
+            settingsRepo.updateDemoLibraryEnabled(enabled)
         }
     }
 
