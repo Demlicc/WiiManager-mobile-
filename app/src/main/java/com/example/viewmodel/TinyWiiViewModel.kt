@@ -127,6 +127,13 @@ data class HomebrewUiState(
     val searchQuery: String = "",
     val selectedCategory: HomebrewCategory = HomebrewCategory.ALL,
     val selectedSourceFilter: com.example.model.HomebrewSourceFilter = com.example.model.HomebrewSourceFilter.ALL,
+    val visibleSourceFilters: List<com.example.model.HomebrewSourceFilter> = listOf(
+        com.example.model.HomebrewSourceFilter.ALL,
+        com.example.model.HomebrewSourceFilter.OSC,
+        com.example.model.HomebrewSourceFilter.GITHUB
+    ),
+    val sourceToggles: com.example.model.HomebrewSourceToggles = com.example.model.HomebrewSourceToggles(),
+    val hasAnyEnabledSource: Boolean = true,
     val githubStatus: com.example.model.GitHubFeedStatus = com.example.model.GitHubFeedStatus.IDLE,
     val githubFromCache: Boolean = false,
     val githubErrorDetail: String? = null,
@@ -191,9 +198,13 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     private val _savedCheatSets = MutableStateFlow<List<GameCheatSet>>(CheatCodeManager.listSavedCheatGameIds(context))
     private val _isFetchingCheats = MutableStateFlow(false)
 
+    private val homebrewSourcePrefs = com.example.repository.HomebrewSourcePreferences(context)
+    val homebrewSourceToggles: StateFlow<com.example.model.HomebrewSourceToggles> = homebrewSourcePrefs.togglesFlow
+
     private val _homebrewCatalog = MutableStateFlow<HomebrewCatalogState>(HomebrewCatalogState.Loading)
     private val _homebrewOscApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
     private val _homebrewGithubApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
+    private val _homebrewPresetAppsById = MutableStateFlow<Map<com.example.model.HomebrewPresetId, List<HomebrewApp>>>(emptyMap())
     private val _homebrewCustomApps = MutableStateFlow<List<HomebrewApp>>(emptyList())
     private val _homebrewSourceFilter = MutableStateFlow(com.example.model.HomebrewSourceFilter.ALL)
     private val _homebrewGithubStatus = MutableStateFlow(com.example.model.GitHubFeedStatus.IDLE)
@@ -412,7 +423,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         val githubFromCache: Boolean,
         val githubError: String?,
         val customRepos: List<com.example.model.CustomHomebrewRepo>,
-        val customRepoErrors: Map<String, String>
+        val customRepoErrors: Map<String, String>,
+        val sourceToggles: com.example.model.HomebrewSourceToggles
     )
 
     private val homebrewMetaFlow = combine(
@@ -422,24 +434,38 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _homebrewGithubError,
         settingsRepo.settingsFlow
     ) { sourceFilter, ghStatus, ghCache, ghError, settings ->
+        val syncedRepos = settings.customHomebrewRepos.map { repo ->
+            repo.copy(enabled = homebrewSourcePrefs.isCustomRepoEnabledOrDefault(repo.id, repo.enabled))
+        }
         HomebrewMetaState(
             sourceFilter = sourceFilter,
             githubStatus = ghStatus,
             githubFromCache = ghCache,
             githubError = ghError,
-            customRepos = settings.customHomebrewRepos,
-            customRepoErrors = emptyMap()
+            customRepos = syncedRepos,
+            customRepoErrors = emptyMap(),
+            sourceToggles = homebrewSourcePrefs.currentToggles()
         )
     }.combine(_homebrewCustomRepoErrors) { meta, errors ->
         meta.copy(customRepoErrors = errors)
+    }.combine(homebrewSourcePrefs.togglesFlow) { meta, toggles ->
+        meta.copy(sourceToggles = toggles)
     }
+
+    private data class RawHomebrewBuckets(
+        val osc: List<HomebrewApp>,
+        val github: List<HomebrewApp>,
+        val presets: Map<com.example.model.HomebrewPresetId, List<HomebrewApp>>,
+        val custom: List<HomebrewApp>
+    )
 
     private val combinedHomebrewAppsFlow = combine(
         _homebrewOscApps,
         _homebrewGithubApps,
+        _homebrewPresetAppsById,
         _homebrewCustomApps
-    ) { osc, gh, custom ->
-        gh + custom + osc
+    ) { osc, gh, presets, custom ->
+        RawHomebrewBuckets(osc = osc, github = gh, presets = presets, custom = custom)
     }
 
     val homebrewUiState: StateFlow<HomebrewUiState> = combine(
@@ -448,13 +474,58 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _homebrewSearch,
         _homebrewCategory,
         homebrewMetaFlow
-    ) { catalog, mergedApps, query, category, meta ->
+    ) { catalog, buckets, query, category, meta ->
+        val toggles = meta.sourceToggles
+        val enabledCustomRepoIds = meta.customRepos.filter { it.enabled }.map { it.id }.toSet()
+        val hasAnyEnabled = toggles.hasAnyEnabledSource(meta.customRepos)
+
+        val mergedApps = buildList {
+            if (toggles.githubCuratedEnabled) addAll(buckets.github)
+            if (toggles.githubSearchEnabled) {
+                addAll(buckets.presets[com.example.model.HomebrewPresetId.GITHUB_WII_SEARCH].orEmpty())
+            }
+            if (toggles.forTheUsersWiiUEnabled) {
+                addAll(buckets.presets[com.example.model.HomebrewPresetId.FORTHEUSERS_WIIU].orEmpty())
+            }
+            if (toggles.wiibrewEnabled) {
+                addAll(buckets.presets[com.example.model.HomebrewPresetId.WIIBREW_WIKI].orEmpty())
+            }
+            addAll(buckets.custom.filter { it.sourceRepoId == null || it.sourceRepoId in enabledCustomRepoIds })
+            if (toggles.oscEnabled) addAll(buckets.osc)
+        }
+
+        val visibleSourceFilters = buildList {
+            if (!hasAnyEnabled) return@buildList
+            add(com.example.model.HomebrewSourceFilter.ALL)
+            if (toggles.oscEnabled) add(com.example.model.HomebrewSourceFilter.OSC)
+            val hasGitHub = toggles.githubCuratedEnabled ||
+                toggles.githubSearchEnabled ||
+                meta.customRepos.any {
+                    it.enabled && (it.repoType == com.example.model.HomebrewRepoType.GITHUB_RELEASES ||
+                        it.repoType == com.example.model.HomebrewRepoType.GITHUB_SEARCH)
+                }
+            if (hasGitHub) add(com.example.model.HomebrewSourceFilter.GITHUB)
+            val hasWiki = toggles.wiibrewEnabled ||
+                meta.customRepos.any { it.enabled && it.repoType == com.example.model.HomebrewRepoType.MEDIAWIKI }
+            if (hasWiki) add(com.example.model.HomebrewSourceFilter.WIKI)
+            val hasCustom = toggles.forTheUsersWiiUEnabled ||
+                meta.customRepos.any { it.enabled && it.repoType != com.example.model.HomebrewRepoType.MEDIAWIKI }
+            if (hasCustom) add(com.example.model.HomebrewSourceFilter.CUSTOM)
+        }
+
+        val effectiveSourceFilter = if (meta.sourceFilter in visibleSourceFilters) {
+            meta.sourceFilter
+        } else {
+            com.example.model.HomebrewSourceFilter.ALL
+        }
+
         val q = query.trim().lowercase()
         val visible = mergedApps.filter { app ->
-            val srcMatch = when (meta.sourceFilter) {
+            val srcMatch = when (effectiveSourceFilter) {
                 com.example.model.HomebrewSourceFilter.ALL -> true
                 com.example.model.HomebrewSourceFilter.OSC -> app.source == com.example.model.HomebrewSource.OSC
                 com.example.model.HomebrewSourceFilter.GITHUB -> app.source == com.example.model.HomebrewSource.GITHUB
+                com.example.model.HomebrewSourceFilter.WIKI -> app.source == com.example.model.HomebrewSource.WIKI || app.isWikiEntry
                 com.example.model.HomebrewSourceFilter.CUSTOM -> app.source == com.example.model.HomebrewSource.CUSTOM
             }
             val catMatch = category == HomebrewCategory.ALL || app.category == category
@@ -465,24 +536,30 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 app.shortDescription.lowercase().contains(q)
             srcMatch && catMatch && qMatch
         }
-        val effectiveCatalog = if (mergedApps.isNotEmpty() && catalog !is HomebrewCatalogState.Success) {
-            HomebrewCatalogState.Success(mergedApps)
-        } else if (catalog is HomebrewCatalogState.Success) {
-            HomebrewCatalogState.Success(mergedApps)
-        } else {
-            catalog
+
+        val effectiveCatalog = when {
+            !hasAnyEnabled -> HomebrewCatalogState.Success(emptyList())
+            mergedApps.isNotEmpty() -> HomebrewCatalogState.Success(mergedApps)
+            catalog is HomebrewCatalogState.Success -> HomebrewCatalogState.Success(mergedApps)
+            else -> catalog
         }
+
+        val filteredRepoErrors = meta.customRepoErrors.filterKeys { it in enabledCustomRepoIds }
+
         HomebrewUiState(
             catalogState = effectiveCatalog,
             visibleApps = visible,
             searchQuery = query,
             selectedCategory = category,
-            selectedSourceFilter = meta.sourceFilter,
-            githubStatus = meta.githubStatus,
-            githubFromCache = meta.githubFromCache,
-            githubErrorDetail = meta.githubError,
+            selectedSourceFilter = effectiveSourceFilter,
+            visibleSourceFilters = visibleSourceFilters,
+            sourceToggles = toggles,
+            hasAnyEnabledSource = hasAnyEnabled,
+            githubStatus = if (toggles.githubCuratedEnabled) meta.githubStatus else com.example.model.GitHubFeedStatus.IDLE,
+            githubFromCache = if (toggles.githubCuratedEnabled) meta.githubFromCache else false,
+            githubErrorDetail = if (toggles.githubCuratedEnabled) meta.githubError else null,
             customRepos = meta.customRepos,
-            customRepoErrors = meta.customRepoErrors
+            customRepoErrors = filteredRepoErrors
         )
     }.combine(jobQueueManager.jobs) { state, allJobs ->
         val jobsBySlug = allJobs
@@ -1293,68 +1370,140 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun refreshHomebrewCatalog(forceGitHub: Boolean = true) {
         homebrewLoadedOnce = true
         viewModelScope.launch {
-            if (_homebrewOscApps.value.isEmpty() && _homebrewGithubApps.value.isEmpty()) {
+            val toggles = homebrewSourcePrefs.currentToggles()
+            val repos = settingsRepo.settingsFlow.first().customHomebrewRepos.map { repo ->
+                repo.copy(enabled = homebrewSourcePrefs.isCustomRepoEnabledOrDefault(repo.id, repo.enabled))
+            }
+
+            if (!toggles.hasAnyEnabledSource(repos)) {
+                _homebrewOscApps.value = emptyList()
+                _homebrewGithubApps.value = emptyList()
+                _homebrewPresetAppsById.value = emptyMap()
+                _homebrewCustomApps.value = emptyList()
+                _homebrewCustomRepoErrors.value = emptyMap()
+                _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.IDLE
+                _homebrewCatalog.value = HomebrewCatalogState.Success(emptyList())
+                return@launch
+            }
+
+            if (_homebrewOscApps.value.isEmpty() &&
+                _homebrewGithubApps.value.isEmpty() &&
+                _homebrewCustomApps.value.isEmpty() &&
+                _homebrewPresetAppsById.value.values.all { it.isEmpty() }
+            ) {
                 _homebrewCatalog.value = HomebrewCatalogState.Loading
             }
-            // Launch OSC, GitHub Releases, and Custom Repos independently so one failing source never blocks others
-            launch {
-                try {
-                    val apps = HomebrewClient.fetchCatalog()
-                    _homebrewOscApps.value = apps
-                    _homebrewCatalog.value = HomebrewCatalogState.Success(apps)
-                    jobQueueManager.log(
-                        LogSeverity.SUCCESS,
-                        "HOMEBREW",
-                        "Loaded ${apps.size} apps from Open Shop Channel v3"
-                    )
-                } catch (e: Exception) {
-                    val msg = e.message ?: "Failed to fetch Open Shop Channel catalog"
-                    if (_homebrewOscApps.value.isEmpty() && _homebrewGithubApps.value.isEmpty()) {
-                        _homebrewCatalog.value = HomebrewCatalogState.Error(msg)
-                    }
-                    jobQueueManager.log(LogSeverity.ERROR, "HOMEBREW", msg)
+
+            // Launch ONLY enabled sources independently so one failing or disabled source never blocks others
+            if (toggles.oscEnabled) {
+                launch { fetchOscCatalogInternal() }
+            } else {
+                _homebrewOscApps.value = emptyList()
+            }
+
+            if (toggles.githubCuratedEnabled) {
+                launch { fetchGitHubCuratedInternal(forceGitHub) }
+            } else {
+                _homebrewGithubApps.value = emptyList()
+                _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.IDLE
+                _homebrewGithubError.value = null
+            }
+
+            com.example.model.HomebrewPresetId.entries.forEach { preset ->
+                if (toggles.isPresetEnabled(preset)) {
+                    launch { fetchPresetSourceInternal(preset) }
+                } else {
+                    _homebrewPresetAppsById.update { it - preset }
                 }
             }
-            launch {
-                _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.LOADING
-                val res = com.example.io.HomebrewMultiSourceClient.fetchCuratedGitHubReleases(
-                    context = context,
-                    forceRefresh = forceGitHub
-                )
-                _homebrewGithubApps.value = res.apps
-                _homebrewGithubStatus.value = res.status
-                _homebrewGithubFromCache.value = res.fromCache
-                _homebrewGithubError.value = res.errorDetail
-                when (res.status) {
-                    com.example.model.GitHubFeedStatus.OK ->
-                        jobQueueManager.log(
-                            LogSeverity.SUCCESS,
-                            "GITHUB",
-                            "Loaded ${res.apps.size} curated GitHub releases" + if (res.fromCache) " (cache)" else ""
-                        )
-                    com.example.model.GitHubFeedStatus.RATE_LIMITED ->
-                        jobQueueManager.log(
-                            LogSeverity.WARNING,
-                            "GITHUB",
-                            "GitHub API rate limit reached (${res.errorDetail ?: "403/429"})"
-                        )
-                    com.example.model.GitHubFeedStatus.ERROR ->
-                        jobQueueManager.log(
-                            LogSeverity.WARNING,
-                            "GITHUB",
-                            "GitHub Releases error: ${res.errorDetail}"
-                        )
-                    else -> Unit
-                }
-            }
+
             launch {
                 refreshCustomHomebrewReposInternal()
             }
         }
     }
 
+    private suspend fun fetchOscCatalogInternal() {
+        try {
+            val apps = HomebrewClient.fetchCatalog()
+            _homebrewOscApps.value = apps
+            _homebrewCatalog.value = HomebrewCatalogState.Success(apps)
+            jobQueueManager.log(
+                LogSeverity.SUCCESS,
+                "HOMEBREW",
+                "Loaded ${apps.size} apps from Open Shop Channel v3"
+            )
+        } catch (e: Exception) {
+            val msg = e.message ?: "Failed to fetch Open Shop Channel catalog"
+            if (_homebrewOscApps.value.isEmpty() &&
+                _homebrewGithubApps.value.isEmpty() &&
+                _homebrewCustomApps.value.isEmpty() &&
+                _homebrewPresetAppsById.value.values.all { it.isEmpty() }
+            ) {
+                _homebrewCatalog.value = HomebrewCatalogState.Error(msg)
+            }
+            jobQueueManager.log(LogSeverity.ERROR, "HOMEBREW", msg)
+        }
+    }
+
+    private suspend fun fetchGitHubCuratedInternal(forceGitHub: Boolean) {
+        _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.LOADING
+        val res = com.example.io.HomebrewMultiSourceClient.fetchCuratedGitHubReleases(
+            context = context,
+            forceRefresh = forceGitHub
+        )
+        _homebrewGithubApps.value = res.apps
+        _homebrewGithubStatus.value = res.status
+        _homebrewGithubFromCache.value = res.fromCache
+        _homebrewGithubError.value = res.errorDetail
+        if (res.apps.isNotEmpty() && _homebrewCatalog.value !is HomebrewCatalogState.Success) {
+            _homebrewCatalog.value = HomebrewCatalogState.Success(res.apps)
+        }
+        when (res.status) {
+            com.example.model.GitHubFeedStatus.OK ->
+                jobQueueManager.log(
+                    LogSeverity.SUCCESS,
+                    "GITHUB",
+                    "Loaded ${res.apps.size} curated GitHub releases" + if (res.fromCache) " (cache)" else ""
+                )
+            com.example.model.GitHubFeedStatus.RATE_LIMITED ->
+                jobQueueManager.log(
+                    LogSeverity.WARNING,
+                    "GITHUB",
+                    "GitHub API rate limit reached (${res.errorDetail ?: "403/429"})"
+                )
+            com.example.model.GitHubFeedStatus.ERROR ->
+                jobQueueManager.log(
+                    LogSeverity.WARNING,
+                    "GITHUB",
+                    "GitHub Releases error: ${res.errorDetail}"
+                )
+            else -> Unit
+        }
+    }
+
+    private suspend fun fetchPresetSourceInternal(preset: com.example.model.HomebrewPresetId) {
+        val displayName = when (preset) {
+            com.example.model.HomebrewPresetId.WIIBREW_WIKI -> "WiiBrew"
+            com.example.model.HomebrewPresetId.GITHUB_WII_SEARCH -> "GitHub Wii-Homebrew"
+            com.example.model.HomebrewPresetId.FORTHEUSERS_WIIU -> "ForTheUsers (Wii U)"
+        }
+        val res = com.example.io.HomebrewMultiSourceClient.fetchSingleCustomRepo(preset.toVirtualRepo(displayName))
+        if (res.errorDetail != null) {
+            jobQueueManager.log(LogSeverity.WARNING, "PRESET", "$displayName: ${res.errorDetail}", preset.url)
+        } else {
+            _homebrewPresetAppsById.update { it + (preset to res.apps) }
+            if (res.apps.isNotEmpty() && _homebrewCatalog.value !is HomebrewCatalogState.Success) {
+                _homebrewCatalog.value = HomebrewCatalogState.Success(res.apps)
+            }
+            jobQueueManager.log(LogSeverity.SUCCESS, "PRESET", "Loaded ${res.apps.size} entries from $displayName")
+        }
+    }
+
     private suspend fun refreshCustomHomebrewReposInternal() {
-        val repos = settingsRepo.settingsFlow.first().customHomebrewRepos
+        val repos = settingsRepo.settingsFlow.first().customHomebrewRepos.map { repo ->
+            repo.copy(enabled = homebrewSourcePrefs.isCustomRepoEnabledOrDefault(repo.id, repo.enabled))
+        }
         val results = com.example.io.HomebrewMultiSourceClient.fetchCustomRepos(repos)
         val mergedApps = results.flatMap { it.apps }
         val errors = LinkedHashMap<String, String>()
@@ -1377,6 +1526,38 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
         _homebrewCustomApps.value = mergedApps
         _homebrewCustomRepoErrors.value = errors
+        if (mergedApps.isNotEmpty() && _homebrewCatalog.value !is HomebrewCatalogState.Success) {
+            _homebrewCatalog.value = HomebrewCatalogState.Success(mergedApps)
+        }
+    }
+
+    fun setHomebrewOscEnabled(enabled: Boolean) {
+        homebrewSourcePrefs.setOscEnabled(enabled)
+        if (!enabled) {
+            _homebrewOscApps.value = emptyList()
+        } else if (homebrewLoadedOnce) {
+            viewModelScope.launch { fetchOscCatalogInternal() }
+        }
+    }
+
+    fun setHomebrewGitHubCuratedEnabled(enabled: Boolean) {
+        homebrewSourcePrefs.setGitHubCuratedEnabled(enabled)
+        if (!enabled) {
+            _homebrewGithubApps.value = emptyList()
+            _homebrewGithubStatus.value = com.example.model.GitHubFeedStatus.IDLE
+            _homebrewGithubError.value = null
+        } else if (homebrewLoadedOnce) {
+            viewModelScope.launch { fetchGitHubCuratedInternal(forceGitHub = false) }
+        }
+    }
+
+    fun setHomebrewPresetEnabled(preset: com.example.model.HomebrewPresetId, enabled: Boolean) {
+        homebrewSourcePrefs.setPresetEnabled(preset, enabled)
+        if (!enabled) {
+            _homebrewPresetAppsById.update { it - preset }
+        } else if (homebrewLoadedOnce) {
+            viewModelScope.launch { fetchPresetSourceInternal(preset) }
+        }
     }
 
     fun setHomebrewSearch(query: String) {
@@ -1392,6 +1573,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun upsertCustomHomebrewRepo(repo: com.example.model.CustomHomebrewRepo) {
+        homebrewSourcePrefs.saveCustomRepoEnabled(repo.id, repo.enabled)
         viewModelScope.launch {
             settingsRepo.upsertCustomHomebrewRepo(repo)
             refreshCustomHomebrewReposInternal()
@@ -1399,6 +1581,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleCustomHomebrewRepoEnabled(id: String, enabled: Boolean) {
+        homebrewSourcePrefs.saveCustomRepoEnabled(id, enabled)
         viewModelScope.launch {
             settingsRepo.toggleCustomHomebrewRepoEnabled(id, enabled)
             refreshCustomHomebrewReposInternal()
@@ -1406,6 +1589,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteCustomHomebrewRepo(id: String) {
+        homebrewSourcePrefs.removeCustomRepoState(id)
         viewModelScope.launch {
             settingsRepo.deleteCustomHomebrewRepo(id)
             refreshCustomHomebrewReposInternal()

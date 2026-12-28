@@ -48,6 +48,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,12 +70,15 @@ import com.example.model.ConsoleSystem
 import com.example.model.CustomEmulatorConfig
 import com.example.model.CustomHomebrewRepo
 import com.example.model.GameBackup
+import com.example.model.HomebrewPresetId
+import com.example.model.HomebrewSourceToggles
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
 import com.example.ui.components.MonoTagChip
 import com.example.ui.dialogs.DeveloperSelfTestDialog
+import com.example.ui.dialogs.HomebrewSourcesSettingsSheet
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.screens.tools.AboutCreditsDialog
 import com.example.ui.screens.tools.AppSelfTestSheet
@@ -130,6 +134,12 @@ fun ToolsSettingsScreen(
     onToggleCustomEmulatorEnabled: (String, Boolean) -> Unit,
     onDeleteCustomEmulator: (String) -> Unit,
     customHomebrewRepoErrors: Map<String, String> = emptyMap(),
+    homebrewSourceToggles: HomebrewSourceToggles = HomebrewSourceToggles(),
+    onToggleHomebrewOsc: (Boolean) -> Unit = {},
+    onToggleHomebrewGitHub: (Boolean) -> Unit = {},
+    onToggleHomebrewPreset: (HomebrewPresetId, Boolean) -> Unit = { _, _ -> },
+    autoOpenHomebrewSources: Boolean = false,
+    onConsumedAutoOpenHomebrewSources: () -> Unit = {},
     onUpsertCustomHomebrewRepo: (CustomHomebrewRepo) -> Unit = {},
     onToggleCustomHomebrewRepoEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteCustomHomebrewRepo: (String) -> Unit = {},
@@ -167,6 +177,7 @@ fun ToolsSettingsScreen(
 
     var showWiiloadDialog by remember { mutableStateOf(false) }
     var showManageCustomReposDialog by remember { mutableStateOf(false) }
+    var showHomebrewSourcesSheet by remember { mutableStateOf(false) }
     var showStorageDialog by remember { mutableStateOf(false) }
     var showSplitOptionsDialog by remember { mutableStateOf(false) }
     var showEmulatorsDialog by remember { mutableStateOf(false) }
@@ -176,6 +187,13 @@ fun ToolsSettingsScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSelfTestDialog by remember { mutableStateOf(false) }
     var showAppSelfTestSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoOpenHomebrewSources) {
+        if (autoOpenHomebrewSources) {
+            showHomebrewSourcesSheet = true
+            onConsumedAutoOpenHomebrewSources()
+        }
+    }
 
     val wiiHasIp = settings.wiiIpAddress.isNotBlank()
     val wiiStatusDot = when {
@@ -403,6 +421,32 @@ fun ToolsSettingsScreen(
                     showChevron = true,
                     modifier = Modifier.testTag("tools_row_emulators")
                 )
+
+                if (settings.homebrewFeatureEnabled) {
+                    SettingsRowDivider()
+
+                    val activeSources = homebrewSourceToggles.enabledCount(settings.customHomebrewRepos)
+                    val totalSources = homebrewSourceToggles.totalCount(settings.customHomebrewRepos)
+                    SettingsRow(
+                        icon = Icons.Filled.Public,
+                        title = stringResource(R.string.tools_homebrew_sources_title),
+                        subtitle = stringResource(
+                            R.string.tools_homebrew_sources_count,
+                            activeSources,
+                            totalSources
+                        ),
+                        subtitleColor = if (activeSources == 0) {
+                            StatusWarning
+                        } else {
+                            wii.accentCyan
+                        },
+                        iconTint = wii.accentCyan,
+                        iconContainerColor = wii.cyanGlowSubtle,
+                        onClick = { showHomebrewSourcesSheet = true },
+                        showChevron = true,
+                        modifier = Modifier.testTag("tools_row_homebrew_sources")
+                    )
+                }
 
                 SettingsRowDivider()
 
@@ -774,10 +818,25 @@ fun ToolsSettingsScreen(
         )
     }
 
+    if (showHomebrewSourcesSheet) {
+        HomebrewSourcesSettingsSheet(
+            sourceToggles = homebrewSourceToggles,
+            customRepos = settings.customHomebrewRepos,
+            onToggleOsc = onToggleHomebrewOsc,
+            onToggleGitHubCurated = onToggleHomebrewGitHub,
+            onTogglePreset = onToggleHomebrewPreset,
+            onToggleCustomRepo = onToggleCustomHomebrewRepoEnabled,
+            onOpenManageCustomRepos = { showManageCustomReposDialog = true },
+            onDismiss = { showHomebrewSourcesSheet = false }
+        )
+    }
+
     if (showManageCustomReposDialog) {
         ManageCustomReposDialog(
             repos = settings.customHomebrewRepos,
             repoErrors = customHomebrewRepoErrors,
+            sourceToggles = homebrewSourceToggles,
+            onTogglePreset = onToggleHomebrewPreset,
             onAddRepo = onUpsertCustomHomebrewRepo,
             onToggleRepoEnabled = onToggleCustomHomebrewRepoEnabled,
             onDeleteRepo = onDeleteCustomHomebrewRepo,

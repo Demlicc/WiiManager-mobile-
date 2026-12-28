@@ -147,6 +147,7 @@ internal object HomebrewAppInfoHelper {
      * Resolves a safe HTTPS project/source webpage for the Homebrew app, or null if none exists.
      */
     fun resolveProjectUrl(app: HomebrewApp, customRepos: List<CustomHomebrewRepo>): String? {
+        app.pageUrl?.takeIf { AppUpdateChecker.isSafeHttpsUrl(it) }?.let { return it }
         val candidate = when (app.source) {
             HomebrewSource.GITHUB -> {
                 val repoId = app.sourceRepoId?.trim().orEmpty()
@@ -163,6 +164,10 @@ internal object HomebrewAppInfoHelper {
                 } else {
                     null
                 }
+            }
+            HomebrewSource.WIKI -> {
+                val matchingRepo = customRepos.firstOrNull { it.id == app.sourceRepoId }
+                matchingRepo?.url?.takeIf { AppUpdateChecker.isSafeHttpsUrl(it) }
             }
             HomebrewSource.CUSTOM -> {
                 val matchingRepo = customRepos.firstOrNull { it.id == app.sourceRepoId }
@@ -237,8 +242,8 @@ fun HomebrewAppInfoSheet(
             }
         )
     }
-    LaunchedEffect(sizeKey, app.archiveSizeBytes) {
-        if (app.archiveSizeBytes <= 0L && resolvedSizeBytes == null) {
+    LaunchedEffect(sizeKey, app.archiveSizeBytes, app.isDirectDownloadable) {
+        if (app.isDirectDownloadable && app.archiveSizeBytes <= 0L && resolvedSizeBytes == null) {
             resolvedSizeBytes = HomebrewSizeResolver.resolveSizeBytes(
                 context = context,
                 downloadUrl = app.archiveUrl,
@@ -259,11 +264,13 @@ fun HomebrewAppInfoSheet(
     val sourceLabel = when (app.source) {
         HomebrewSource.OSC -> stringResource(R.string.homebrew_source_osc)
         HomebrewSource.GITHUB -> stringResource(R.string.homebrew_source_github)
+        HomebrewSource.WIKI -> stringResource(R.string.homebrew_badge_wiki)
         HomebrewSource.CUSTOM -> stringResource(R.string.homebrew_source_custom)
     }
     val (sourceBg, sourceFg) = when (app.source) {
         HomebrewSource.OSC -> wii.homebrewBadgeContainer to wii.homebrewBadgeAccent
         HomebrewSource.GITHUB -> wii.cyanGlowSubtle to wii.accentCyan
+        HomebrewSource.WIKI -> wii.retroBadgeContainer to wii.retroBadgeAccent
         HomebrewSource.CUSTOM -> StatusWarning.copy(alpha = 0.16f) to StatusWarning
     }
 
@@ -342,22 +349,33 @@ fun HomebrewAppInfoSheet(
                             containerColor = hbBg,
                             contentColor = hbFg
                         )
-                        if (app.version.isNotBlank()) {
+                        if (app.isWiiUOnly) {
                             MonoTagChip(
-                                text = "v${app.version.removePrefix("v").removePrefix("V")}",
+                                text = stringResource(R.string.homebrew_badge_wiiu_only),
+                                containerColor = StatusWarning.copy(alpha = 0.18f),
+                                contentColor = StatusWarning
+                            )
+                        }
+                        if (app.version.isNotBlank() && !app.isWikiEntry) {
+                            val cleanVer = app.version.removePrefix("v").removePrefix("V")
+                            val displayVer = if (cleanVer.startsWith("★")) cleanVer else "v$cleanVer"
+                            MonoTagChip(
+                                text = displayVer,
                                 containerColor = wii.cyanGlowSubtle,
                                 contentColor = wii.accentCyan
                             )
                         }
-                        HomebrewSizeBadge(
-                            sizeBytes = resolvedSizeBytes,
-                            containerColor = wii.tileSurfaceElevated,
-                            contentColor = if ((resolvedSizeBytes ?: 0L) > 0L) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+                        if (app.isDirectDownloadable) {
+                            HomebrewSizeBadge(
+                                sizeBytes = resolvedSizeBytes,
+                                containerColor = wii.tileSurfaceElevated,
+                                contentColor = if ((resolvedSizeBytes ?: 0L) > 0L) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -495,111 +513,115 @@ fun HomebrewAppInfoSheet(
                     }
                 }
 
-                // Compact Technical Details card
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = wii.tileSurfaceElevated,
-                    border = BorderStroke(1.dp, wii.tileBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(12.dp)
+                // Compact Technical Details card (hide install-only rows for Wiki/discovery entries)
+                if (app.isDirectDownloadable || projectUrl != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = wii.tileSurfaceElevated,
+                        border = BorderStroke(1.dp, wii.tileBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = stringResource(R.string.homebrew_info_tech_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Folder,
-                                contentDescription = null,
-                                tint = wii.accentCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
                             Text(
-                                text = stringResource(R.string.homebrew_info_target_path_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = "/apps/${app.slug}/",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = MonoFontFamily,
+                                text = stringResource(R.string.homebrew_info_tech_title),
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("homebrew_info_target_path")
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Inventory2,
-                                contentDescription = null,
-                                tint = wii.accentCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.homebrew_info_package_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.weight(1f))
-                            val sizePart = when {
-                                (resolvedSizeBytes ?: 0L) > 0L -> BinaryUtils.formatByteSize(resolvedSizeBytes!!)
-                                else -> stringResource(R.string.homebrew_size_unknown)
+                            if (app.isDirectDownloadable) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = wii.accentCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.homebrew_info_target_path_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = "/apps/${app.slug}/",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("homebrew_info_target_path")
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Inventory2,
+                                        contentDescription = null,
+                                        tint = wii.accentCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.homebrew_info_package_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    val sizePart = when {
+                                        (resolvedSizeBytes ?: 0L) > 0L -> BinaryUtils.formatByteSize(resolvedSizeBytes!!)
+                                        else -> stringResource(R.string.homebrew_size_unknown)
+                                    }
+                                    Text(
+                                        text = "$packageExt • $sizePart",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            Text(
-                                text = "$packageExt • $sizePart",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (projectUrl != null) {
-                            Spacer(Modifier.height(2.dp))
-                            WiiChannelOutlinedButton(
-                                onClick = { AppUpdateChecker.openUrlInBrowser(context, projectUrl) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("homebrew_info_open_source_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = null,
-                                    tint = wii.accentCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.homebrew_info_open_source),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            if (projectUrl != null) {
+                                Spacer(Modifier.height(2.dp))
+                                WiiChannelOutlinedButton(
+                                    onClick = { AppUpdateChecker.openUrlInBrowser(context, projectUrl) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("homebrew_info_open_source_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        tint = wii.accentCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.homebrew_info_open_source),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Fixed Footer with HorizontalDivider + Launch on Wii & Install buttons
+            // Fixed Footer with HorizontalDivider + Launch on Wii & Install (or Open Page for Wiki/Discovery entries)
             HorizontalDivider(color = wii.tileBorder)
             if (isActive) {
                 Row(
@@ -629,6 +651,47 @@ fun HomebrewAppInfoSheet(
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1
                         )
+                    }
+                }
+            } else if (!app.isDirectDownloadable) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    if (projectUrl != null) {
+                        WiiChannelButton(
+                            onClick = {
+                                AppUpdateChecker.openUrlInBrowser(context, projectUrl)
+                                onDismiss()
+                            },
+                            accented = true,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("homebrew_info_open_wiki_page_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.homebrew_btn_open_page),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        WiiChannelOutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.action_close))
+                        }
                     }
                 }
             } else {

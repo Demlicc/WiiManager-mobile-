@@ -489,7 +489,8 @@ class SettingsRepository(private val context: Context) {
                 val safeId = repo.id.replace("\t", "").replace("\n", "").trim()
                 val safeName = repo.name.replace("\t", " ").replace("\n", " ").trim()
                 val safeUrl = repo.url.replace("\t", "").replace("\n", "").trim()
-                "$safeId\t$safeName\t$safeUrl\t${repo.enabled}"
+                val safeApi = repo.resolvedApiUrl.orEmpty().replace("\t", "").replace("\n", "").trim()
+                "$safeId\t$safeName\t$safeUrl\t${repo.enabled}\t${repo.repoType.name}\t$safeApi\t${repo.isWiiUOnly}"
             }
         }
 
@@ -502,11 +503,17 @@ class SettingsRepository(private val context: Context) {
                 val url = parts.getOrNull(2)?.trim().orEmpty()
                 if (id.isEmpty() || name.isEmpty() || url.isEmpty()) return@mapNotNull null
                 val enabled = parts.getOrNull(3)?.toBooleanStrictOrNull() ?: true
+                val repoType = com.example.model.HomebrewRepoType.fromStored(parts.getOrNull(4))
+                val resolvedApiUrl = parts.getOrNull(5)?.trim()?.takeIf { it.isNotBlank() }
+                val isWiiUOnly = parts.getOrNull(6)?.toBooleanStrictOrNull() ?: false
                 com.example.model.CustomHomebrewRepo(
                     id = id,
                     name = name,
                     url = url,
-                    enabled = enabled
+                    enabled = enabled,
+                    repoType = repoType,
+                    resolvedApiUrl = resolvedApiUrl,
+                    isWiiUOnly = isWiiUOnly
                 )
             }
         }

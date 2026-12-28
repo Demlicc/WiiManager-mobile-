@@ -213,8 +213,10 @@ fun TinyWiiApp(
     val wiiloadTestState by viewModel.wiiloadTestState.collectAsStateWithLifecycle()
     val showWiiConnectionDialog by viewModel.showWiiConnectionDialog.collectAsStateWithLifecycle()
     val pendingWiiloadAction by viewModel.pendingWiiloadAction.collectAsStateWithLifecycle()
+    val homebrewSourceToggles by viewModel.homebrewSourceToggles.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
+    var openHomebrewSourcesOnTools by remember { mutableStateOf(false) }
     var quickConvertBackup by remember { mutableStateOf<GameBackup?>(null) }
     var showConversionTutorial by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -609,6 +611,13 @@ fun TinyWiiApp(
                                 viewModel.toggleCustomHomebrewRepoEnabled(id, enabled)
                             },
                             onDeleteCustomRepo = { viewModel.deleteCustomHomebrewRepo(it) },
+                            onTogglePreset = { preset, enabled ->
+                                viewModel.setHomebrewPresetEnabled(preset, enabled)
+                            },
+                            onOpenHomebrewSourcesSettings = {
+                                openHomebrewSourcesOnTools = true
+                                currentTab = AppTab.TOOLS
+                            },
                             onPickTargetDrive = { targetDriveLauncher.launch(null) },
                             onRequestInstallApp = { app ->
                                 viewModel.requestInstallHomebrewApp(app)
@@ -693,6 +702,18 @@ fun TinyWiiApp(
                                 viewModel.deleteCustomEmulator(id)
                             },
                             customHomebrewRepoErrors = homebrewState.customRepoErrors,
+                            homebrewSourceToggles = homebrewSourceToggles,
+                            onToggleHomebrewOsc = { enabled ->
+                                viewModel.setHomebrewOscEnabled(enabled)
+                            },
+                            onToggleHomebrewGitHub = { enabled ->
+                                viewModel.setHomebrewGitHubCuratedEnabled(enabled)
+                            },
+                            onToggleHomebrewPreset = { preset, enabled ->
+                                viewModel.setHomebrewPresetEnabled(preset, enabled)
+                            },
+                            autoOpenHomebrewSources = openHomebrewSourcesOnTools,
+                            onConsumedAutoOpenHomebrewSources = { openHomebrewSourcesOnTools = false },
                             onUpsertCustomHomebrewRepo = { repo ->
                                 viewModel.upsertCustomHomebrewRepo(repo)
                             },

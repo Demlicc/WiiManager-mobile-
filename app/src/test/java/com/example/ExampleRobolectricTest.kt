@@ -413,4 +413,133 @@ class ExampleRobolectricTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `smart repo detector enforces HTTPS and classifies JSON, Forge, MediaWiki, direct files, and plain HTML`() {
+        // Strict HTTPS-only enforcement
+        assertEquals(
+            com.example.io.RepoDetectionErrorKind.HTTP_NOT_ALLOWED,
+            com.example.io.HomebrewRepoDetector.validateHttpsUrl("http://wiibrew.org/w/api.php")
+        )
+        org.junit.Assert.assertNull(
+            com.example.io.HomebrewRepoDetector.validateHttpsUrl("https://wiibrew.org/w/api.php")
+        )
+
+        // Forge URL auto-resolution (Cases B & C)
+        val ghResolved = com.example.io.HomebrewRepoDetector.resolveForgeApiUrl("https://github.com/wiidev/usbloadergx")
+        assertEquals(com.example.model.HomebrewRepoType.GITHUB_RELEASES, ghResolved?.first)
+        assertEquals("https://api.github.com/repos/wiidev/usbloadergx/releases", ghResolved?.second?.first)
+
+        val ghSearch = com.example.io.HomebrewRepoDetector.resolveForgeApiUrl(
+            "https://api.github.com/search/repositories?q=topic:wii-homebrew"
+        )
+        assertEquals(com.example.model.HomebrewRepoType.GITHUB_SEARCH, ghSearch?.first)
+
+        val glResolved = com.example.io.HomebrewRepoDetector.resolveForgeApiUrl("https://gitlab.com/team/wii-tool")
+        assertEquals(com.example.model.HomebrewRepoType.GITLAB_RELEASES, glResolved?.first)
+        assertEquals("https://gitlab.com/api/v4/projects/team%2Fwii-tool/releases", glResolved?.second?.first)
+
+        val cbResolved = com.example.io.HomebrewRepoDetector.resolveForgeApiUrl("https://codeberg.org/dev/homebrew-app")
+        assertEquals(com.example.model.HomebrewRepoType.CODEBERG_RELEASES, cbResolved?.first)
+        assertEquals("https://codeberg.org/api/v1/repos/dev/homebrew-app/releases", cbResolved?.second?.first)
+
+        // Case A: libget JSON + Wii U marker detection
+        val libgetRes = com.example.io.HomebrewRepoDetector.classifyPayload(
+            originalUrl = "https://wiiu.cdn.fortheusers.org/repo.json",
+            contentType = "application/json",
+            body = """{"packages":[{"name":"nuspli","title":"NUSspli","author":"V10lator","version":"1.0"}]}"""
+        ) as com.example.io.RepoDetectionResult.SupportedRepo
+        assertEquals(com.example.model.HomebrewRepoType.LIBGET_JSON, libgetRes.detectedType)
+        assertTrue(libgetRes.isWiiUOnly)
+        assertEquals(1, libgetRes.previewCount)
+
+        // Case D: MediaWiki HTML marker detection
+        val wikiRes = com.example.io.HomebrewRepoDetector.classifyPayload(
+            originalUrl = "https://wiibrew.org/wiki/Main_Page",
+            contentType = "text/html; charset=UTF-8",
+            body = """<!DOCTYPE html><html><head><title>WiiBrew</title><meta name="generator" content="MediaWiki 1.40"/></head><body></body></html>"""
+        ) as com.example.io.RepoDetectionResult.SupportedRepo
+        assertEquals(com.example.model.HomebrewRepoType.MEDIAWIKI, wikiRes.detectedType)
+        assertEquals("https://wiibrew.org/w/api.php", wikiRes.resolvedApiUrl)
+
+        // Case E: Direct archive download Content-Type
+        val zipRes = com.example.io.HomebrewRepoDetector.classifyPayload(
+            originalUrl = "https://example.org/files/my_homebrew.zip",
+            contentType = "application/zip",
+            body = ""
+        ) as com.example.io.RepoDetectionResult.DirectDownloadFile
+        assertEquals("my_homebrew", zipRes.suggestedSlug)
+        assertEquals(".zip", zipRes.fileExtension)
+
+        // Case F: Plain HTML website returns clean PLAIN_WEBSITE_HTML instead of JSON parse error
+        val plainHtml = com.example.io.HomebrewRepoDetector.classifyPayload(
+            originalUrl = "https://example.org/blog",
+            contentType = "text/html",
+            body = "<!DOCTYPE html><html><head><title>Normal Website</title></head><body>Hello</body></html>"
+        ) as com.example.io.RepoDetectionResult.Unsupported
+        assertEquals(com.example.io.RepoDetectionErrorKind.PLAIN_WEBSITE_HTML, plainHtml.errorKind)
+    }
+
+    @Test
+    fun `libget and GitHub search parsers produce clean entries and source toggles persist in SharedPreferences`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(
+            com.example.repository.HomebrewSourcePreferences.PREFS_NAME,
+            Context.MODE_PRIVATE
+        ).edit().clear().commit()
+
+        val prefs = com.example.repository.HomebrewSourcePreferences(context)
+        val defaults = prefs.currentToggles()
+        assertTrue(defaults.oscEnabled)
+        assertTrue(defaults.githubCuratedEnabled)
+        org.junit.Assert.assertFalse(defaults.wiibrewEnabled)
+        org.junit.Assert.assertFalse(defaults.githubSearchEnabled)
+        org.junit.Assert.assertFalse(defaults.forTheUsersWiiUEnabled)
+
+        // Disabling built-in sources leaves hasAnyEnabledSource == false when no custom repos are active
+        prefs.setOscEnabled(false)
+        prefs.setGitHubCuratedEnabled(false)
+        org.junit.Assert.assertFalse(prefs.currentToggles().hasAnyEnabledSource(emptyList()))
+        assertEquals(0, prefs.currentToggles().enabledCount(emptyList()))
+
+        // Enabling a preset persists across fresh instance creation
+        prefs.setPresetEnabled(com.example.model.HomebrewPresetId.WIIBREW_WIKI, true)
+        val reloaded = com.example.repository.HomebrewSourcePreferences(context)
+        org.junit.Assert.assertFalse(reloaded.currentToggles().oscEnabled)
+        assertTrue(reloaded.currentToggles().wiibrewEnabled)
+        assertTrue(reloaded.currentToggles().hasAnyEnabledSource(emptyList()))
+
+        // Verify libget parser marks Wii U packages and builds HTTPS archive URL
+        val libgetRepo = com.example.model.CustomHomebrewRepo(
+            id = "preset_ftu",
+            name = "ForTheUsers",
+            url = "https://wiiu.cdn.fortheusers.org/repo.json",
+            repoType = com.example.model.HomebrewRepoType.LIBGET_JSON,
+            isWiiUOnly = true
+        )
+        val libgetApps = com.example.io.HomebrewMultiSourceClient.parseLibgetRepoJson(
+            """{"packages":[{"name":"savemii","title":"SaveMii","author":"Ryuzaki","version":"1.6","category":"tool","description":"Manage Wii U saves","filesize":512}]}""",
+            libgetRepo
+        )
+        assertEquals(1, libgetApps.size)
+        assertEquals("https://wiiu.cdn.fortheusers.org/zips/savemii.zip", libgetApps.first().archiveUrl)
+        assertTrue(libgetApps.first().isWiiUOnly)
+        assertTrue(libgetApps.first().isDirectDownloadable)
+
+        // Verify GitHub Search parser builds clean discovery entries with safe Releases pageUrl
+        val ghSearchRepo = com.example.model.CustomHomebrewRepo(
+            id = "preset_github_search",
+            name = "GitHub Search",
+            url = "https://api.github.com/search/repositories?q=topic:wii-homebrew",
+            repoType = com.example.model.HomebrewRepoType.GITHUB_SEARCH
+        )
+        val searchApps = com.example.io.HomebrewMultiSourceClient.parseGitHubSearchJson(
+            """{"items":[{"name":"WiiTool","full_name":"dev/WiiTool","html_url":"https://github.com/dev/WiiTool","description":"Utility for Wii","stargazers_count":42,"owner":{"login":"dev"}}]}""",
+            ghSearchRepo
+        )
+        assertEquals(1, searchApps.size)
+        org.junit.Assert.assertFalse(searchApps.first().isDirectDownloadable)
+        assertEquals("https://github.com/dev/WiiTool/releases", searchApps.first().pageUrl)
+    }
 }
+
