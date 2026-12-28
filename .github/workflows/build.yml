@@ -159,6 +159,7 @@ jobs:
           KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
           EFFECTIVE_STORE_PW: ${{ secrets.SIGNING_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
           EFFECTIVE_KEY_PW: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.SIGNING_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          APK_FILENAME: WiiManagerMobile-v1.0.${{ github.run_number }}.apk
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -176,6 +177,7 @@ jobs:
 
           "$ZIPALIGN" -f -p 4 dist/WiiManagerMobile-staging.apk dist/WiiManagerMobile-aligned.apk
 
+          APK_PATH="dist/${APK_FILENAME}"
           if [ "$HAS_RELEASE" = "true" ]; then
             "$APKSIGNER" sign \
               --ks "${{ github.workspace }}/app/release-keystore.jks" \
@@ -184,7 +186,7 @@ jobs:
               --key-pass "env:EFFECTIVE_KEY_PW" \
               --v1-signing-enabled true \
               --v2-signing-enabled true \
-              --out dist/WiiManagerMobile-latest.apk \
+              --out "$APK_PATH" \
               dist/WiiManagerMobile-aligned.apk
           else
             "$APKSIGNER" sign \
@@ -194,14 +196,13 @@ jobs:
               --key-pass pass:android \
               --v1-signing-enabled true \
               --v2-signing-enabled true \
-              --out dist/WiiManagerMobile-latest.apk \
+              --out "$APK_PATH" \
               dist/WiiManagerMobile-aligned.apk
           fi
 
           rm -f dist/WiiManagerMobile-staging.apk dist/WiiManagerMobile-aligned.apk
           rm -f dist/*-unsigned.apk
 
-          APK_PATH="dist/WiiManagerMobile-latest.apk"
           test -s "$APK_PATH"
           "$ZIPALIGN" -c 4 "$APK_PATH"
 
@@ -219,28 +220,31 @@ jobs:
           fi
 
           echo "sha256_fingerprint=$SHA256_FP" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=$APK_FILENAME" >> "$GITHUB_OUTPUT"
           ls -lh "$APK_PATH"
           echo "=== Top 15 largest files in APK ==="
           unzip -l "$APK_PATH" | sort -k1 -n | tail -n 15 || true
 
-      - name: Update latest release tag
+      - name: Create versioned release tag
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
         run: |
-          git tag -f latest "$GITHUB_SHA"
-          git push -f origin refs/tags/latest
+          RELEASE_TAG="v1.0.${{ github.run_number }}"
+          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$RELEASE_TAG"
 
-      - name: Publish Latest APK to GitHub Release
+      - name: Publish Versioned APK to GitHub Release
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Wii Manager Mobile (Latest)
+          tag_name: v1.0.${{ github.run_number }}
+          name: Wii Manager Mobile v1.0.${{ github.run_number }}
           body: |
             Automatischer Build aus `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
+            - Version: `v1.0.${{ github.run_number }}`
             - ${{ steps.signing.outputs.signature_status }}
             - SHA-256-Fingerprint: `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-            - Datei: `WiiManagerMobile-latest.apk` (v1 + v2 signiert & verifiziert)
-          files: dist/WiiManagerMobile-latest.apk
+            - Datei: `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
+          files: dist/WiiManagerMobile-v1.0.${{ github.run_number }}.apk
           draft: false
           prerelease: false
           make_latest: true
@@ -251,13 +255,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/WiiManagerMobile-latest.apk
-          name: Release ${{ github.ref_name }}
+          files: dist/WiiManagerMobile-v1.0.${{ github.run_number }}.apk
+          name: Wii Manager Mobile ${{ github.ref_name }}
           body: |
             Release `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
             - ${{ steps.signing.outputs.signature_status }}
             - SHA-256-Fingerprint: `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-            - Datei: `WiiManagerMobile-latest.apk` (v1 + v2 signiert & verifiziert)
+            - Datei: `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
           draft: false
           prerelease: false
           make_latest: true

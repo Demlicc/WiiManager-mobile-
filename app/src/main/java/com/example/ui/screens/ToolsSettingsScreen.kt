@@ -615,7 +615,19 @@ fun ToolsSettingsScreen(
             }
 
             // 4. Section 3: App & Updates
-            SettingsSectionHeader(title = stringResource(R.string.tools_section_app_updates))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SettingsSectionHeader(title = stringResource(R.string.tools_section_app_updates))
+                MonoTagChip(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    containerColor = wii.cyanGlowSubtle,
+                    contentColor = wii.accentCyan,
+                    modifier = Modifier.testTag("tools_app_version_badge")
+                )
+            }
             SettingsGroupCard {
                 val formattedLastCheck = remember(lastUpdateCheckMs) {
                     if (lastUpdateCheckMs > 0L) {

@@ -263,4 +263,146 @@ class ExampleRobolectricTest {
         val empty = com.example.audio.ShuffledTrackPlaylist<String>(emptyList())
         org.junit.Assert.assertNull(empty.nextTrack())
     }
+
+    @Test
+    fun `dynamic update checker skips drafts and unsigned apks and compares v1_0_10 over v1_0_9 numerically`() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v1.0.12",
+                "draft": true,
+                "html_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/tag/v1.0.12",
+                "published_at": "2026-12-28T15:00:00Z",
+                "assets": [
+                  {
+                    "name": "WiiManagerMobile-v1.0.12.apk",
+                    "size": 12345678,
+                    "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.12/WiiManagerMobile-v1.0.12.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.11",
+                "draft": false,
+                "html_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/tag/v1.0.11",
+                "published_at": "2026-12-28T14:00:00Z",
+                "assets": [
+                  {
+                    "name": "app-release-unsigned.apk",
+                    "size": 9999999,
+                    "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.11/app-release-unsigned.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.9",
+                "draft": false,
+                "html_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/tag/v1.0.9",
+                "published_at": "2026-12-28T12:00:00Z",
+                "assets": [
+                  {
+                    "name": "WiiManagerMobile-v1.0.9.apk",
+                    "size": 11111111,
+                    "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.9/WiiManagerMobile-v1.0.9.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.10",
+                "draft": false,
+                "body": "Dynamic release notes",
+                "html_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/tag/v1.0.10",
+                "published_at": "2026-12-28T13:00:00Z",
+                "assets": [
+                  {
+                    "name": "WiiManagerMobile-v1.0.10-unsigned.apk",
+                    "size": 12000000,
+                    "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.10/WiiManagerMobile-v1.0.10-unsigned.apk"
+                  },
+                  {
+                    "name": "WiiManagerMobile-v1.0.10.apk",
+                    "size": 15728640,
+                    "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.10/WiiManagerMobile-v1.0.10.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val chosen = com.example.io.AppUpdateChecker.parseLatestReleaseFromListJson(
+            jsonText = listJson,
+            fallbackHtmlUrl = "https://github.com/Demlicc/WiiManager-mobile-/releases/latest",
+            currentVersionName = "1.0.9"
+        )
+        org.junit.Assert.assertNotNull(chosen)
+        assertEquals("v1.0.10", chosen!!.tagName)
+        assertEquals("WiiManagerMobile-v1.0.10.apk", chosen.apkFileName)
+        assertEquals(15728640L, chosen.apkSizeBytes)
+        assertEquals(
+            "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.10/WiiManagerMobile-v1.0.10.apk",
+            chosen.apkDownloadUrl
+        )
+        assertTrue(
+            com.example.io.AppUpdateChecker.isNewerRelease(
+                tagName = "v1.0.10",
+                assetTimestampMs = chosen.publishedAtEpochMs,
+                currentVersionName = "1.0.9",
+                currentBuildTimeMs = chosen.publishedAtEpochMs
+            )
+        )
+        org.junit.Assert.assertFalse(
+            com.example.io.AppUpdateChecker.isNewerRelease(
+                tagName = "v1.0.9",
+                assetTimestampMs = chosen.publishedAtEpochMs,
+                currentVersionName = "1.0.10",
+                currentBuildTimeMs = chosen.publishedAtEpochMs
+            )
+        )
+    }
+
+    @Test
+    fun `update cache cleanup removes installed and stale apks while keeping fresh newer apk`() {
+        kotlinx.coroutines.runBlocking {
+            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+            val cacheDir = com.example.io.AppUpdateInstaller.updatesCacheDir(context)
+            cacheDir.deleteRecursively()
+            cacheDir.mkdirs()
+
+            val nowMs = 1_800_000_000_000L
+            val installedApk = File(cacheDir, "WiiManagerMobile-v1.0.10.apk").apply {
+                writeBytes(ByteArray(2048))
+                setLastModified(nowMs - 60_000L)
+            }
+            val staleApk = File(cacheDir, "WiiManagerMobile-v1.0.99.apk").apply {
+                writeBytes(ByteArray(4096))
+                setLastModified(nowMs - (49L * 60L * 60L * 1000L))
+            }
+            val freshNewerApk = File(cacheDir, "WiiManagerMobile-v1.0.15.apk").apply {
+                writeBytes(ByteArray(1024))
+                setLastModified(nowMs - 60_000L)
+            }
+
+            com.example.io.AppUpdateInstaller.recordPendingInstall(
+                context = context,
+                apkFileName = installedApk.name,
+                expectedVersion = "v1.0.10",
+                expectedVersionCode = 210,
+                timestampMs = nowMs - 60_000L
+            )
+
+            val report = com.example.io.AppUpdateInstaller.cleanupCachedUpdateApks(
+                context = context,
+                currentVersionName = "1.0.10",
+                currentVersionCode = 210,
+                nowMs = nowMs
+            )
+
+            assertEquals(2, report.deletedFiles)
+            assertEquals(6144L, report.freedBytes)
+            org.junit.Assert.assertFalse(installedApk.exists())
+            org.junit.Assert.assertFalse(staleApk.exists())
+            assertTrue(freshNewerApk.exists())
+            cacheDir.deleteRecursively()
+        }
+    }
 }

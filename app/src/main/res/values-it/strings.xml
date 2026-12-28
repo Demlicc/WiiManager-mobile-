@@ -576,4 +576,16 @@
     <string name="app_selftest_running_status">Test in corso…</string>
     <string name="app_selftest_run_all">Avvia tutti i test</string>
     <string name="app_selftest_empty_hint">Facoltativamente seleziona un file di test e una cartella di destinazione via SAF, poi tocca «Avvia tutti i test». Ogni modulo viene eseguito realmente e salvato nella scheda Log.</string>
+    <string name="update_btn_download_install">Scarica e installa aggiornamento</string>
+    <string name="update_btn_install_now">Installa APK ora</string>
+    <string name="update_btn_cancel_download">Annulla download</string>
+    <string name="update_btn_grant_install_permission">Consenti installazione</string>
+    <string name="update_btn_open_release_page">Apri release GitHub</string>
+    <string name="update_dialog_file_label">File APK</string>
+    <string name="update_downloading_progress">Download in corso… %1$s / %2$s (%3$d%%)</string>
+    <string name="update_downloading_unknown_size">Download in corso… %1$s</string>
+    <string name="update_download_failed_fallback">Download in-app non riuscito (%1$s). Apertura della release GitHub nel browser…</string>
+    <string name="update_permission_needed_title">Permesso di installazione richiesto</string>
+    <string name="update_permission_needed_hint">Android richiede l’autorizzazione per installare APK da Wii Manager Mobile. Attivala nelle Impostazioni per completare l’aggiornamento.</string>
+    <string name="update_installer_launched">Programma di installazione avviato per %1$s.</string>
 </resources>

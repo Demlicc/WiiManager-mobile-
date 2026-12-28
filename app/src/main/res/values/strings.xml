@@ -576,4 +576,16 @@
     <string name="app_selftest_running_status">Running tests…</string>
     <string name="app_selftest_run_all">Run all tests</string>
     <string name="app_selftest_empty_hint">Optionally pick a test file and target folder via SAF, then tap “Run all tests”. Every check runs live without mocked results and logs directly into the Logs tab.</string>
+    <string name="update_btn_download_install">Download &amp; Install Update</string>
+    <string name="update_btn_install_now">Install APK now</string>
+    <string name="update_btn_cancel_download">Cancel download</string>
+    <string name="update_btn_grant_install_permission">Allow app installs</string>
+    <string name="update_btn_open_release_page">Open GitHub Release</string>
+    <string name="update_dialog_file_label">APK file</string>
+    <string name="update_downloading_progress">Downloading… %1$s / %2$s (%3$d%%)</string>
+    <string name="update_downloading_unknown_size">Downloading… %1$s</string>
+    <string name="update_download_failed_fallback">In-app download failed (%1$s). Opening GitHub Release in browser…</string>
+    <string name="update_permission_needed_title">Install permission required</string>
+    <string name="update_permission_needed_hint">Android requires permission to install APKs from Wii Manager Mobile. Enable it in Settings to finish installing.</string>
+    <string name="update_installer_launched">Installer opened for %1$s.</string>
 </resources>

@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.tinywii.k7m2px"
     minSdk = 24
     targetSdk = 36
-    versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 200
-    versionName = "1.0"
+    val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+    val versionBase = System.getenv("APP_VERSION_BASE")?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0"
+    versionCode = runNumber + 200
+    versionName = "$versionBase.$runNumber"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

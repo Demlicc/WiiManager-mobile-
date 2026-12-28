@@ -49,7 +49,6 @@ object AppUpdateChecker {
     const val USER_AGENT = "WiiManagerMobile"
     const val AUTO_CHECK_COOLDOWN_MS = 1L * 60L * 60L * 1000L // 1 hour
     const val ROLLING_BUILD_BUFFER_MS = 5L * 60L * 1000L // 5 minutes
-    private const val DEFAULT_APK_FILENAME = "WiiManagerMobile-latest.apk"
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -82,7 +81,19 @@ object AppUpdateChecker {
     }
 
     /**
-     * Extracts numeric SemVer parts (e.g. "v1.2.3" -> [1, 2, 3]). Returns null for rolling tags like "latest".
+     * Accepts only signed APK asset names (ending in .apk, excluding *-unsigned.apk).
+     */
+    fun isValidSignedApkAssetName(name: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        val trimmed = name.trim()
+        if (!trimmed.endsWith(".apk", ignoreCase = true)) return false
+        if (trimmed.endsWith("-unsigned.apk", ignoreCase = true)) return false
+        if (trimmed.contains("unsigned", ignoreCase = true)) return false
+        return true
+    }
+
+    /**
+     * Extracts numeric SemVer parts (e.g. "v1.0.10" -> [1, 0, 10]). Returns null for rolling tags like "latest".
      */
     fun parseSemVer(raw: String): List<Int>? {
         val clean = raw.trim()
@@ -154,7 +165,7 @@ object AppUpdateChecker {
         if (remoteSemVer != null && localSemVer != null) {
             val cmp = compareSemVer(remoteSemVer, localSemVer)
             if (cmp != 0) return cmp > 0
-            // Identical SemVer (e.g. v1.0 == 1.0): compare APK updated_at against BUILD_TIME_EPOCH_MS + 5 min buffer
+            // Identical SemVer: compare APK updated_at against BUILD_TIME_EPOCH_MS + 5 min buffer
             if (assetTimestampMs <= 0L || currentBuildTimeMs <= 0L) return false
             return assetTimestampMs > (currentBuildTimeMs + ROLLING_BUILD_BUFFER_MS)
         }
@@ -197,13 +208,27 @@ object AppUpdateChecker {
         val fallbackHtmlUrl = releasePageUrl(owner, repo)
 
         val latestFetch = fetchReleaseJson(latestUrl)
-        val info = when (latestFetch) {
+        var resolvedInfo: AppUpdateInfo? = null
+        var shouldTryListFallback = false
+
+        when (latestFetch) {
             is ReleaseFetchOutcome.Success -> {
-                parseLatestReleaseJson(
-                    jsonText = latestFetch.body,
-                    fallbackHtmlUrl = fallbackHtmlUrl,
-                    currentVersionName = currentVersionName
-                )
+                val latestObj = runCatching { JSONObject(latestFetch.body) }.getOrNull()
+                if (latestObj == null || latestObj.optBoolean("draft", false)) {
+                    shouldTryListFallback = true
+                } else {
+                    val parsed = parseReleaseObject(
+                        obj = latestObj,
+                        fallbackHtmlUrl = fallbackHtmlUrl,
+                        currentVersionName = currentVersionName
+                    )
+                    if (parsed.apkDownloadUrl.isNullOrBlank()) {
+                        // Latest release has no valid signed APK asset -> scan recent releases list
+                        shouldTryListFallback = true
+                    } else {
+                        resolvedInfo = parsed
+                    }
+                }
             }
             is ReleaseFetchOutcome.HttpError -> {
                 if (latestFetch.code != 404) {
@@ -220,35 +245,7 @@ object AppUpdateChecker {
                         queriedUrl = latestUrl
                     )
                 }
-                // Fallback: /releases/latest returned 404 (common for pre-releases or certain latest-tag setups)
-                when (val listFetch = fetchReleaseJson(listUrl)) {
-                    is ReleaseFetchOutcome.Success -> {
-                        parseLatestReleaseFromListJson(
-                            jsonText = listFetch.body,
-                            fallbackHtmlUrl = fallbackHtmlUrl,
-                            currentVersionName = currentVersionName
-                        ) ?: return@withContext AppUpdateCheckResult.UpToDate
-                    }
-                    is ReleaseFetchOutcome.HttpError -> {
-                        val detail = if (listFetch.isRateLimited) {
-                            "HTTP ${listFetch.code} (rate limit) • $listUrl"
-                        } else {
-                            "HTTP ${listFetch.code} (after /latest 404) • $listUrl"
-                        }
-                        return@withContext AppUpdateCheckResult.Error(
-                            message = detail,
-                            isRateLimited = listFetch.isRateLimited,
-                            httpCode = listFetch.code,
-                            queriedUrl = listUrl
-                        )
-                    }
-                    is ReleaseFetchOutcome.Failure -> {
-                        return@withContext AppUpdateCheckResult.Error(
-                            message = "${listFetch.reason} • $listUrl",
-                            queriedUrl = listUrl
-                        )
-                    }
-                }
+                shouldTryListFallback = true
             }
             is ReleaseFetchOutcome.Failure -> {
                 return@withContext AppUpdateCheckResult.Error(
@@ -256,6 +253,42 @@ object AppUpdateChecker {
                     queriedUrl = latestUrl
                 )
             }
+        }
+
+        if (shouldTryListFallback) {
+            when (val listFetch = fetchReleaseJson(listUrl)) {
+                is ReleaseFetchOutcome.Success -> {
+                    resolvedInfo = parseLatestReleaseFromListJson(
+                        jsonText = listFetch.body,
+                        fallbackHtmlUrl = fallbackHtmlUrl,
+                        currentVersionName = currentVersionName
+                    ) ?: return@withContext AppUpdateCheckResult.UpToDate
+                }
+                is ReleaseFetchOutcome.HttpError -> {
+                    val detail = if (listFetch.isRateLimited) {
+                        "HTTP ${listFetch.code} (rate limit) • $listUrl"
+                    } else {
+                        "HTTP ${listFetch.code} (fallback) • $listUrl"
+                    }
+                    return@withContext AppUpdateCheckResult.Error(
+                        message = detail,
+                        isRateLimited = listFetch.isRateLimited,
+                        httpCode = listFetch.code,
+                        queriedUrl = listUrl
+                    )
+                }
+                is ReleaseFetchOutcome.Failure -> {
+                    return@withContext AppUpdateCheckResult.Error(
+                        message = "${listFetch.reason} • $listUrl",
+                        queriedUrl = listUrl
+                    )
+                }
+            }
+        }
+
+        val info = resolvedInfo ?: return@withContext AppUpdateCheckResult.UpToDate
+        if (info.apkDownloadUrl.isNullOrBlank()) {
+            return@withContext AppUpdateCheckResult.UpToDate
         }
 
         val isNewer = isNewerRelease(
@@ -336,11 +369,21 @@ object AppUpdateChecker {
                 currentVersionName = currentVersionName
             )
             if (info.apkDownloadUrl.isNullOrBlank()) continue
-            if (newestWithApk == null || info.publishedAtEpochMs > newestWithApk.publishedAtEpochMs) {
+            if (newestWithApk == null || isCandidateNewer(info, newestWithApk)) {
                 newestWithApk = info
             }
         }
         return newestWithApk
+    }
+
+    private fun isCandidateNewer(candidate: AppUpdateInfo, existing: AppUpdateInfo): Boolean {
+        val candSemVer = parseSemVer(candidate.tagName)
+        val existSemVer = parseSemVer(existing.tagName)
+        if (candSemVer != null && existSemVer != null) {
+            val cmp = compareSemVer(candSemVer, existSemVer)
+            if (cmp != 0) return cmp > 0
+        }
+        return candidate.publishedAtEpochMs > existing.publishedAtEpochMs
     }
 
     private fun parseReleaseObject(
@@ -361,11 +404,10 @@ object AppUpdateChecker {
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = optClean(asset, "name")
-            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            if (!isValidSignedApkAssetName(name)) continue
             val url = optClean(asset, "browser_download_url")
             if (!isSafeHttpsUrl(url)) continue
-            val isPreferred = name.equals(DEFAULT_APK_FILENAME, ignoreCase = true)
-            if (chosenApk == null || isPreferred) {
+            if (chosenApk == null) {
                 chosenApk = asset
                 chosenName = name
             }
@@ -388,7 +430,7 @@ object AppUpdateChecker {
             releaseNotes = releaseNotes,
             htmlUrl = htmlUrl,
             apkDownloadUrl = apkUrl,
-            apkFileName = chosenName.ifBlank { DEFAULT_APK_FILENAME },
+            apkFileName = chosenName,
             apkSizeBytes = apkSize,
             publishedAtIso = assetUpdatedIso,
             publishedAtEpochMs = assetUpdatedMs,

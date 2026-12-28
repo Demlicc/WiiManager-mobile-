@@ -235,6 +235,23 @@ fun TinyWiiApp(
         }
     }
 
+    // Android 8+ Unknown-App-Sources Settings Launcher for in-app APK updates
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onReturnedFromInstallPermissionSettings()
+    }
+
+    LaunchedEffect(appUpdateState.needsInstallPermission) {
+        if (appUpdateState.needsInstallPermission) {
+            runCatching {
+                installPermissionLauncher.launch(
+                    com.example.io.AppUpdateInstaller.createManageUnknownAppSourcesIntent(context)
+                )
+            }
+        }
+    }
+
     // SAF Directory Launchers (immediately persist read+write URI grant in callback)
     val mountFolderLauncher = rememberLauncherForActivityResult(
         contract = OpenWritableDocumentTree()
@@ -774,6 +791,16 @@ fun TinyWiiApp(
     appUpdateState.availableUpdate?.let { updateInfo ->
         com.example.ui.dialogs.AppUpdateDialog(
             updateInfo = updateInfo,
+            updateState = appUpdateState,
+            onDownloadAndInstall = { viewModel.downloadAndInstallUpdate() },
+            onCancelDownload = { viewModel.cancelUpdateDownload() },
+            onOpenInstallSettings = {
+                runCatching {
+                    installPermissionLauncher.launch(
+                        com.example.io.AppUpdateInstaller.createManageUnknownAppSourcesIntent(context)
+                    )
+                }
+            },
             onOpenInBrowser = { viewModel.openUpdateInBrowser() },
             onLater = { viewModel.dismissUpdateDialogLater() },
             onSkip = { viewModel.skipAvailableUpdate() }

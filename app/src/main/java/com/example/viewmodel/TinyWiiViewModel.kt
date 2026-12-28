@@ -138,6 +138,12 @@ data class HomebrewUiState(
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
     val availableUpdate: com.example.io.AppUpdateInfo? = null,
+    val isDownloading: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String? = null,
+    val needsInstallPermission: Boolean = false,
+    val downloadError: String? = null,
     val statusMessage: String? = null,
     val statusIsError: Boolean = false,
     val lastCheckedAtMs: Long = 0L
@@ -215,6 +221,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     private var scanJob: Job? = null
     private var coverBatchJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private val coverSemaphore = Semaphore(3)
 
     init {
@@ -229,8 +236,16 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             }
         )
         viewModelScope.launch {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val updateCleanup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.example.tools.EmulatorRomSupport.cleanupStreamTempDir(context)
+                com.example.io.AppUpdateInstaller.cleanupCachedUpdateApks(context)
+            }
+            if (updateCleanup.deletedFiles > 0) {
+                jobQueueManager.log(
+                    LogSeverity.INFO,
+                    "UPDATE",
+                    "Cleaned up ${updateCleanup.deletedFiles} cached update APK file(s) (${com.example.io.BinaryUtils.formatByteSize(updateCleanup.freedBytes)} freed)."
+                )
             }
             val initialSettings = settingsRepo.settingsFlow.first()
             if (!initialSettings.hasSeenOnboarding) {
@@ -2300,13 +2315,25 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissUpdateDialogLater() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         _appUpdateState.update {
-            it.copy(availableUpdate = null)
+            it.copy(
+                availableUpdate = null,
+                isDownloading = false,
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                downloadedApkPath = null,
+                needsInstallPermission = false,
+                downloadError = null
+            )
         }
     }
 
     fun skipAvailableUpdate() {
         val info = _appUpdateState.value.availableUpdate ?: return
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         viewModelScope.launch {
             settingsRepo.setSkippedUpdateKey(info.updateKey)
             val notice = context.getString(
@@ -2324,12 +2351,177 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun downloadAndInstallUpdate() {
+        val state = _appUpdateState.value
+        val info = state.availableUpdate ?: return
+        if (state.isDownloading) return
+
+        // If already downloaded in this session, go straight to permission check & installer
+        val existingPath = state.downloadedApkPath
+        if (!existingPath.isNullOrBlank()) {
+            val existingFile = java.io.File(existingPath)
+            if (existingFile.exists() && existingFile.isFile && existingFile.length() > 0L) {
+                tryLaunchDownloadedUpdateInstaller(existingFile, info)
+                return
+            }
+        }
+
+        if (info.apkDownloadUrl.isNullOrBlank() || info.apkFileName.isBlank()) {
+            openUpdateInBrowser()
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _appUpdateState.update {
+                it.copy(
+                    isDownloading = true,
+                    downloadedBytes = 0L,
+                    totalBytes = info.apkSizeBytes,
+                    downloadedApkPath = null,
+                    needsInstallPermission = false,
+                    downloadError = null
+                )
+            }
+            jobQueueManager.log(
+                LogSeverity.INFO,
+                "UPDATE",
+                "Downloading ${info.apkFileName} (${info.displayVersion}) into cacheDir/wmm_updates/…"
+            )
+
+            val result = com.example.io.AppUpdateInstaller.downloadUpdateApk(
+                context = context,
+                updateInfo = info,
+                onProgress = { bytesRead, totalBytes ->
+                    _appUpdateState.update {
+                        it.copy(
+                            downloadedBytes = bytesRead,
+                            totalBytes = if (totalBytes > 0L) totalBytes else it.totalBytes
+                        )
+                    }
+                }
+            )
+
+            result.fold(
+                onSuccess = { apkFile ->
+                    _appUpdateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            downloadedBytes = apkFile.length(),
+                            totalBytes = apkFile.length().coerceAtLeast(it.totalBytes),
+                            downloadedApkPath = apkFile.absolutePath,
+                            downloadError = null
+                        )
+                    }
+                    jobQueueManager.log(
+                        LogSeverity.INFO,
+                        "UPDATE",
+                        "Downloaded ${apkFile.name} (${com.example.io.BinaryUtils.formatByteSize(apkFile.length())})."
+                    )
+                    tryLaunchDownloadedUpdateInstaller(apkFile, info)
+                },
+                onFailure = { error ->
+                    val reason = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                    val fallbackMsg = context.getString(
+                        com.example.R.string.update_download_failed_fallback,
+                        reason
+                    )
+                    _appUpdateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            downloadError = fallbackMsg
+                        )
+                    }
+                    jobQueueManager.log(
+                        LogSeverity.WARNING,
+                        "UPDATE",
+                        "In-app APK download failed ($reason) — falling back to GitHub release page (${info.htmlUrl})."
+                    )
+                    _snackbarMessage.value = fallbackMsg
+                    com.example.io.AppUpdateChecker.openUrlInBrowser(context, info.htmlUrl)
+                }
+            )
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _appUpdateState.update {
+            it.copy(
+                isDownloading = false,
+                downloadedBytes = 0L,
+                totalBytes = 0L
+            )
+        }
+    }
+
+    fun onReturnedFromInstallPermissionSettings() {
+        val state = _appUpdateState.value
+        val info = state.availableUpdate ?: return
+        val path = state.downloadedApkPath ?: return
+        val file = java.io.File(path)
+        if (!file.exists() || !file.isFile) return
+
+        if (com.example.io.AppUpdateInstaller.canRequestPackageInstalls(context)) {
+            _appUpdateState.update { it.copy(needsInstallPermission = false) }
+            tryLaunchDownloadedUpdateInstaller(file, info)
+        } else {
+            _appUpdateState.update { it.copy(needsInstallPermission = true) }
+        }
+    }
+
+    private fun tryLaunchDownloadedUpdateInstaller(
+        apkFile: java.io.File,
+        info: com.example.io.AppUpdateInfo
+    ) {
+        if (!com.example.io.AppUpdateInstaller.canRequestPackageInstalls(context)) {
+            _appUpdateState.update { it.copy(needsInstallPermission = true) }
+            jobQueueManager.log(
+                LogSeverity.INFO,
+                "UPDATE",
+                "Unknown-app-sources install permission required before installing ${apkFile.name}."
+            )
+            return
+        }
+
+        val launched = com.example.io.AppUpdateInstaller.launchApkInstaller(
+            context = context,
+            apkFile = apkFile,
+            updateInfo = info
+        )
+        if (launched) {
+            val launchedMsg = context.getString(
+                com.example.R.string.update_installer_launched,
+                apkFile.name
+            )
+            _appUpdateState.update {
+                it.copy(
+                    needsInstallPermission = false,
+                    downloadError = null,
+                    statusMessage = launchedMsg,
+                    statusIsError = false
+                )
+            }
+            jobQueueManager.log(
+                LogSeverity.INFO,
+                "UPDATE",
+                "Launched FileProvider package installer for ${apkFile.name} (${info.displayVersion})."
+            )
+        } else {
+            val fallbackMsg = context.getString(
+                com.example.R.string.update_download_failed_fallback,
+                "Installer unavailable"
+            )
+            _appUpdateState.update { it.copy(downloadError = fallbackMsg) }
+            _snackbarMessage.value = fallbackMsg
+            com.example.io.AppUpdateChecker.openUrlInBrowser(context, info.htmlUrl)
+        }
+    }
+
     fun openUpdateInBrowser() {
         val info = _appUpdateState.value.availableUpdate ?: return
-        val targetUrl = info.apkDownloadUrl
-            ?.takeIf { com.example.io.AppUpdateChecker.isSafeHttpsUrl(it) }
-            ?: info.htmlUrl
-        com.example.io.AppUpdateChecker.openUrlInBrowser(context, targetUrl)
+        com.example.io.AppUpdateChecker.openUrlInBrowser(context, info.htmlUrl)
     }
 
     private fun applyVerificationToBackup(backupId: String, report: DiscVerificationReport) {
