@@ -284,7 +284,19 @@ fun TinyWiiApp(
 
     val activeJobsCount = jobs.count { !it.status.isTerminal }
     val wii = WiiTheme.colors
-    val navItems = AppTab.entries.map { tab ->
+    val visibleTabs = remember(uiState.settings.homebrewFeatureEnabled) {
+        if (uiState.settings.homebrewFeatureEnabled) {
+            AppTab.entries
+        } else {
+            AppTab.entries.filter { it != AppTab.HOMEBREW }
+        }
+    }
+    LaunchedEffect(uiState.settings.homebrewFeatureEnabled, currentTab) {
+        if (!uiState.settings.homebrewFeatureEnabled && currentTab == AppTab.HOMEBREW) {
+            currentTab = AppTab.LIBRARY
+        }
+    }
+    val navItems = visibleTabs.map { tab ->
         WiiNavBarItem(
             id = tab.name,
             label = tabLabel(tab),
@@ -455,7 +467,7 @@ fun TinyWiiApp(
                     NavigationRail(
                         containerColor = wii.navBarContainer
                     ) {
-                        AppTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -655,6 +667,12 @@ fun TinyWiiApp(
                                     uiState.settings.wiiIpAddress,
                                     uiState.settings.wiiPort.toString()
                                 )
+                            },
+                            onUpdateHomebrewFeatureEnabled = { enabled ->
+                                viewModel.updateHomebrewFeatureEnabled(enabled)
+                            },
+                            onLogSelfTestSummary = { p, w, f, detail ->
+                                viewModel.logSelfTestSummary(p, w, f, detail)
                             }
                         )
                     }

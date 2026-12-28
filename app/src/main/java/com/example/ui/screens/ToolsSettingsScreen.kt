@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -60,6 +61,7 @@ import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
+import com.example.ui.dialogs.DeveloperSelfTestDialog
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.screens.tools.AboutCreditsDialog
 import com.example.ui.screens.tools.CheatManagerPickerDialog
@@ -135,6 +137,8 @@ fun ToolsSettingsScreen(
     wiiloadTestState: WiiloadTestState = WiiloadTestState.Idle,
     onOpenWiiConnectionDialog: () -> Unit = {},
     onTestWiiConnection: () -> Unit = {},
+    onUpdateHomebrewFeatureEnabled: (Boolean) -> Unit = {},
+    onLogSelfTestSummary: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
@@ -148,6 +152,7 @@ fun ToolsSettingsScreen(
     var showCheatsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showSelfTestDialog by remember { mutableStateOf(false) }
 
     val wiiHasIp = settings.wiiIpAddress.isNotBlank()
     val wiiStatusDot = when {
@@ -199,73 +204,103 @@ fun ToolsSettingsScreen(
 
             // 1. Compact 2-Column Quick Access Grid
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SettingsQuickTile(
-                        icon = Icons.Filled.Cast,
-                        title = stringResource(R.string.tools_quick_wiiload_title),
-                        subtitle = if (wiiHasIp) {
-                            "${settings.wiiIpAddress}:${settings.wiiPort}"
-                        } else {
-                            stringResource(R.string.tools_quick_wiiload_unconfigured)
-                        },
-                        accentColor = if (wiiHasIp && wiiloadTestState is WiiloadTestState.Success) {
-                            StatusSuccess
-                        } else {
-                            wii.accentCyan
-                        },
-                        statusDotColor = wiiStatusDot,
-                        onClick = { showWiiloadDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tools_wiiload_section")
-                    )
+                val canCheckPaths = backups.isNotEmpty() || !settings.targetDriveUri.isNullOrBlank()
+                if (settings.homebrewFeatureEnabled) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.Filled.Cast,
+                            title = stringResource(R.string.tools_quick_wiiload_title),
+                            subtitle = if (wiiHasIp) {
+                                "${settings.wiiIpAddress}:${settings.wiiPort}"
+                            } else {
+                                stringResource(R.string.tools_quick_wiiload_unconfigured)
+                            },
+                            accentColor = if (wiiHasIp && wiiloadTestState is WiiloadTestState.Success) {
+                                StatusSuccess
+                            } else {
+                                wii.accentCyan
+                            },
+                            statusDotColor = wiiStatusDot,
+                            onClick = { showWiiloadDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tools_wiiload_section")
+                        )
 
-                    val canCheckPaths = backups.isNotEmpty() || !settings.targetDriveUri.isNullOrBlank()
-                    SettingsQuickTile(
-                        icon = Icons.AutoMirrored.Filled.FactCheck,
-                        title = stringResource(R.string.tools_quick_path_checker_title),
-                        subtitle = stringResource(R.string.tools_quick_path_checker_subtitle),
-                        accentColor = wii.accentCyan,
-                        enabled = canCheckPaths,
-                        onClick = onCheckMq1Paths,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("check_mq1_paths_button")
-                    )
-                }
+                        SettingsQuickTile(
+                            icon = Icons.AutoMirrored.Filled.FactCheck,
+                            title = stringResource(R.string.tools_quick_path_checker_title),
+                            subtitle = stringResource(R.string.tools_quick_path_checker_subtitle),
+                            accentColor = wii.accentCyan,
+                            enabled = canCheckPaths,
+                            onClick = onCheckMq1Paths,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("check_mq1_paths_button")
+                        )
+                    }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SettingsQuickTile(
-                        icon = Icons.Filled.Public,
-                        title = stringResource(R.string.tools_quick_repos_title),
-                        subtitle = stringResource(
-                            R.string.tools_quick_repos_subtitle,
-                            settings.customHomebrewRepos.size
-                        ),
-                        accentColor = StatusWarning,
-                        statusDotColor = if (settings.customHomebrewRepos.any { it.enabled }) StatusSuccess else null,
-                        onClick = { showManageCustomReposDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_manage_custom_repos_button")
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.Filled.Public,
+                            title = stringResource(R.string.tools_quick_repos_title),
+                            subtitle = stringResource(
+                                R.string.tools_quick_repos_subtitle,
+                                settings.customHomebrewRepos.size
+                            ),
+                            accentColor = StatusWarning,
+                            statusDotColor = if (settings.customHomebrewRepos.any { it.enabled }) StatusSuccess else null,
+                            onClick = { showManageCustomReposDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_manage_custom_repos_button")
+                        )
 
-                    SettingsQuickTile(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        title = stringResource(R.string.tools_quick_guide_title),
-                        subtitle = stringResource(R.string.tools_quick_guide_subtitle),
-                        accentColor = wii.homebrewBadgeAccent,
-                        onClick = onOpenOnboardingGuide,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("reopen_onboarding_guide_button")
-                    )
+                        SettingsQuickTile(
+                            icon = Icons.AutoMirrored.Filled.HelpOutline,
+                            title = stringResource(R.string.tools_quick_guide_title),
+                            subtitle = stringResource(R.string.tools_quick_guide_subtitle),
+                            accentColor = wii.homebrewBadgeAccent,
+                            onClick = onOpenOnboardingGuide,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reopen_onboarding_guide_button")
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.AutoMirrored.Filled.FactCheck,
+                            title = stringResource(R.string.tools_quick_path_checker_title),
+                            subtitle = stringResource(R.string.tools_quick_path_checker_subtitle),
+                            accentColor = wii.accentCyan,
+                            enabled = canCheckPaths,
+                            onClick = onCheckMq1Paths,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("check_mq1_paths_button")
+                        )
+
+                        SettingsQuickTile(
+                            icon = Icons.AutoMirrored.Filled.HelpOutline,
+                            title = stringResource(R.string.tools_quick_guide_title),
+                            subtitle = stringResource(R.string.tools_quick_guide_subtitle),
+                            accentColor = wii.homebrewBadgeAccent,
+                            onClick = onOpenOnboardingGuide,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reopen_onboarding_guide_button")
+                        )
+                    }
                 }
             }
 
@@ -546,6 +581,19 @@ fun ToolsSettingsScreen(
             SettingsSectionHeader(title = stringResource(R.string.tools_section_developer_test))
             SettingsGroupCard(subtle = true) {
                 SettingsRow(
+                    icon = Icons.Filled.Science,
+                    title = stringResource(R.string.selftest_row_title),
+                    subtitle = stringResource(R.string.selftest_row_subtitle),
+                    iconTint = wii.accentCyan,
+                    iconContainerColor = wii.cyanGlowSubtle,
+                    onClick = { showSelfTestDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("open_selftest_button")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
                     icon = Icons.Filled.BugReport,
                     title = stringResource(R.string.settings_demo_library_title),
                     subtitle = if (settings.demoLibraryEnabled) {
@@ -627,6 +675,7 @@ fun ToolsSettingsScreen(
             onUpsertCustomEmulator = onUpsertCustomEmulator,
             onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
             onDeleteCustomEmulator = onDeleteCustomEmulator,
+            onUpdateHomebrewFeatureEnabled = onUpdateHomebrewFeatureEnabled,
             onDismiss = { showEmulatorsDialog = false }
         )
     }
@@ -666,6 +715,14 @@ fun ToolsSettingsScreen(
     if (showAboutDialog) {
         AboutCreditsDialog(
             onDismiss = { showAboutDialog = false }
+        )
+    }
+
+    if (showSelfTestDialog) {
+        DeveloperSelfTestDialog(
+            settings = settings,
+            onLogSummary = onLogSelfTestSummary,
+            onDismiss = { showSelfTestDialog = false }
         )
     }
 }

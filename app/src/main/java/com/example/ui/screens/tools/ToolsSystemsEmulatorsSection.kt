@@ -47,9 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.AppSettings
 import com.example.model.ConsoleSystem
 import com.example.model.CustomEmulatorConfig
@@ -68,11 +70,51 @@ fun ToolsSystemsEmulatorsSection(
     onUpdateEmulatorOverride: (ConsoleSystem, targetPath: String, autoExtractZip: Boolean) -> Unit,
     onUpsertCustomEmulator: (CustomEmulatorConfig) -> Unit,
     onToggleCustomEmulatorEnabled: (String, Boolean) -> Unit,
-    onDeleteCustomEmulator: (String) -> Unit
+    onDeleteCustomEmulator: (String) -> Unit,
+    onUpdateHomebrewFeatureEnabled: (Boolean) -> Unit = {}
 ) {
     var expandedSystemName by remember { mutableStateOf<String?>(null) }
     var editingCustomEmulator by remember { mutableStateOf<CustomEmulatorConfig?>(null) }
     var showAddCustomDialog by remember { mutableStateOf(false) }
+    var disableHomebrewStep by remember { mutableStateOf(0) } // 0 = closed, 1 = confirm1, 2 = confirm2
+
+    // Dedicated Homebrew-Funktion card (always ON by default, double confirm to turn OFF)
+    ToolsSectionCard(title = stringResource(R.string.homebrew_feature_card_title)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (settings.homebrewFeatureEnabled) {
+                        stringResource(R.string.homebrew_feature_status_on)
+                    } else {
+                        stringResource(R.string.homebrew_feature_status_off)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.homebrew_feature_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = settings.homebrewFeatureEnabled,
+                onCheckedChange = { enable ->
+                    if (enable) {
+                        onUpdateHomebrewFeatureEnabled(true)
+                    } else {
+                        disableHomebrewStep = 1
+                    }
+                },
+                modifier = Modifier.testTag("homebrew_feature_toggle")
+            )
+        }
+    }
 
     // 1. Built-in Systems & Emulators
     ToolsSectionCard(title = "Systeme & Emulatoren") {
@@ -381,6 +423,57 @@ fun ToolsSystemsEmulatorsSection(
             onConfirm = { updated ->
                 onUpsertCustomEmulator(updated)
                 editingCustomEmulator = null
+            }
+        )
+    }
+
+    if (disableHomebrewStep == 1) {
+        AlertDialog(
+            onDismissRequest = { disableHomebrewStep = 0 },
+            title = { Text(stringResource(R.string.homebrew_disable_step1_title), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.homebrew_disable_step1_message)) },
+            confirmButton = {
+                Button(
+                    onClick = { disableHomebrewStep = 2 },
+                    modifier = Modifier.testTag("homebrew_disable_step1_continue")
+                ) {
+                    Text(stringResource(R.string.action_next))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { disableHomebrewStep = 0 },
+                    modifier = Modifier.testTag("homebrew_disable_step1_cancel")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (disableHomebrewStep == 2) {
+        AlertDialog(
+            onDismissRequest = { disableHomebrewStep = 0 },
+            title = { Text(stringResource(R.string.homebrew_disable_step2_title), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.homebrew_disable_step2_message)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        disableHomebrewStep = 0
+                        onUpdateHomebrewFeatureEnabled(false)
+                    },
+                    modifier = Modifier.testTag("homebrew_disable_step2_confirm")
+                ) {
+                    Text(stringResource(R.string.homebrew_disable_step2_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { disableHomebrewStep = 0 },
+                    modifier = Modifier.testTag("homebrew_disable_step2_cancel")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }

@@ -3682,6 +3682,47 @@ class BinaryDiscEngineTest {
         assertTrue(cue.contains("TRACK 01 MODE2/2352"))
         assertTrue(cue.contains("INDEX 01 00:00:00"))
     }
+
+    @Test
+    fun homebrewAlwaysOnByDefault_andLocalSelfTestsPass() {
+        // 1. HOMEBREW is decoupled from normal console selection
+        assertFalse(ConsoleSystem.HOMEBREW in ConsoleSystem.BUILT_IN_SELECTABLE)
+        val onlyWiiSettings = com.example.model.AppSettings(
+            enabledSystems = setOf(ConsoleSystem.WII.name)
+        )
+        assertTrue(onlyWiiSettings.homebrewFeatureEnabled)
+        assertTrue(onlyWiiSettings.isSystemEnabled(ConsoleSystem.HOMEBREW))
+        assertFalse(onlyWiiSettings.isSystemEnabled(ConsoleSystem.SNES))
+
+        val disabledHomebrew = onlyWiiSettings.copy(homebrewFeatureEnabled = false)
+        assertFalse(disabledHomebrew.isSystemEnabled(ConsoleSystem.HOMEBREW))
+
+        // 2. Real local checks in DeveloperSelfTestRunner pass end-to-end
+        val tempDir = java.nio.file.Files.createTempDirectory("wmm_selftest_unit").toFile()
+        try {
+            val localResults = listOf(
+                com.example.tools.DeveloperSelfTestRunner.testWiiAndGcMagicDetection(),
+                com.example.tools.DeveloperSelfTestRunner.testLfgPrngDeterminism(),
+                com.example.tools.DeveloperSelfTestRunner.testH0H1H2ClusterHashing(),
+                com.example.tools.DeveloperSelfTestRunner.testWbfsHeaderAndFat32Split(),
+                com.example.tools.DeveloperSelfTestRunner.testN64ByteSwapInCacheDir(tempDir),
+                com.example.tools.DeveloperSelfTestRunner.testPs1AutoCueInCacheDir(tempDir),
+                com.example.tools.DeveloperSelfTestRunner.testWiiloadPacketRoundTrip(),
+                com.example.tools.DeveloperSelfTestRunner.testCacheDirIoThroughput(tempDir)
+            )
+            localResults.forEach { result ->
+                assertEquals(
+                    "Self-test failed: ${result.title} -> ${result.detail}",
+                    com.example.tools.SelfTestStatus.PASS,
+                    result.status
+                )
+            }
+            val report = com.example.tools.DeveloperSelfTestRunner.buildReportText(localResults)
+            assertTrue(report.contains("8 PASS"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
 
 

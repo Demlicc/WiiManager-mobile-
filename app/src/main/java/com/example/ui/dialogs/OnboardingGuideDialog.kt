@@ -10,9 +10,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -212,20 +216,23 @@ fun OnboardingGuideDialog(
                 border = BorderStroke(1.dp, WiiCyanDark.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
                     .widthIn(max = 540.dp)
+                    .fillMaxHeight(0.88f)
                     .testTag("onboarding_guide_dialog")
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .background(BackdropDeepNavy)
                 ) {
-                    // Header + Step Pills + Scrollable Step Card + Bottom Actions
+                    // Strict 3-zone layout: fixed header + scrollable middle + fixed footer
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .padding(18.dp)
                     ) {
                         // Top Header
@@ -305,11 +312,11 @@ fun OnboardingGuideDialog(
                             }
                         }
 
-                        // Scrollable step content card (fits cleanly on small phones without clipping text)
+                        // Zone 2: Scrollable middle content (weight 1f keeps Zone 3 footer pinned)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false)
+                                .weight(1f)
                                 .verticalScroll(scrollState)
                                 .testTag("onboarding_step_scroll_container")
                         ) {

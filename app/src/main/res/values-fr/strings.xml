@@ -463,4 +463,23 @@
     <string name="convert_matrix_nes">.zip/.nes → /fceugx/roms/</string>
     <string name="convert_matrix_gba">.zip/.gba/.gbc/.gb → /vbagx/roms/</string>
     <string name="convert_matrix_sega">.zip/.md/.gen/.smd/.sms/.gg → /genplus/roms/</string>
+    <string name="homebrew_feature_card_title">Fonction Homebrew</string>
+    <string name="homebrew_feature_status_on">Homebrew activé (toujours ON par défaut)</string>
+    <string name="homebrew_feature_status_off">Homebrew désactivé</string>
+    <string name="homebrew_feature_card_desc">Contrôle le navigateur Homebrew, Wiiload et les dépôts personnalisés. Les profils de consoles ne désactivent jamais Homebrew.</string>
+    <string name="homebrew_disable_step1_title">Désactiver Homebrew ?</string>
+    <string name="homebrew_disable_step1_message">Voulez-vous vraiment désactiver Homebrew ? Le navigateur Homebrew et Wiiload seront masqués.</string>
+    <string name="homebrew_disable_step2_title">Confirmation finale</string>
+    <string name="homebrew_disable_step2_message">Êtes-vous absolument sûr ? Vous pourrez réactiver Homebrew à tout moment ici dans les paramètres.</string>
+    <string name="homebrew_disable_step2_confirm">Oui, désactiver définitivement</string>
+    <string name="selftest_row_title">Autotest système complet (Live)</string>
+    <string name="selftest_row_subtitle">Tests réels du moteur Wii, convertisseur, API, Wiiload et stockage/SAF</string>
+    <string name="selftest_dialog_title">Autotest système (Live)</string>
+    <string name="selftest_dialog_subtitle">Vérifications réelles sur appareil et réseau</string>
+    <string name="selftest_summary_format">%1$d Réussis • %2$d Avertissements • %3$d Erreurs</string>
+    <string name="selftest_empty_hint">Appuyez sur « Lancer tous les tests » pour vérifier Wii/GC Magic, LFG PRNG, H0–H2, en-têtes WBFS, N64/PS1/ZIP, API en direct, Wiiload v0.5 et débit SAF. Les fichiers temporaires sont supprimés automatiquement.</string>
+    <string name="selftest_run_all">Lancer tous les tests</string>
+    <string name="selftest_running_label">Test en cours…</string>
+    <string name="selftest_copy_report">Copier le rapport</string>
+    <string name="selftest_report_copied">Copié</string>
 </resources>

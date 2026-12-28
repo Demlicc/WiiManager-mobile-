@@ -463,4 +463,23 @@
     <string name="convert_matrix_nes">.zip/.nes → /fceugx/roms/</string>
     <string name="convert_matrix_gba">.zip/.gba/.gbc/.gb → /vbagx/roms/</string>
     <string name="convert_matrix_sega">.zip/.md/.gen/.smd/.sms/.gg → /genplus/roms/</string>
+    <string name="homebrew_feature_card_title">Funzione Homebrew</string>
+    <string name="homebrew_feature_status_on">Homebrew attivo (sempre ON per impostazione predefinita)</string>
+    <string name="homebrew_feature_status_off">Homebrew disattivato</string>
+    <string name="homebrew_feature_card_desc">Controlla il browser Homebrew, Wiiload e i repository personalizzati. I preset console non disattivano mai Homebrew.</string>
+    <string name="homebrew_disable_step1_title">Disattivare Homebrew?</string>
+    <string name="homebrew_disable_step1_message">Disattivare davvero la funzione Homebrew? Il browser Homebrew e Wiiload verranno nascosti.</string>
+    <string name="homebrew_disable_step2_title">Conferma finale</string>
+    <string name="homebrew_disable_step2_message">Sei assolutamente sicuro? Puoi riattivare Homebrew in qualsiasi momento qui nelle impostazioni.</string>
+    <string name="homebrew_disable_step2_confirm">Sì, disattiva definitivamente</string>
+    <string name="selftest_row_title">Autotest completo di sistema (Live)</string>
+    <string name="selftest_row_subtitle">Test reali per motore Wii, convertitore, API, Wiiload e memoria/SAF</string>
+    <string name="selftest_dialog_title">Autotest di sistema (Live)</string>
+    <string name="selftest_dialog_subtitle">Verifiche reali su dispositivo e rete</string>
+    <string name="selftest_summary_format">%1$d Superati • %2$d Avvisi • %3$d Errori</string>
+    <string name="selftest_empty_hint">Tocca «Avvia tutti i test» per verificare Wii/GC Magic, LFG PRNG, H0–H2, header WBFS, N64/PS1/ZIP, API live, Wiiload v0.5 e velocità SAF. I file temporanei vengono eliminati automaticamente.</string>
+    <string name="selftest_run_all">Avvia tutti i test</string>
+    <string name="selftest_running_label">Test in corso…</string>
+    <string name="selftest_copy_report">Copia report</string>
+    <string name="selftest_report_copied">Copiato</string>
 </resources>

@@ -463,4 +463,23 @@
     <string name="convert_matrix_nes">.zip/.nes → /fceugx/roms/</string>
     <string name="convert_matrix_gba">.zip/.gba/.gbc/.gb → /vbagx/roms/</string>
     <string name="convert_matrix_sega">.zip/.md/.gen/.smd/.sms/.gg → /genplus/roms/</string>
+    <string name="homebrew_feature_card_title">Función Homebrew</string>
+    <string name="homebrew_feature_status_on">Homebrew activado (siempre ON por defecto)</string>
+    <string name="homebrew_feature_status_off">Homebrew desactivado</string>
+    <string name="homebrew_feature_card_desc">Controla el navegador Homebrew, Wiiload y los repos personalizados. Los presets de consola nunca desactivan Homebrew.</string>
+    <string name="homebrew_disable_step1_title">¿Desactivar Homebrew?</string>
+    <string name="homebrew_disable_step1_message">¿Seguro que deseas desactivar Homebrew? El navegador Homebrew y Wiiload se ocultarán.</string>
+    <string name="homebrew_disable_step2_title">Confirmación final</string>
+    <string name="homebrew_disable_step2_message">¿Estás completamente seguro? Puedes volver a activar Homebrew en cualquier momento aquí en Ajustes.</string>
+    <string name="homebrew_disable_step2_confirm">Sí, desactivar definitivamente</string>
+    <string name="selftest_row_title">Autoprueba completa del sistema (Live)</string>
+    <string name="selftest_row_subtitle">Pruebas reales de motor Wii, conversor, APIs, Wiiload y almacenamiento/SAF</string>
+    <string name="selftest_dialog_title">Autoprueba del sistema (Live)</string>
+    <string name="selftest_dialog_subtitle">Comprobaciones reales en dispositivo y red</string>
+    <string name="selftest_summary_format">%1$d Correctos • %2$d Avisos • %3$d Errores</string>
+    <string name="selftest_empty_hint">Pulsa «Iniciar todas las pruebas» para comprobar Wii/GC Magic, LFG PRNG, H0–H2, cabeceras WBFS, N64/PS1/ZIP, APIs en vivo, Wiiload v0.5 y velocidad SAF. Los archivos temporales se borran automáticamente.</string>
+    <string name="selftest_run_all">Iniciar todas las pruebas</string>
+    <string name="selftest_running_label">Probando…</string>
+    <string name="selftest_copy_report">Copiar informe</string>
+    <string name="selftest_report_copied">Copiado</string>
 </resources>

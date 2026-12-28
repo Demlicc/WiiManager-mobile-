@@ -115,8 +115,7 @@ enum class ConsoleSystem(val label: String) {
             NEOGEOPOCKET,
             COLECO,
             C64,
-            WAD,
-            HOMEBREW
+            WAD
         )
     }
 }

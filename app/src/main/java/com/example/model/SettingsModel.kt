@@ -120,7 +120,8 @@ data class AppSettings(
     val skippedUpdateKey: String? = null,
     val lastUpdateCheckMs: Long = 0L,
     val wiiIpAddress: String = "",
-    val wiiPort: Int = 4299
+    val wiiPort: Int = 4299,
+    val homebrewFeatureEnabled: Boolean = true
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {
@@ -135,6 +136,7 @@ data class AppSettings(
 
     fun isSystemEnabled(system: ConsoleSystem): Boolean {
         return when (system) {
+            ConsoleSystem.HOMEBREW -> homebrewFeatureEnabled
             ConsoleSystem.CUSTOM_EMU -> customEmulators.any { it.enabled }
             ConsoleSystem.UNKNOWN -> true
             else -> system.name in enabledSystems

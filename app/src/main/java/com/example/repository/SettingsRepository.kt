@@ -57,6 +57,7 @@ class SettingsRepository(private val context: Context) {
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val WII_IP_ADDRESS = stringPreferencesKey("wii_ip_address")
         val WII_PORT = intPreferencesKey("wii_port")
+        val HOMEBREW_FEATURE_ENABLED = booleanPreferencesKey("homebrew_feature_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -104,7 +105,8 @@ class SettingsRepository(private val context: Context) {
             skippedUpdateKey = prefs[Keys.SKIPPED_UPDATE_KEY]?.takeIf { it.isNotBlank() },
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
             wiiIpAddress = prefs[Keys.WII_IP_ADDRESS].orEmpty().trim(),
-            wiiPort = (prefs[Keys.WII_PORT] ?: 4299).coerceIn(1, 65535)
+            wiiPort = (prefs[Keys.WII_PORT] ?: 4299).coerceIn(1, 65535),
+            homebrewFeatureEnabled = prefs[Keys.HOMEBREW_FEATURE_ENABLED] ?: true
         )
     }
 
@@ -288,6 +290,12 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.WII_IP_ADDRESS] = cleanIp
             }
             prefs[Keys.WII_PORT] = port.coerceIn(1, 65535)
+        }
+    }
+
+    suspend fun updateHomebrewFeatureEnabled(enabled: Boolean) {
+        context.tinyWiiDataStore.edit { prefs ->
+            prefs[Keys.HOMEBREW_FEATURE_ENABLED] = enabled
         }
     }
 

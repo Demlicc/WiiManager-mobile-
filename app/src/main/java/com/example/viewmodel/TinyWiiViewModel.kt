@@ -1988,6 +1988,26 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateHomebrewFeatureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateHomebrewFeatureEnabled(enabled)
+        }
+    }
+
+    fun logSelfTestSummary(passCount: Int, warnCount: Int, failCount: Int, detail: String) {
+        val severity = when {
+            failCount > 0 -> LogSeverity.ERROR
+            warnCount > 0 -> LogSeverity.WARNING
+            else -> LogSeverity.INFO
+        }
+        jobQueueManager.log(
+            severity = severity,
+            tag = "SELFTEST",
+            message = "Selbsttest: $passCount PASS • $warnCount WARN • $failCount FAIL",
+            detail = detail
+        )
+    }
+
     fun updateEmulatorOverride(system: ConsoleSystem, targetPath: String, autoExtractZip: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateEmulatorOverride(system, targetPath, autoExtractZip)

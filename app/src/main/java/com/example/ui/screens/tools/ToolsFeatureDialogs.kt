@@ -427,6 +427,7 @@ fun EmulatorsManagerDialog(
     onUpsertCustomEmulator: (CustomEmulatorConfig) -> Unit,
     onToggleCustomEmulatorEnabled: (String, Boolean) -> Unit,
     onDeleteCustomEmulator: (String) -> Unit,
+    onUpdateHomebrewFeatureEnabled: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -452,7 +453,8 @@ fun EmulatorsManagerDialog(
                     onUpdateEmulatorOverride = onUpdateEmulatorOverride,
                     onUpsertCustomEmulator = onUpsertCustomEmulator,
                     onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
-                    onDeleteCustomEmulator = onDeleteCustomEmulator
+                    onDeleteCustomEmulator = onDeleteCustomEmulator,
+                    onUpdateHomebrewFeatureEnabled = onUpdateHomebrewFeatureEnabled
                 )
             }
         },
