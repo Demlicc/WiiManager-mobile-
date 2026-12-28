@@ -775,6 +775,9 @@ fun TinyWiiApp(
                             },
                             onLogAppSelfTestReport = { report ->
                                 viewModel.logAppSelfTestReport(report)
+                            },
+                            onLogFtpEvent = { sev, msg ->
+                                viewModel.logFtpEvent(sev, msg)
                             }
                         )
                     }

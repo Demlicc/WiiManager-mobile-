@@ -541,5 +541,66 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertFalse(searchApps.first().isDirectDownloadable)
         assertEquals("https://github.com/dev/WiiTool/releases", searchApps.first().pageUrl)
     }
+
+    @Test
+    fun `ftp preferences persist settings and ftp manager validates paths, large files, and scrubs passwords`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(
+            com.example.ftp.FtpPreferences.PREFS_NAME,
+            Context.MODE_PRIVATE
+        ).edit().clear().commit()
+
+        val prefs = com.example.ftp.FtpPreferences(context)
+        val initial = prefs.loadConfig(fallbackHost = "192.168.178.42")
+        assertEquals("192.168.178.42", initial.host)
+        assertEquals(21, initial.port)
+        assertEquals("anonymous", initial.effectiveUsername)
+        assertTrue(initial.passiveMode)
+
+        val custom = com.example.ftp.FtpConnectionConfig(
+            host = "192.168.1.50",
+            port = 2121,
+            username = "wii",
+            password = "secret-password",
+            passiveMode = false
+        )
+        prefs.saveConfig(custom)
+        val reloaded = prefs.loadConfig()
+        assertEquals(custom, reloaded)
+
+        // Validation
+        assertEquals(
+            com.example.ftp.FtpErrorKind.INVALID_HOST,
+            com.example.ftp.WiiFtpManager.validateConfig(custom.copy(host = "ftp://192.168.1.50"))
+        )
+        assertEquals(
+            com.example.ftp.FtpErrorKind.INVALID_PORT,
+            com.example.ftp.WiiFtpManager.validateConfig(custom.copy(port = 0))
+        )
+        org.junit.Assert.assertNull(com.example.ftp.WiiFtpManager.validateConfig(custom))
+
+        // 100 MB large file warning threshold
+        org.junit.Assert.assertFalse(com.example.ftp.WiiFtpManager.isLargeFileWarningRequired(100L * 1024L * 1024L))
+        assertTrue(com.example.ftp.WiiFtpManager.isLargeFileWarningRequired(100L * 1024L * 1024L + 1L))
+
+        // Path normalization & traversal protection
+        assertEquals("/apps/usbloadergx", com.example.ftp.WiiFtpManager.normalizeDirPath("/apps/usbloadergx/"))
+        assertEquals("/apps", com.example.ftp.WiiFtpManager.parentRemotePath("/apps/usbloadergx"))
+        assertEquals("/", com.example.ftp.WiiFtpManager.parentRemotePath("/apps"))
+        org.junit.Assert.assertFalse(com.example.ftp.WiiFtpManager.isValidRemoteName(".."))
+        org.junit.Assert.assertFalse(com.example.ftp.WiiFtpManager.isValidRemoteName("../evil"))
+        assertTrue(com.example.ftp.WiiFtpManager.isValidRemoteName("boot.dol"))
+
+        // Speed formatting & password scrubbing for logs
+        assertEquals("512 KB/s", com.example.ftp.WiiFtpManager.formatSpeed(512L * 1024L))
+        assertEquals("1.50 MB/s", com.example.ftp.WiiFtpManager.formatSpeed((1.5 * 1024.0 * 1024.0).toLong()))
+        val scrubbed = com.example.ftp.WiiFtpManager.sanitizeLogText(
+            "530 Login failed for secret-password\r\n",
+            password = "secret-password"
+        )
+        org.junit.Assert.assertFalse(scrubbed.contains("secret-password"))
+        assertTrue(scrubbed.contains("***"))
+    }
 }
+
 

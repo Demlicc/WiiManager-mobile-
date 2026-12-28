@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideogameAsset
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,12 +73,14 @@ import com.example.model.CustomHomebrewRepo
 import com.example.model.GameBackup
 import com.example.model.HomebrewPresetId
 import com.example.model.HomebrewSourceToggles
+import com.example.model.LogSeverity
 import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
 import com.example.ui.components.MonoTagChip
 import com.example.ui.dialogs.DeveloperSelfTestDialog
+import com.example.ui.dialogs.FtpTransferSheet
 import com.example.ui.dialogs.HomebrewSourcesSettingsSheet
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.screens.tools.AboutCreditsDialog
@@ -171,11 +174,13 @@ fun ToolsSettingsScreen(
     onUpdateBgmVolume: (Float) -> Unit = {},
     onLogSelfTestSummary: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
     onLogAppSelfTestReport: (com.example.tools.AppSelfTestReport) -> Unit = {},
+    onLogFtpEvent: (LogSeverity, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
 
     var showWiiloadDialog by remember { mutableStateOf(false) }
+    var showFtpTransferSheet by remember { mutableStateOf(false) }
     var showManageCustomReposDialog by remember { mutableStateOf(false) }
     var showHomebrewSourcesSheet by remember { mutableStateOf(false) }
     var showStorageDialog by remember { mutableStateOf(false) }
@@ -363,6 +368,19 @@ fun ToolsSettingsScreen(
                     onClick = { showStorageDialog = true },
                     showChevron = true,
                     modifier = Modifier.testTag("tools_row_storage")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Wifi,
+                    title = stringResource(R.string.tools_row_ftp_title),
+                    subtitle = stringResource(R.string.tools_row_ftp_subtitle),
+                    iconTint = wii.accentCyan,
+                    iconContainerColor = wii.cyanGlowSubtle,
+                    onClick = { showFtpTransferSheet = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_ftp_transfer")
                 )
 
                 SettingsRowDivider()
@@ -815,6 +833,14 @@ fun ToolsSettingsScreen(
             onOpenConfigDialog = onOpenWiiConnectionDialog,
             onTestConnection = onTestWiiConnection,
             onDismiss = { showWiiloadDialog = false }
+        )
+    }
+
+    if (showFtpTransferSheet) {
+        FtpTransferSheet(
+            fallbackWiiIp = settings.wiiIpAddress,
+            onLogFtpEvent = onLogFtpEvent,
+            onDismiss = { showFtpTransferSheet = false }
         )
     }
 

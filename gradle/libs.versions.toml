@@ -44,12 +44,14 @@ documentfile = "1.0.1"
 zstdJni = "1.5.7-12"
 xz = "1.10"
 commonsCompress = "1.26.1"
+commonsNet = "3.11.1"
 
 
 [libraries]
 zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJni" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+apache-commons-net = { group = "commons-net", name = "commons-net", version.ref = "commonsNet" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

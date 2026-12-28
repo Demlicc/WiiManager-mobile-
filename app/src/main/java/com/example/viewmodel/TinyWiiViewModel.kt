@@ -2218,6 +2218,10 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     fun clearFinishedJobs() = jobQueueManager.clearFinishedJobs()
     fun clearLogs() = jobQueueManager.clearLogs()
 
+    fun logFtpEvent(severity: LogSeverity, message: String) {
+        jobQueueManager.log(severity, "FTP", message)
+    }
+
     fun updateSplitPreset(preset: SplitPreset, customMb: Int? = null) {
         viewModelScope.launch { settingsRepo.updateSplitPreset(preset, customMb) }
     }
