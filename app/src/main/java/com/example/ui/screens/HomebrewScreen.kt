@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -100,6 +101,7 @@ import com.example.ui.components.WiiChannelChip
 import com.example.ui.components.WiiChannelOutlinedButton
 import com.example.ui.components.WiiSearchField
 import com.example.ui.components.homebrewBadgeColors
+import com.example.ui.dialogs.HomebrewAppInfoSheet
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
@@ -138,6 +140,7 @@ fun HomebrewScreen(
 
     var showCustomZipDialog by remember { mutableStateOf(false) }
     var showManageReposDialog by remember { mutableStateOf(false) }
+    var inspectedApp by remember { mutableStateOf<HomebrewApp?>(null) }
 
     val activeOrFailedJobs = remember(uiState.homebrewJobsBySlug) {
         uiState.homebrewJobsBySlug.values.filter {
@@ -527,6 +530,7 @@ fun HomebrewScreen(
                                 HomebrewAppCard(
                                     app = app,
                                     job = job,
+                                    onOpenInfo = { resolvedApp -> inspectedApp = resolvedApp },
                                     onInstall = { resolvedApp -> onRequestInstallApp(resolvedApp) },
                                     onLaunchOnWii = { resolvedApp -> onLaunchOnWii(resolvedApp) },
                                     onCancel = { job?.let { onCancelJob(it.id) } }
@@ -537,6 +541,19 @@ fun HomebrewScreen(
                 }
             }
         }
+    }
+
+    inspectedApp?.let { selectedApp ->
+        val selectedJob = uiState.homebrewJobsBySlug[selectedApp.slug]
+        HomebrewAppInfoSheet(
+            app = selectedApp,
+            job = selectedJob,
+            customRepos = uiState.customRepos,
+            onLaunchOnWii = { resolvedApp -> onLaunchOnWii(resolvedApp) },
+            onInstall = { resolvedApp -> onRequestInstallApp(resolvedApp) },
+            onCancelJob = { selectedJob?.let { onCancelJob(it.id) } },
+            onDismiss = { inspectedApp = null }
+        )
     }
 
     if (showManageReposDialog) {
@@ -565,7 +582,7 @@ fun HomebrewScreen(
 }
 
 @Composable
-private fun categoryLabel(category: HomebrewCategory): String = when (category) {
+internal fun homebrewCategoryLabel(category: HomebrewCategory): String = when (category) {
     HomebrewCategory.ALL -> stringResource(R.string.filter_all)
     HomebrewCategory.UTILITIES -> stringResource(R.string.homebrew_category_utilities)
     HomebrewCategory.EMULATORS -> stringResource(R.string.homebrew_category_emulators)
@@ -573,6 +590,9 @@ private fun categoryLabel(category: HomebrewCategory): String = when (category) 
     HomebrewCategory.MEDIA -> stringResource(R.string.homebrew_category_media)
     HomebrewCategory.DEMOS -> stringResource(R.string.homebrew_category_demos)
 }
+
+@Composable
+private fun categoryLabel(category: HomebrewCategory): String = homebrewCategoryLabel(category)
 
 @Composable
 private fun CompactHeaderPill(
@@ -809,6 +829,7 @@ private fun HomebrewJobBanner(
 private fun HomebrewAppCard(
     app: HomebrewApp,
     job: BackupJob?,
+    onOpenInfo: (HomebrewApp) -> Unit,
     onInstall: (HomebrewApp) -> Unit,
     onLaunchOnWii: (HomebrewApp) -> Unit,
     onCancel: () -> Unit
@@ -860,6 +881,7 @@ private fun HomebrewAppCard(
     }
 
     Card(
+        onClick = { onOpenInfo(effectiveApp) },
         shape = WiiChannelShape,
         colors = CardDefaults.cardColors(containerColor = wii.tileSurface.copy(alpha = if (wii.isDark) 0.94f else 0.92f)),
         border = BorderStroke(
@@ -958,31 +980,48 @@ private fun HomebrewAppCard(
                     }
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
 
-                if (isActive) {
-                    WiiChannelOutlinedButton(
-                        onClick = onCancel,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("cancel_homebrew_$cardTagKey")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = { onOpenInfo(effectiveApp) },
+                        modifier = Modifier.testTag("info_homebrew_$cardTagKey")
                     ) {
                         Icon(
-                            Icons.Filled.Cancel,
-                            contentDescription = "${stringResource(R.string.action_cancel)} ${app.name}"
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = stringResource(R.string.homebrew_info_open_desc, app.name),
+                            tint = wii.accentCyan.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                } else {
-                    val installLabel = stringResource(R.string.homebrew_btn_install)
-                    WiiChannelButton(
-                        onClick = { onInstall(effectiveApp) },
-                        accented = !isFailed && !isCompleted,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("install_homebrew_$cardTagKey")
-                    ) {
-                        Icon(
-                            imageVector = if (isFailed) Icons.Filled.Refresh else Icons.Filled.Download,
-                            contentDescription = "$installLabel ${app.name}"
-                        )
+
+                    if (isActive) {
+                        WiiChannelOutlinedButton(
+                            onClick = onCancel,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("cancel_homebrew_$cardTagKey")
+                        ) {
+                            Icon(
+                                Icons.Filled.Cancel,
+                                contentDescription = "${stringResource(R.string.action_cancel)} ${app.name}"
+                            )
+                        }
+                    } else {
+                        val installLabel = stringResource(R.string.homebrew_btn_install)
+                        WiiChannelButton(
+                            onClick = { onInstall(effectiveApp) },
+                            accented = !isFailed && !isCompleted,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("install_homebrew_$cardTagKey")
+                        ) {
+                            Icon(
+                                imageVector = if (isFailed) Icons.Filled.Refresh else Icons.Filled.Download,
+                                contentDescription = "$installLabel ${app.name}"
+                            )
+                        }
                     }
                 }
             }
@@ -1130,7 +1169,7 @@ private fun HomebrewAppCard(
 }
 
 @Composable
-private fun HomebrewSizeBadge(
+internal fun HomebrewSizeBadge(
     sizeBytes: Long?,
     containerColor: Color,
     contentColor: Color
@@ -1169,7 +1208,7 @@ private fun HomebrewSizeBadge(
 }
 
 @Composable
-private fun HomebrewAppIcon(app: HomebrewApp) {
+internal fun HomebrewAppIcon(app: HomebrewApp) {
     val wii = WiiTheme.colors
     val context = LocalContext.current
     val imageLoader = remember(context) { HomebrewImageLoader.get(context) }
