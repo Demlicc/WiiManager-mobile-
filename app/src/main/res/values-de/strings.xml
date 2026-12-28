@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s B — Kompakte 1-GiB-Teile für ältere Speichermedien.</string>
     <string name="split_preset_desc_none">Unbegrenzt — Einzelne ungeteilte Datei nur für exFAT / NTFS.</string>
     <string name="split_preset_desc_custom">%1$s B — Benutzerdefinierte Split-Grenze pro Dateiteil.</string>
+    <string name="app_selftest_row_title">App-Selbsttest (Alle Funktionen)</string>
+    <string name="app_selftest_row_subtitle">Echter Funktionstest für Konverter, Archiv/N64, APIs, Updates, Musik &amp; SAF</string>
+    <string name="app_selftest_sheet_title">App-Funktionstest</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">100 % echte Ausführung — PASS, WARN, FAIL oder SKIP</string>
+    <string name="app_selftest_pick_file">Eigene Testdatei wählen</string>
+    <string name="app_selftest_pick_target">Test-Zielordner wählen</string>
+    <string name="app_selftest_selected_file_prefix">Datei</string>
+    <string name="app_selftest_selected_target_prefix">Ziel</string>
+    <string name="app_selftest_running_status">Tests laufen…</string>
+    <string name="app_selftest_run_all">Alle Tests starten</string>
+    <string name="app_selftest_empty_hint">Wähle optional per SAF eine Testdatei und einen Test-Zielordner und tippe auf „Alle Tests starten“. Alle 7 Module laufen real ohne Fake-Ergebnisse und schreiben ins Logs-Protokoll.</string>
 </resources>

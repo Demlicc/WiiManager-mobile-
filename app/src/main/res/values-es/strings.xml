@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s B — Partes compactas de 1 GiB para almacenamiento clásico.</string>
     <string name="split_preset_desc_none">Sin límite — Archivo único sin dividir solo para exFAT / NTFS.</string>
     <string name="split_preset_desc_custom">%1$s B — Límite personalizado por parte de archivo.</string>
+    <string name="app_selftest_row_title">Autoprueba de la app (Todas las funciones)</string>
+    <string name="app_selftest_row_subtitle">Prueba real de ajustes, conversión, archivos/N64, APIs, actualizaciones, música y SAF</string>
+    <string name="app_selftest_sheet_title">Prueba funcional de la app</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">Ejecución 100 % real — PASS, WARN, FAIL o SKIP</string>
+    <string name="app_selftest_pick_file">Elegir archivo de prueba</string>
+    <string name="app_selftest_pick_target">Elegir carpeta de destino</string>
+    <string name="app_selftest_selected_file_prefix">Archivo</string>
+    <string name="app_selftest_selected_target_prefix">Destino</string>
+    <string name="app_selftest_running_status">Ejecutando pruebas…</string>
+    <string name="app_selftest_run_all">Iniciar todas las pruebas</string>
+    <string name="app_selftest_empty_hint">Opcionalmente elige un archivo y una carpeta de destino mediante SAF y pulsa «Iniciar todas las pruebas». Cada módulo se ejecuta realmente y se registra en la pestaña Registros.</string>
 </resources>

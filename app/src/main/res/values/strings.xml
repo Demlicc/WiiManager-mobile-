@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s B — Compact 1 GiB chunks for legacy storage.</string>
     <string name="split_preset_desc_none">Unlimited — Single unsplit file for exFAT / NTFS drives only.</string>
     <string name="split_preset_desc_custom">%1$s B — Custom split boundary per file part.</string>
+    <string name="app_selftest_row_title">App Self-Test (All Functions)</string>
+    <string name="app_selftest_row_subtitle">Real live check of settings, conversion, archive/N64, APIs, updates, BGM &amp; SAF</string>
+    <string name="app_selftest_sheet_title">App Functional Self-Test</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">100% real execution — PASS, WARN, FAIL or SKIP</string>
+    <string name="app_selftest_pick_file">Pick test file</string>
+    <string name="app_selftest_pick_target">Pick target folder</string>
+    <string name="app_selftest_selected_file_prefix">File</string>
+    <string name="app_selftest_selected_target_prefix">Target</string>
+    <string name="app_selftest_running_status">Running tests…</string>
+    <string name="app_selftest_run_all">Run all tests</string>
+    <string name="app_selftest_empty_hint">Optionally pick a test file and target folder via SAF, then tap “Run all tests”. Every check runs live without mocked results and logs directly into the Logs tab.</string>
 </resources>

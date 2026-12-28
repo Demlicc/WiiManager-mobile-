@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s B — Partes compactas de 1 GiB para armazenamento antigo.</string>
     <string name="split_preset_desc_none">Ilimitado — Arquivo único sem divisão apenas para exFAT / NTFS.</string>
     <string name="split_preset_desc_custom">%1$s B — Limite personalizado por parte do arquivo.</string>
+    <string name="app_selftest_row_title">Autoteste do app (Todas as funções)</string>
+    <string name="app_selftest_row_subtitle">Teste real de ajustes, conversão, arquivos/N64, APIs, atualizações, música e SAF</string>
+    <string name="app_selftest_sheet_title">Teste funcional do app</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">Execução 100% real — PASS, WARN, FAIL ou SKIP</string>
+    <string name="app_selftest_pick_file">Escolher arquivo de teste</string>
+    <string name="app_selftest_pick_target">Escolher pasta de destino</string>
+    <string name="app_selftest_selected_file_prefix">Arquivo</string>
+    <string name="app_selftest_selected_target_prefix">Destino</string>
+    <string name="app_selftest_running_status">Executando testes…</string>
+    <string name="app_selftest_run_all">Executar todos os testes</string>
+    <string name="app_selftest_empty_hint">Opcionalmente escolha um arquivo de teste e uma pasta de destino via SAF e toque em «Executar todos os testes». Cada módulo roda de verdade e registra tudo na aba Logs.</string>
 </resources>

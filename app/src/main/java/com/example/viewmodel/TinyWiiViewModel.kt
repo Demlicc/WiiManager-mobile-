@@ -2111,6 +2111,34 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun logAppSelfTestReport(report: com.example.tools.AppSelfTestReport) {
+        report.entries.forEach { entry ->
+            val sev = when (entry.status) {
+                com.example.tools.AppSelfTestStatus.FAIL -> LogSeverity.ERROR
+                com.example.tools.AppSelfTestStatus.WARN -> LogSeverity.WARNING
+                com.example.tools.AppSelfTestStatus.PASS,
+                com.example.tools.AppSelfTestStatus.SKIP -> LogSeverity.INFO
+            }
+            jobQueueManager.log(
+                severity = sev,
+                tag = "APP-TEST",
+                message = entry.formatLine(),
+                detail = "${entry.durationMs} ms"
+            )
+        }
+        val summarySeverity = when {
+            report.failCount > 0 -> LogSeverity.ERROR
+            report.warnCount > 0 -> LogSeverity.WARNING
+            else -> LogSeverity.INFO
+        }
+        jobQueueManager.log(
+            severity = summarySeverity,
+            tag = "APP-TEST",
+            message = "App-Selbsttest: ${report.summaryLine()}",
+            detail = report.buildPlainTextReport()
+        )
+    }
+
     fun updateEmulatorOverride(system: ConsoleSystem, targetPath: String, autoExtractZip: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateEmulatorOverride(system, targetPath, autoExtractZip)

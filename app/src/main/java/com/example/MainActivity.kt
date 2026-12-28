@@ -734,6 +734,9 @@ fun TinyWiiApp(
                             onUpdateBgmVolume = { vol -> musicManager.setVolume(vol) },
                             onLogSelfTestSummary = { p, w, f, detail ->
                                 viewModel.logSelfTestSummary(p, w, f, detail)
+                            },
+                            onLogAppSelfTestReport = { report ->
+                                viewModel.logAppSelfTestReport(report)
                             }
                         )
                     }

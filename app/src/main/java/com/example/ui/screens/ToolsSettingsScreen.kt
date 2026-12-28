@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -76,6 +77,7 @@ import com.example.ui.components.MonoTagChip
 import com.example.ui.dialogs.DeveloperSelfTestDialog
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.screens.tools.AboutCreditsDialog
+import com.example.ui.screens.tools.AppSelfTestSheet
 import com.example.ui.screens.tools.CheatManagerPickerDialog
 import com.example.ui.screens.tools.EmulatorsManagerDialog
 import com.example.ui.screens.tools.LanguageSelectionDialog
@@ -158,6 +160,7 @@ fun ToolsSettingsScreen(
     onToggleBgm: (Boolean) -> Unit = {},
     onUpdateBgmVolume: (Float) -> Unit = {},
     onLogSelfTestSummary: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onLogAppSelfTestReport: (com.example.tools.AppSelfTestReport) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
@@ -172,6 +175,7 @@ fun ToolsSettingsScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showSelfTestDialog by remember { mutableStateOf(false) }
+    var showAppSelfTestSheet by remember { mutableStateOf(false) }
 
     val wiiHasIp = settings.wiiIpAddress.isNotBlank()
     val wiiStatusDot = when {
@@ -695,6 +699,19 @@ fun ToolsSettingsScreen(
             SettingsSectionHeader(title = stringResource(R.string.tools_section_developer_test))
             SettingsGroupCard(subtle = true) {
                 SettingsRow(
+                    icon = Icons.Filled.Verified,
+                    title = stringResource(R.string.app_selftest_row_title),
+                    subtitle = stringResource(R.string.app_selftest_row_subtitle),
+                    iconTint = wii.accentCyan,
+                    iconContainerColor = wii.cyanGlowSubtle,
+                    onClick = { showAppSelfTestSheet = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("open_app_selftest_button")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
                     icon = Icons.Filled.Science,
                     title = stringResource(R.string.selftest_row_title),
                     subtitle = stringResource(R.string.selftest_row_subtitle),
@@ -839,6 +856,14 @@ fun ToolsSettingsScreen(
             settings = settings,
             onLogSummary = onLogSelfTestSummary,
             onDismiss = { showSelfTestDialog = false }
+        )
+    }
+
+    if (showAppSelfTestSheet) {
+        AppSelfTestSheet(
+            settings = settings,
+            onLogReport = onLogAppSelfTestReport,
+            onDismiss = { showAppSelfTestSheet = false }
         )
     }
 }

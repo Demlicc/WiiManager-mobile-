@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s B — Parti compatte da 1 GiB per memorie datate.</string>
     <string name="split_preset_desc_none">Illimitato — File singolo non diviso solo per unità exFAT / NTFS.</string>
     <string name="split_preset_desc_custom">%1$s B — Limite personalizzato per singola parte.</string>
+    <string name="app_selftest_row_title">Autotest app (Tutte le funzioni)</string>
+    <string name="app_selftest_row_subtitle">Test reale di impostazioni, conversione, archivi/N64, API, aggiornamenti, musica e SAF</string>
+    <string name="app_selftest_sheet_title">Test funzionale dell’app</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">Esecuzione 100% reale — PASS, WARN, FAIL o SKIP</string>
+    <string name="app_selftest_pick_file">Scegli file di test</string>
+    <string name="app_selftest_pick_target">Scegli cartella target</string>
+    <string name="app_selftest_selected_file_prefix">File</string>
+    <string name="app_selftest_selected_target_prefix">Target</string>
+    <string name="app_selftest_running_status">Test in corso…</string>
+    <string name="app_selftest_run_all">Avvia tutti i test</string>
+    <string name="app_selftest_empty_hint">Facoltativamente seleziona un file di test e una cartella di destinazione via SAF, poi tocca «Avvia tutti i test». Ogni modulo viene eseguito realmente e salvato nella scheda Log.</string>
 </resources>

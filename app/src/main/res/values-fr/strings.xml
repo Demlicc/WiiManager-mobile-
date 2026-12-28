@@ -565,4 +565,15 @@
     <string name="split_preset_desc_1gb">%1$s o — Segments compacts de 1 Gio pour supports anciens.</string>
     <string name="split_preset_desc_none">Illimité — Fichier unique non découpé pour exFAT / NTFS uniquement.</string>
     <string name="split_preset_desc_custom">%1$s o — Limite personnalisée par segment de fichier.</string>
+    <string name="app_selftest_row_title">Autotest de l’app (Toutes fonctions)</string>
+    <string name="app_selftest_row_subtitle">Test réel : réglages, conversion, archive/N64, APIs, mises à jour, musique et SAF</string>
+    <string name="app_selftest_sheet_title">Test fonctionnel de l’app</string>
+    <string name="app_selftest_sheet_subtitle" formatted="false">Exécution 100 % réelle — PASS, WARN, FAIL ou SKIP</string>
+    <string name="app_selftest_pick_file">Choisir un fichier test</string>
+    <string name="app_selftest_pick_target">Choisir dossier cible</string>
+    <string name="app_selftest_selected_file_prefix">Fichier</string>
+    <string name="app_selftest_selected_target_prefix">Cible</string>
+    <string name="app_selftest_running_status">Tests en cours…</string>
+    <string name="app_selftest_run_all">Lancer tous les tests</string>
+    <string name="app_selftest_empty_hint">Choisissez éventuellement un fichier test et un dossier cible via SAF, puis appuyez sur « Lancer tous les tests ». Chaque module s’exécute réellement et écrit dans l’onglet Journaux.</string>
 </resources>
