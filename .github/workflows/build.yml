@@ -60,30 +60,45 @@ jobs:
 
           EFFECTIVE_B64="${SIGNING_KEYSTORE_BASE64:-$KEYSTORE_BASE64}"
           EFFECTIVE_STORE_PW="${SIGNING_STORE_PASSWORD:-${KEYSTORE_PASSWORD:-$STORE_PASSWORD}}"
-          EFFECTIVE_KEY_PW="${SIGNING_KEY_PASSWORD:-$KEY_PASSWORD}"
-          EFFECTIVE_ALIAS="${SIGNING_KEY_ALIAS:-${KEY_ALIAS:-upload}}"
+          EFFECTIVE_KEY_PW="${SIGNING_KEY_PASSWORD:-${KEY_PASSWORD:-$EFFECTIVE_STORE_PW}}"
+          REQUESTED_ALIAS="${SIGNING_KEY_ALIAS:-$KEY_ALIAS}"
 
           if [ -n "$EFFECTIVE_B64" ] && [ -n "$EFFECTIVE_STORE_PW" ] && [ -n "$EFFECTIVE_KEY_PW" ]; then
             mkdir -p app
             if printf '%s' "$EFFECTIVE_B64" | tr -d '\n\r ' | base64 --decode > "${{ github.workspace }}/app/release-keystore.jks" \
-              && [ -s "${{ github.workspace }}/app/release-keystore.jks" ] \
-              && keytool -list \
-                -keystore "${{ github.workspace }}/app/release-keystore.jks" \
-                -storepass "$EFFECTIVE_STORE_PW" \
-                -alias "$EFFECTIVE_ALIAS" > /dev/null 2>&1; then
-              if [ "$EFFECTIVE_ALIAS" = "upload" ]; then
-                echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
-                echo "use_debug_build_resign=false" >> "$GITHUB_OUTPUT"
-                echo "signature_status=Signatur: Fester Release-Key" >> "$GITHUB_OUTPUT"
+              && [ -s "${{ github.workspace }}/app/release-keystore.jks" ]; then
+              EFFECTIVE_ALIAS=""
+              for CANDIDATE in "$REQUESTED_ALIAS" "wmm_release" "upload"; do
+                if [ -n "$CANDIDATE" ] && keytool -list \
+                  -keystore "${{ github.workspace }}/app/release-keystore.jks" \
+                  -storepass "$EFFECTIVE_STORE_PW" \
+                  -alias "$CANDIDATE" > /dev/null 2>&1; then
+                  EFFECTIVE_ALIAS="$CANDIDATE"
+                  break
+                fi
+              done
+
+              if [ -n "$EFFECTIVE_ALIAS" ]; then
+                if [ "$EFFECTIVE_ALIAS" = "upload" ]; then
+                  echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+                  echo "use_debug_build_resign=false" >> "$GITHUB_OUTPUT"
+                  echo "signature_status=Signatur: Fester Release-Key" >> "$GITHUB_OUTPUT"
+                else
+                  echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+                  echo "use_debug_build_resign=true" >> "$GITHUB_OUTPUT"
+                  echo "signature_status=Signatur: Fester Release-Key" >> "$GITHUB_OUTPUT"
+                fi
+                echo "key_alias=$EFFECTIVE_ALIAS" >> "$GITHUB_OUTPUT"
               else
-                echo "::warning::Release keystore uses alias '$EFFECTIVE_ALIAS' instead of 'upload'. Building unsigned-check via debug fallback and re-signing with your Release-Key alias '$EFFECTIVE_ALIAS'."
-                echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+                echo "::warning::Release keystore unlocked failed or alias not found. Falling back to fixed debug.keystore so the APK remains installable."
+                rm -f "${{ github.workspace }}/app/release-keystore.jks"
+                echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
                 echo "use_debug_build_resign=true" >> "$GITHUB_OUTPUT"
-                echo "signature_status=Signatur: Fester Release-Key" >> "$GITHUB_OUTPUT"
+                echo "key_alias=androiddebugkey" >> "$GITHUB_OUTPUT"
+                echo "signature_status=Signatur: Temporärer Debug-Key – vor Update alte App deinstallieren!" >> "$GITHUB_OUTPUT"
               fi
-              echo "key_alias=$EFFECTIVE_ALIAS" >> "$GITHUB_OUTPUT"
             else
-              echo "::warning::Release keystore could not be decoded/unlocked or alias '$EFFECTIVE_ALIAS' was not found. Falling back to fixed debug.keystore so the APK remains installable."
+              echo "::warning::Release keystore could not be decoded. Falling back to fixed debug.keystore so the APK remains installable."
               rm -f "${{ github.workspace }}/app/release-keystore.jks"
               echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
               echo "use_debug_build_resign=true" >> "$GITHUB_OUTPUT"
@@ -143,7 +158,7 @@ jobs:
           HAS_RELEASE: ${{ steps.signing.outputs.has_release_signing }}
           KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
           EFFECTIVE_STORE_PW: ${{ secrets.SIGNING_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
-          EFFECTIVE_KEY_PW: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          EFFECTIVE_KEY_PW: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.SIGNING_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -205,6 +220,8 @@ jobs:
 
           echo "sha256_fingerprint=$SHA256_FP" >> "$GITHUB_OUTPUT"
           ls -lh "$APK_PATH"
+          echo "=== Top 15 largest files in APK ==="
+          unzip -l "$APK_PATH" | sort -k1 -n | tail -n 15 || true
 
       - name: Update latest release tag
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'

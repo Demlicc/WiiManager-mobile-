@@ -1,0 +1,77 @@
+name: Generate Release Signing Keystore
+
+on:
+  workflow_dispatch:
+    inputs:
+      keystore_password:
+        description: 'Eigenes Passwort (mind. 6 Zeichen, ohne $ oder ")'
+        required: true
+        type: string
+      key_alias:
+        description: 'Key-Alias für den Release-Keystore'
+        required: false
+        default: 'wmm_release'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  generate-keystore:
+    name: Generate JKS & Base64 Artifact
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate Release Keystore & Base64
+        env:
+          KEYSTORE_PASS: ${{ inputs.keystore_password }}
+          KEY_ALIAS: ${{ inputs.key_alias }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$KEYSTORE_PASS"
+
+          if [ "${#KEYSTORE_PASS}" -lt 6 ]; then
+            echo "::error::Das Passwort muss mindestens 6 Zeichen lang sein."
+            exit 1
+          fi
+          case "$KEYSTORE_PASS" in
+            *'$'*|*'"'*)
+              echo "::error::Das Passwort darf weder \$ noch \" enthalten."
+              exit 1
+              ;;
+          esac
+
+          EFFECTIVE_ALIAS="${KEY_ALIAS:-wmm_release}"
+
+          keytool -genkeypair \
+            -keystore release-keystore.jks \
+            -storetype JKS \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias "$EFFECTIVE_ALIAS" \
+            -storepass "$KEYSTORE_PASS" \
+            -keypass "$KEYSTORE_PASS" \
+            -dname "CN=WiiManagerMobile, OU=Dev, O=Demlicc, L=Walsrode, S=NI, C=DE"
+
+          base64 -w 0 release-keystore.jks > SIGNING_KEYSTORE_BASE64.txt
+
+          test -s release-keystore.jks
+          test -s SIGNING_KEYSTORE_BASE64.txt
+          echo "Release-Keystore erfolgreich erstellt (Alias: $EFFECTIVE_ALIAS)."
+
+      - name: Upload Release Signing Key Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-signing-key
+          path: |
+            release-keystore.jks
+            SIGNING_KEYSTORE_BASE64.txt
+          retention-days: 1
+          if-no-files-found: error

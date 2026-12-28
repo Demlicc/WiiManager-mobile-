@@ -25,6 +25,10 @@ android {
     buildConfigField("long", "BUILD_TIME_EPOCH_MS", "${buildTimeEpochMs}L")
     buildConfigField("String", "GITHUB_OWNER", "\"Demlicc\"")
     buildConfigField("String", "GITHUB_REPO", "\"WiiManager-mobile-\"")
+
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
   }
 
   signingConfigs {
