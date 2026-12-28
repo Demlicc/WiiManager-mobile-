@@ -616,7 +616,8 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         val label = if (backup.format == DiscFormat.GCM) "GameCube GCM → ISO" else "GameCube ISO"
-                        "$label (Nintendont): $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()} (${BinaryUtils.formatByteSize(result.totalOutputBytes)})"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "$label (Nintendont): $subPath/${result.outputParts.firstOrNull()?.fileName.orEmpty()} (${BinaryUtils.formatByteSize(result.totalOutputBytes)})$cheatNote"
                     }
                 }
             } else {
@@ -635,7 +636,8 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("ISO→WBFS", backup.gameId, res)
-                        "mq1 WBFS created: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "mq1 WBFS created: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.bytesWritten)})$cheatNote"
                     }
                     convertToWbfsForWii && backup.format == DiscFormat.CISO -> {
                         val res = WbfsCodec.convertCisoToWbfs(
@@ -647,7 +649,8 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("CISO→WBFS", backup.gameId, res)
-                        "mq1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "mq1 CISO → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s))$cheatNote"
                     }
                     convertToWbfsForWii && isRvzOrWia -> {
                         val srcUri = Uri.parse(backup.primaryUriString)
@@ -665,7 +668,8 @@ class JobQueueManager(
                             progressListener = listener
                         )
                         logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
-                        "mq1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "mq1 RVZ/WIA → WBFS: $subPath/$fileBase.wbfs (${res.outputParts.size} part(s), ${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})$cheatNote"
                     }
                     isRvzOrWia -> {
                         val srcUri = Uri.parse(backup.primaryUriString)
@@ -679,7 +683,8 @@ class JobQueueManager(
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
-                        "mq1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "mq1 RVZ/WIA → ISO: $subPath/$fileBase.iso (${res.outputParts.size} part(s), ${BinaryUtils.formatByteSize(res.totalOutputBytes)})$cheatNote"
                     }
                     else -> {
                         val res = SplitMergeEngine.splitOrCopy(
@@ -692,7 +697,8 @@ class JobQueueManager(
                             ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
                             progressListener = listener
                         )
-                        "Transferred -> $subPath/${res.outputParts.firstOrNull()?.fileName.orEmpty()}"
+                        val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
+                        "Transferred -> $subPath/${res.outputParts.firstOrNull()?.fileName.orEmpty()}$cheatNote"
                     }
                 }
             }
@@ -867,8 +873,9 @@ class JobQueueManager(
                         progressListener = listener
                     )
                     logWbfsBootVerification("RVZ→WBFS", backup.gameId, res)
+                    val cheatNote = autoDeploySavedCheatsIfPresent(targetRootUri, backup.gameId, backup.system)
                     "Created $relSubPath/$fileBase.wbfs (${res.outputParts.size} part(s), " +
-                        "${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})"
+                        "${res.allocatedBlocks}/${res.totalBlocks} sectors, ${BinaryUtils.formatByteSize(res.bytesWritten)})$cheatNote"
                 }
                 JobOperationType.NATIVE_TRANSCODE -> {
                     if (!NativeDiscCodec.isAvailable) {
@@ -920,6 +927,31 @@ class JobQueueManager(
                 else -> throw IOException("Unsupported conversion operation")
             }
         }
+    }
+
+    private suspend fun autoDeploySavedCheatsIfPresent(
+        targetRootUri: Uri,
+        gameId: String,
+        system: ConsoleSystem
+    ): String {
+        if (system != ConsoleSystem.WII && system != ConsoleSystem.GAMECUBE) return ""
+        val cleanId = gameId.trim().uppercase()
+        if (cleanId.length < 4) return ""
+        return runCatching {
+            val cheatSet = CheatCodeManager.loadSavedCheatSet(context, cleanId, cleanId)
+            if (cheatSet.entries.isEmpty() || !cheatSet.hasActiveCheats) return@runCatching ""
+            val (relPath, count) = CheatCodeManager.exportCheatsToTargetDrive(
+                context = context,
+                targetRootUri = targetRootUri,
+                cheatSet = cheatSet
+            )
+            log(
+                LogSeverity.INFO,
+                "CHEATS",
+                "Auto-Export: $count Cheat(s) → $relPath"
+            )
+            " • Cheats: /$relPath ($count)"
+        }.getOrDefault("")
     }
 
     fun enqueueSplit(

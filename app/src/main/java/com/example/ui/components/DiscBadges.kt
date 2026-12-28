@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Layers
@@ -54,6 +55,7 @@ import com.example.R
 import com.example.io.BinaryUtils
 import com.example.model.ConsoleSystem
 import com.example.model.GameBackup
+import com.example.model.GameCheatSet
 import com.example.model.StorageSourceType
 import com.example.model.VerificationState
 import com.example.ui.dialogs.CardConvertActionKind
@@ -260,6 +262,9 @@ fun GameBackupCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onTransferClick: (() -> Unit)? = null,
+    cheatSet: GameCheatSet? = null,
+    onCheatClick: (() -> Unit)? = null,
+    onCheatQuickToggle: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
@@ -488,6 +493,95 @@ fun GameBackupCard(
                                     fontWeight = FontWeight.Bold,
                                     color = if (isConvertible) MaterialTheme.colorScheme.onPrimary else wii.accentCyan,
                                     maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Cheat Quick-Action & Toggle row (Wii & GameCube only)
+                val supportsOcarinaCheats = backup.system == ConsoleSystem.WII || backup.system == ConsoleSystem.GAMECUBE
+                if (supportsOcarinaCheats && onCheatClick != null && !selectionMode) {
+                    val activeCount = cheatSet?.enabledCount ?: 0
+                    val totalCount = cheatSet?.entries?.size ?: 0
+                    val masterEnabled = cheatSet?.masterEnabled ?: false
+                    val hasSavedCheats = totalCount > 0
+                    val isActive = hasSavedCheats && masterEnabled && activeCount > 0
+                    val chipText = when {
+                        isActive -> stringResource(R.string.cheats_card_badge_active, activeCount)
+                        hasSavedCheats -> stringResource(R.string.cheats_card_badge_off, totalCount)
+                        else -> stringResource(R.string.cheats_card_badge_short)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onCheatClick)
+                                .testTag("card_cheats_${backup.gameId}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isActive) wii.cyanGlowSubtle else wii.tileSurfaceElevated)
+                                    .border(
+                                        1.dp,
+                                        if (isActive) wii.accentCyan.copy(alpha = 0.6f) else wii.tileBorder,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Code,
+                                    contentDescription = chipText,
+                                    tint = if (isActive) wii.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = chipText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isActive) wii.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (hasSavedCheats && onCheatQuickToggle != null) {
+                            val nextEnabled = !masterEnabled
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCheatQuickToggle(nextEnabled) }
+                                    .testTag("card_cheats_toggle_${backup.gameId}")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (masterEnabled) R.string.cheats_state_on else R.string.cheats_state_off
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (masterEnabled) wii.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (masterEnabled) wii.cyanGlowSubtle else wii.tileSurfaceElevated
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (masterEnabled) wii.accentCyan.copy(alpha = 0.55f) else wii.tileBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }

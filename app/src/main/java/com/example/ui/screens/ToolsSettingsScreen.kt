@@ -126,6 +126,7 @@ fun ToolsSettingsScreen(
     onSplitWadChunks: (WadFileInfo, Uri, String, Int) -> Unit,
     onUnpackWad: (WadFileInfo, Uri, String) -> Unit,
     onOpenCheatManager: (String, String) -> Unit,
+    onToggleCheatMaster: (gameId: String, title: String, enabled: Boolean) -> Unit = { _, _, _ -> },
     onFetchAllCovers: () -> Unit,
     onOpenOnboardingGuide: () -> Unit,
     isCheckingUpdates: Boolean = false,
@@ -700,6 +701,7 @@ fun ToolsSettingsScreen(
             backups = backups,
             savedCheatSets = toolsState.savedCheatSets,
             onOpenCheatManager = onOpenCheatManager,
+            onToggleCheatMaster = onToggleCheatMaster,
             onDismiss = { showCheatsDialog = false }
         )
     }

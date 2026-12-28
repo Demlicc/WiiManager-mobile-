@@ -650,6 +650,16 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             "TARGET",
             "Standard-Ziel dauerhaft gespeichert: '$name' (${detectedSource.label})"
         )
+        runCatching {
+            val syncedActive = CheatCodeManager.syncAllSavedCheatsToDrive(context, treeUri)
+            if (syncedActive > 0) {
+                jobQueueManager.log(
+                    LogSeverity.INFO,
+                    "CHEATS",
+                    "Gespeicherte Cheats synchronisiert ($syncedActive aktiv → /codes/)"
+                )
+            }
+        }
         return name
     }
 
@@ -982,6 +992,53 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun syncCheatSetToTargetIfConnected(cheatSet: GameCheatSet) {
+        val targetUriStr = uiState.value.settings.targetDriveUri ?: return
+        viewModelScope.launch {
+            runCatching {
+                val result = CheatCodeManager.syncCheatSetToTargetDrive(
+                    context = context,
+                    targetRootUri = Uri.parse(targetUriStr),
+                    cheatSet = cheatSet
+                )
+                jobQueueManager.log(
+                    LogSeverity.INFO,
+                    "CHEATS",
+                    "${cheatSet.gameId}: $result"
+                )
+            }.onFailure { err ->
+                jobQueueManager.log(
+                    LogSeverity.WARNING,
+                    "CHEATS",
+                    "Cheat-Sync fehlgeschlagen für ${cheatSet.gameId}: ${err.message}"
+                )
+            }
+        }
+    }
+
+    fun toggleCheatMasterEnabled(gameId: String, gameTitle: String, enabled: Boolean) {
+        val cleanId = gameId.trim().uppercase()
+        val base = _activeCheatSet.value?.takeIf { it.gameId.equals(cleanId, ignoreCase = true) }
+            ?: CheatCodeManager.loadSavedCheatSet(context, cleanId, gameTitle)
+        if (base.entries.isEmpty()) return
+        val updated = base.copy(masterEnabled = enabled)
+        if (_activeCheatSet.value?.gameId.equals(cleanId, ignoreCase = true)) {
+            _activeCheatSet.value = updated
+        }
+        CheatCodeManager.saveCheatSetLocally(context, updated)
+        _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+        syncCheatSetToTargetIfConnected(updated)
+        _snackbarMessage.value = if (enabled) {
+            if (updated.enabledCount > 0) {
+                "${cleanId}.gct aktiviert (${updated.enabledCount} Cheat(s))"
+            } else {
+                "Cheats für $cleanId eingeschaltet (noch kein Einzel-Cheat aktiv)"
+            }
+        } else {
+            "${cleanId}.gct deaktiviert (Liste bleibt gespeichert)"
+        }
+    }
+
     fun toggleCheatEntry(entryId: String) {
         val current = _activeCheatSet.value ?: return
         val updated = current.copy(
@@ -990,19 +1047,20 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _activeCheatSet.value = updated
         CheatCodeManager.saveCheatSetLocally(context, updated)
         _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+        syncCheatSetToTargetIfConnected(updated)
     }
 
     fun addCustomCheatEntry(name: String, rawHexBlock: String, note: String) {
         val current = _activeCheatSet.value ?: return
-        val lines = CheatCodeManager.normalizeCodeLines(rawHexBlock)
-        if (lines.isEmpty()) {
+        val (validLines, invalidLines) = CheatCodeManager.validateHexInput(rawHexBlock)
+        if (validLines.isEmpty() || invalidLines.isNotEmpty()) {
             _snackbarMessage.value = "Ungültiges Gecko-Hex-Format (erwartet z. B. 04123456 00000063)"
             return
         }
         val entry = CheatEntry(
             id = UUID.randomUUID().toString().take(8),
             name = name.trim().ifBlank { "Custom Cheat" },
-            codeLines = lines,
+            codeLines = validLines,
             note = note.trim(),
             enabled = true
         )
@@ -1010,6 +1068,33 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _activeCheatSet.value = updated
         CheatCodeManager.saveCheatSetLocally(context, updated)
         _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+        syncCheatSetToTargetIfConnected(updated)
+    }
+
+    fun updateCheatEntry(entryId: String, name: String, rawHexBlock: String, note: String) {
+        val current = _activeCheatSet.value ?: return
+        val (validLines, invalidLines) = CheatCodeManager.validateHexInput(rawHexBlock)
+        if (validLines.isEmpty() || invalidLines.isNotEmpty()) {
+            _snackbarMessage.value = "Ungültiges Gecko-Hex-Format (erwartet z. B. 04123456 00000063)"
+            return
+        }
+        val updated = current.copy(
+            entries = current.entries.map { entry ->
+                if (entry.id == entryId) {
+                    entry.copy(
+                        name = name.trim().ifBlank { entry.name },
+                        codeLines = validLines,
+                        note = note.trim()
+                    )
+                } else {
+                    entry
+                }
+            }
+        )
+        _activeCheatSet.value = updated
+        CheatCodeManager.saveCheatSetLocally(context, updated)
+        _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+        syncCheatSetToTargetIfConnected(updated)
     }
 
     fun deleteCheatEntry(entryId: String) {
@@ -1018,6 +1103,23 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         _activeCheatSet.value = updated
         CheatCodeManager.saveCheatSetLocally(context, updated)
         _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+        syncCheatSetToTargetIfConnected(updated)
+    }
+
+    fun deleteAllCheatsForGame(gameId: String) {
+        val cleanId = gameId.trim().uppercase()
+        val targetUri = uiState.value.settings.targetDriveUri?.let { Uri.parse(it) }
+        viewModelScope.launch {
+            CheatCodeManager.deleteAllCheatsForGame(context, targetUri, cleanId)
+            _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+            if (_activeCheatSet.value?.gameId.equals(cleanId, ignoreCase = true)) {
+                _activeCheatSet.value = GameCheatSet(
+                    gameId = cleanId,
+                    gameTitle = _activeCheatSet.value?.gameTitle ?: cleanId
+                )
+            }
+            _snackbarMessage.value = "Alle Cheats (.gct & .txt) für $cleanId entfernt"
+        }
     }
 
     fun importCheatsFromUri(uri: Uri) {
@@ -1034,6 +1136,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 _activeCheatSet.value = merged
                 CheatCodeManager.saveCheatSetLocally(context, merged)
                 _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+                syncCheatSetToTargetIfConnected(merged)
                 _snackbarMessage.value = "${imported.entries.size} Cheat(s) importiert für ${current.gameId}"
             } catch (e: Exception) {
                 _snackbarMessage.value = e.message ?: "Cheat-Import fehlgeschlagen"
@@ -1053,6 +1156,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 _activeCheatSet.value = updated
                 CheatCodeManager.saveCheatSetLocally(context, updated)
                 _savedCheatSets.value = CheatCodeManager.listSavedCheatGameIds(context)
+                syncCheatSetToTargetIfConnected(updated)
                 _snackbarMessage.value = "${newEntries.size} Online-Cheat(s) für ${current.gameId} geladen"
             } catch (e: Exception) {
                 _snackbarMessage.value = e.message ?: "Online-Cheat-Abruf fehlgeschlagen"

@@ -58,6 +58,25 @@ object CheatCodeManager {
     }
 
     /**
+     * Validates multiline Gecko code input and returns (validFormattedLines, invalidRawLines).
+     */
+    fun validateHexInput(rawText: String): Pair<List<String>, List<String>> {
+        val valid = mutableListOf<String>()
+        val invalid = mutableListOf<String>()
+        rawText.lines().forEach { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return@forEach
+            val match = GECKO_LINE_REGEX.matchEntire(trimmed)
+            if (match != null) {
+                valid.add("${match.groupValues[1].uppercase(Locale.US)} ${match.groupValues[2].uppercase(Locale.US)}")
+            } else {
+                invalid.add(trimmed)
+            }
+        }
+        return valid to invalid
+    }
+
+    /**
      * Parses standard Gecko `.txt` cheat format (`GAMEID\nGame Title\n\nCheat Name\nXXXXXXXX YYYYYYYY\n`).
      */
     fun parseGeckoTxt(
@@ -258,6 +277,7 @@ object CheatCodeManager {
                 gameId = obj.optString("gameId", cleanId),
                 gameTitle = obj.optString("gameTitle", fallbackTitle.ifBlank { cleanId }),
                 entries = list,
+                masterEnabled = obj.optBoolean("masterEnabled", true),
                 updatedAtMillis = obj.optLong("updatedAtMillis", file.lastModified())
             )
         }.getOrElse {
@@ -270,6 +290,7 @@ object CheatCodeManager {
         val obj = JSONObject().apply {
             put("gameId", cleanId)
             put("gameTitle", cheatSet.gameTitle)
+            put("masterEnabled", cheatSet.masterEnabled)
             put("updatedAtMillis", System.currentTimeMillis())
             put(
                 "entries",
@@ -350,6 +371,105 @@ object CheatCodeManager {
 
         saveCheatSetLocally(context, cheatSet)
         "codes/$cleanId.gct" to cheatSet.enabledCount
+    }
+
+    /**
+     * Synchronizes a game's cheat state to USB/SD (SAF):
+     * - Always updates `/txtcodes/<GAMEID>.txt` when entries exist.
+     * - Writes `/codes/<GAMEID>.gct` when `masterEnabled && enabledCount > 0`.
+     * - Deletes `/codes/<GAMEID>.gct` when disabled or no individual cheats are checked,
+     *   preserving `/txtcodes/<GAMEID>.txt` and local JSON so cheats can be re-enabled in 1 tap.
+     */
+    suspend fun syncCheatSetToTargetDrive(
+        context: Context,
+        targetRootUri: Uri,
+        cheatSet: GameCheatSet
+    ): String = withContext(Dispatchers.IO) {
+        val cleanId = Mq1Naming.sanitizeName(cheatSet.gameId.uppercase(Locale.US)).ifBlank {
+            throw IOException("Ungültige Game ID für Cheat-Sync")
+        }
+        val codesDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, listOf("codes"))
+        if (cheatSet.entries.isNotEmpty()) {
+            val txtDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, listOf("txtcodes"))
+            val txtBytes = serializeToGeckoTxt(cheatSet).toByteArray(Charsets.UTF_8)
+            val txtDoc = SafTreeHelper.createOrReplaceFile(context, txtDir, "$cleanId.txt", "text/plain")
+            runCatching {
+                context.contentResolver.openFileDescriptor(txtDoc.uri, "w")?.use { pfd ->
+                    BufferedOutputStream(FileOutputStream(pfd.fileDescriptor)).use { out ->
+                        out.write(txtBytes)
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        if (cheatSet.masterEnabled && cheatSet.enabledCount > 0) {
+            val gctBytes = compileToGctBytes(cheatSet.entries)
+            val gctDoc = SafTreeHelper.createOrReplaceFile(context, codesDir, "$cleanId.gct")
+            try {
+                context.contentResolver.openFileDescriptor(gctDoc.uri, "w")?.use { pfd ->
+                    BufferedOutputStream(FileOutputStream(pfd.fileDescriptor)).use { out ->
+                        out.write(gctBytes)
+                        out.flush()
+                    }
+                } ?: throw IOException("Konnte $cleanId.gct nicht schreiben")
+            } catch (t: Throwable) {
+                SafTreeHelper.deleteDocumentSafely(context, gctDoc.uri)
+                throw t
+            }
+            "codes/$cleanId.gct"
+        } else {
+            SafTreeHelper.deleteMatchingFilesCaseInsensitive(context, codesDir, setOf("$cleanId.gct"))
+            "deleted:codes/$cleanId.gct"
+        }
+    }
+
+    /**
+     * Permanently removes all cheats for a game: local JSON plus `/codes/<GAMEID>.gct`
+     * and `/txtcodes/<GAMEID>.txt` on the target drive (if connected).
+     */
+    suspend fun deleteAllCheatsForGame(
+        context: Context,
+        targetRootUri: Uri?,
+        gameId: String
+    ) = withContext(Dispatchers.IO) {
+        val cleanId = gameId.trim().uppercase(Locale.US)
+        val localFile = File(getCheatsDir(context), "$cleanId.json")
+        if (localFile.exists()) localFile.delete()
+
+        if (targetRootUri != null) {
+            val rootDoc = DocumentFile.fromTreeUri(context, targetRootUri)
+            if (rootDoc != null && rootDoc.canWrite()) {
+                val sanitizedId = Mq1Naming.sanitizeName(cleanId)
+                val codesDir = rootDoc.findFile("codes")
+                if (codesDir != null && codesDir.isDirectory) {
+                    SafTreeHelper.deleteMatchingFilesCaseInsensitive(context, codesDir, setOf("$sanitizedId.gct"))
+                }
+                val txtDir = rootDoc.findFile("txtcodes")
+                if (txtDir != null && txtDir.isDirectory) {
+                    SafTreeHelper.deleteMatchingFilesCaseInsensitive(context, txtDir, setOf("$sanitizedId.txt"))
+                }
+            }
+        }
+    }
+
+    /**
+     * Synchronizes all locally saved cheat sets onto a newly connected/selected USB/SD target drive.
+     */
+    suspend fun syncAllSavedCheatsToDrive(
+        context: Context,
+        targetRootUri: Uri
+    ): Int = withContext(Dispatchers.IO) {
+        val saved = listSavedCheatGameIds(context)
+        if (saved.isEmpty()) return@withContext 0
+        var syncedActive = 0
+        for (set in saved) {
+            runCatching {
+                syncCheatSetToTargetDrive(context, targetRootUri, set)
+                if (set.hasActiveCheats) syncedActive++
+            }
+        }
+        syncedActive
     }
 
     /**

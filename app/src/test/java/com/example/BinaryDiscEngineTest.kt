@@ -240,6 +240,38 @@ class BinaryDiscEngineTest {
     }
 
     @Test
+    fun cheatCodeManager_validatesHexLinesAndRespectsMasterToggle() {
+        val raw = """
+            0442d0c8 38000001
+            0442D0CC   98030000
+            0442D0CC98030000
+            INVALID LINE
+            04000000 1234
+            
+        """.trimIndent()
+        val (valid, invalid) = CheatCodeManager.validateHexInput(raw)
+        assertEquals(listOf("0442D0C8 38000001", "0442D0CC 98030000"), valid)
+        assertEquals(3, invalid.size)
+
+        val set = com.example.model.GameCheatSet(
+            gameId = "RMCE01",
+            gameTitle = "Mario Kart Wii",
+            entries = listOf(
+                com.example.model.CheatEntry(
+                    id = "c1",
+                    name = "Test",
+                    codeLines = valid,
+                    enabled = true
+                )
+            ),
+            masterEnabled = true
+        )
+        assertTrue(set.hasActiveCheats)
+        assertFalse(set.copy(masterEnabled = false).hasActiveCheats)
+        assertFalse(set.copy(entries = listOf(set.entries.first().copy(enabled = false))).hasActiveCheats)
+    }
+
+    @Test
     fun selectionToolkit_buildsPreviewPathAndDetectsDuplicates() {
         val sample = GameBackup(
             id = "1",

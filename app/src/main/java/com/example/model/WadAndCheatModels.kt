@@ -75,9 +75,11 @@ data class GameCheatSet(
     val gameId: String,
     val gameTitle: String,
     val entries: List<CheatEntry> = emptyList(),
+    val masterEnabled: Boolean = true,
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val enabledCount: Int get() = entries.count { it.enabled }
+    val hasActiveCheats: Boolean get() = masterEnabled && enabledCount > 0
 }
 
 data class StorageSpaceInfo(

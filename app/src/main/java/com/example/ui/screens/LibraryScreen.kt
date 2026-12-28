@@ -68,6 +68,7 @@ import com.example.R
 import com.example.io.BinaryUtils
 import com.example.model.ConsoleSystem
 import com.example.model.GameBackup
+import com.example.model.GameCheatSet
 import com.example.model.LibraryFilterOption
 import com.example.model.LibrarySortOrder
 import com.example.model.StorageSourceType
@@ -102,6 +103,9 @@ fun LibraryScreen(
     onVerifySelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     onOpenConversionTutorial: () -> Unit = {},
+    cheatSetsByGameId: Map<String, GameCheatSet> = emptyMap(),
+    onOpenCheats: ((GameBackup) -> Unit)? = null,
+    onToggleCheatsMaster: ((gameId: String, title: String, enabled: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val selectionMode = state.selectedIds.isNotEmpty()
@@ -495,6 +499,7 @@ fun LibraryScreen(
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(state.visibleBackups, key = { it.id }) { backup ->
+                                    val cSet = cheatSetsByGameId[backup.gameId.uppercase()]
                                     GameBackupCard(
                                         backup = backup,
                                         coverFilePath = state.coverPaths[backup.gameId],
@@ -502,7 +507,12 @@ fun LibraryScreen(
                                         selectionMode = selectionMode,
                                         onClick = { onCardClick(backup) },
                                         onLongClick = { onToggleSelect(backup.id) },
-                                        onTransferClick = { onTransferSingle(backup) }
+                                        onTransferClick = { onTransferSingle(backup) },
+                                        cheatSet = cSet,
+                                        onCheatClick = onOpenCheats?.let { cb -> { cb(backup) } },
+                                        onCheatQuickToggle = onToggleCheatsMaster?.let { cb ->
+                                            { enabled -> cb(backup.gameId, backup.displayTitle, enabled) }
+                                        }
                                     )
                                 }
                             }
@@ -513,6 +523,7 @@ fun LibraryScreen(
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(state.visibleBackups, key = { it.id }) { backup ->
+                                    val cSet = cheatSetsByGameId[backup.gameId.uppercase()]
                                     GameBackupCard(
                                         backup = backup,
                                         coverFilePath = state.coverPaths[backup.gameId],
@@ -520,7 +531,12 @@ fun LibraryScreen(
                                         selectionMode = selectionMode,
                                         onClick = { onCardClick(backup) },
                                         onLongClick = { onToggleSelect(backup.id) },
-                                        onTransferClick = { onTransferSingle(backup) }
+                                        onTransferClick = { onTransferSingle(backup) },
+                                        cheatSet = cSet,
+                                        onCheatClick = onOpenCheats?.let { cb -> { cb(backup) } },
+                                        onCheatQuickToggle = onToggleCheatsMaster?.let { cb ->
+                                            { enabled -> cb(backup.gameId, backup.displayTitle, enabled) }
+                                        }
                                     )
                                 }
                             }

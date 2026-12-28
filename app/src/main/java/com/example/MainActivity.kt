@@ -489,38 +489,50 @@ fun TinyWiiApp(
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (currentTab) {
-                        AppTab.LIBRARY -> LibraryScreen(
-                            state = uiState,
-                            onMountFolder = { mountFolderLauncher.launch(null) },
-                            onImportGames = { importGamesLauncher.launch(arrayOf("*/*")) },
-                            onPickTargetDrive = { targetDriveLauncher.launch(null) },
-                            onRescan = { viewModel.rescanLibrary() },
-                            onSourceTabChange = { viewModel.setSourceTab(it) },
-                            onSearchChange = { viewModel.setSearchQuery(it) },
-                            onFilterChange = { viewModel.setActiveFilterKey(it) },
-                            onSortChange = { viewModel.setSortOrder(it) },
-                            onCardClick = { viewModel.openDetail(it) },
-                            onTransferSingle = { backup ->
-                                when {
-                                    backup.isDirectConvertible() -> quickConvertBackup = backup
-                                    com.example.model.DemoLibraryFixtures.isDemoBackup(backup) ->
-                                        viewModel.simulateDemoTransfer(backup)
-                                    else -> viewModel.openTransferDialogForSingle(backup)
+                        AppTab.LIBRARY -> {
+                            val cheatSetsByGameId = remember(toolsState.savedCheatSets) {
+                                toolsState.savedCheatSets.associateBy { it.gameId.uppercase() }
+                            }
+                            LibraryScreen(
+                                state = uiState,
+                                onMountFolder = { mountFolderLauncher.launch(null) },
+                                onImportGames = { importGamesLauncher.launch(arrayOf("*/*")) },
+                                onPickTargetDrive = { targetDriveLauncher.launch(null) },
+                                onRescan = { viewModel.rescanLibrary() },
+                                onSourceTabChange = { viewModel.setSourceTab(it) },
+                                onSearchChange = { viewModel.setSearchQuery(it) },
+                                onFilterChange = { viewModel.setActiveFilterKey(it) },
+                                onSortChange = { viewModel.setSortOrder(it) },
+                                onCardClick = { viewModel.openDetail(it) },
+                                onTransferSingle = { backup ->
+                                    when {
+                                        backup.isDirectConvertible() -> quickConvertBackup = backup
+                                        com.example.model.DemoLibraryFixtures.isDemoBackup(backup) ->
+                                            viewModel.simulateDemoTransfer(backup)
+                                        else -> viewModel.openTransferDialogForSingle(backup)
+                                    }
+                                },
+                                onToggleSelect = { viewModel.toggleSelection(it) },
+                                onSelectAll = { viewModel.selectAllVisible() },
+                                onClearSelection = { viewModel.clearSelection() },
+                                onTransferSelected = { viewModel.openTransferDialogForSelection() },
+                                onVerifySelected = { viewModel.verifySelected(fullHash = true) },
+                                onDeleteSelected = {
+                                    val selectedList = uiState.allBackups.filter { it.id in uiState.selectedIds }
+                                    if (selectedList.isNotEmpty()) {
+                                        viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(selectedList))
+                                    }
+                                },
+                                onOpenConversionTutorial = { showConversionTutorial = true },
+                                cheatSetsByGameId = cheatSetsByGameId,
+                                onOpenCheats = { backup ->
+                                    viewModel.openCheatManager(backup.gameId, backup.displayTitle)
+                                },
+                                onToggleCheatsMaster = { gid, title, enabled ->
+                                    viewModel.toggleCheatMasterEnabled(gid, title, enabled)
                                 }
-                            },
-                            onToggleSelect = { viewModel.toggleSelection(it) },
-                            onSelectAll = { viewModel.selectAllVisible() },
-                            onClearSelection = { viewModel.clearSelection() },
-                            onTransferSelected = { viewModel.openTransferDialogForSelection() },
-                            onVerifySelected = { viewModel.verifySelected(fullHash = true) },
-                            onDeleteSelected = {
-                                val selectedList = uiState.allBackups.filter { it.id in uiState.selectedIds }
-                                if (selectedList.isNotEmpty()) {
-                                    viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(selectedList))
-                                }
-                            },
-                            onOpenConversionTutorial = { showConversionTutorial = true }
-                        )
+                            )
+                        }
 
                         AppTab.HOMEBREW -> HomebrewScreen(
                             uiState = homebrewState,
@@ -651,6 +663,9 @@ fun TinyWiiApp(
                             },
                             onOpenCheatManager = { gid, title ->
                                 viewModel.openCheatManager(gid, title)
+                            },
+                            onToggleCheatMaster = { gid, title, enabled ->
+                                viewModel.toggleCheatMasterEnabled(gid, title, enabled)
                             },
                             onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
                             onOpenOnboardingGuide = { viewModel.openOnboardingGuide() },
@@ -839,11 +854,18 @@ fun TinyWiiApp(
                     isFetchingOnline = toolsState.isFetchingCheats,
                     settings = uiState.settings,
                     onDismiss = { viewModel.closeCheatManager() },
+                    onToggleMasterEnabled = { enabled ->
+                        viewModel.toggleCheatMasterEnabled(cheatSet.gameId, cheatSet.gameTitle, enabled)
+                    },
                     onToggleEntry = { viewModel.toggleCheatEntry(it) },
                     onAddCustomEntry = { name, hex, note ->
                         viewModel.addCustomCheatEntry(name, hex, note)
                     },
+                    onUpdateEntry = { entryId, name, hex, note ->
+                        viewModel.updateCheatEntry(entryId, name, hex, note)
+                    },
                     onDeleteEntry = { viewModel.deleteCheatEntry(it) },
+                    onDeleteAllCheats = { viewModel.deleteAllCheatsForGame(cheatSet.gameId) },
                     onImportCheatFile = { importCheatFileLauncher.launch(arrayOf("*/*")) },
                     onFetchOnline = { viewModel.fetchOnlineCheats() },
                     onPickTargetDest = { cb ->

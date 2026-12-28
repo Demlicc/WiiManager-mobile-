@@ -520,6 +520,7 @@ fun CheatManagerPickerDialog(
     backups: List<GameBackup>,
     savedCheatSets: List<GameCheatSet>,
     onOpenCheatManager: (String, String) -> Unit,
+    onToggleCheatMaster: (gameId: String, title: String, enabled: Boolean) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -543,7 +544,8 @@ fun CheatManagerPickerDialog(
                     onOpenCheatManager = { gameId, title ->
                         onDismiss()
                         onOpenCheatManager(gameId, title)
-                    }
+                    },
+                    onToggleMasterEnabled = onToggleCheatMaster
                 )
             }
         },
