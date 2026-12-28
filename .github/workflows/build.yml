@@ -32,6 +32,9 @@ jobs:
       - name: Prepare signing keystores
         id: signing
         env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -52,8 +55,13 @@ jobs:
             fi
           fi
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
+          EFFECTIVE_B64="${SIGNING_KEYSTORE_BASE64:-$KEYSTORE_BASE64}"
+          EFFECTIVE_STORE_PW="${SIGNING_STORE_PASSWORD:-$STORE_PASSWORD}"
+          EFFECTIVE_KEY_PW="${SIGNING_KEY_PASSWORD:-$KEY_PASSWORD}"
+
+          if [ -n "$EFFECTIVE_B64" ] && [ -n "$EFFECTIVE_STORE_PW" ] && [ -n "$EFFECTIVE_KEY_PW" ]; then
+            mkdir -p app
+            printf '%s' "$EFFECTIVE_B64" | tr -d '\r\n ' | base64 --decode > "${{ github.workspace }}/app/release-keystore.jks"
             echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
             echo "apk_variant=release (signed)" >> "$GITHUB_OUTPUT"
           else
@@ -70,9 +78,9 @@ jobs:
       - name: Build Signed Release APK
         if: steps.signing.outputs.has_release_signing == 'true'
         env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/app/release-keystore.jks
+          STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease --stacktrace
           mkdir -p dist
