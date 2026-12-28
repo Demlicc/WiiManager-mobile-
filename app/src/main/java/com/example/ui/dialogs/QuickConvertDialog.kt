@@ -131,8 +131,13 @@ fun GameBackup.isDirectConvertible(): Boolean = when {
     else -> false
 }
 
+fun GameBackup.usesDirectArchiveStreaming(): Boolean {
+    if (format != DiscFormat.ZIP_ROM) return false
+    return EmulatorRomSupport.canDirectStreamArchiveEntry(system, archiveInnerFormatToken())
+}
+
 /**
- * Concise source format badge shown on every library card (e.g. ".ZIP (BIN/CUE)", ".V64", ".RVZ").
+ * Concise source format badge shown on every library card (e.g. ".7Z → RVZ", ".ZIP → BIN+CUE", ".7Z → V64").
  */
 fun GameBackup.cardFormatBadgeText(): String {
     val fileExt = primaryFileName.substringAfterLast('.', "").lowercase()
@@ -140,16 +145,16 @@ fun GameBackup.cardFormatBadgeText(): String {
         primaryFileName.lowercase().endsWith(".nkit.iso") -> ".NKIT"
         format == DiscFormat.ZIP_ROM -> {
             val container = if (fileExt in setOf("zip", "7z", "gz")) ".${fileExt.uppercase()}" else ".ZIP"
-            val inner = archiveInnerFormatToken()
+            val inner = archiveInnerFormatToken()?.replace("/", "+")
             when {
                 system == ConsoleSystem.ARCADE -> "ARCADE $container"
-                inner != null -> "$container ($inner)"
+                inner != null -> "$container → $inner"
                 else -> container
             }
         }
         format == DiscFormat.CUE_BIN -> {
             val hasCue = parts.any { it.fileName.endsWith(".cue", ignoreCase = true) }
-            if (hasCue) "BIN/CUE" else ".BIN"
+            if (hasCue) "BIN+CUE" else ".BIN"
         }
         format == DiscFormat.RVZ -> ".RVZ"
         format == DiscFormat.WIA -> ".WIA"
@@ -318,6 +323,41 @@ fun QuickConvertDialog(
                             label = stringResource(R.string.convert_dialog_target_drive_label),
                             value = settings.targetDriveName ?: stringResource(R.string.convert_dialog_no_drive)
                         )
+                    }
+                }
+
+                if (backup.format == DiscFormat.ZIP_ROM && backup.system != ConsoleSystem.ARCADE) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = wii.cyanGlowSubtle,
+                        border = BorderStroke(1.dp, wii.accentCyan.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = wii.accentCyan,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (backup.usesDirectArchiveStreaming()) {
+                                        R.string.convert_note_direct_streaming
+                                    } else {
+                                        R.string.convert_note_smart_temp
+                                    }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 

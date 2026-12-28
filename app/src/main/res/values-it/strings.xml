@@ -513,4 +513,6 @@
     <string name="cheats_tools_open_button">Apri</string>
     <string name="cheats_tools_edit_button">Modifica</string>
     <string name="cheats_tools_entry_summary">%1$d di %2$d attivi</string>
+    <string name="convert_note_direct_streaming">Streaming diretto su USB/SD: 0 MB di spazio temporaneo sul telefono.</string>
+    <string name="convert_note_smart_temp">Estrazione temporanea intelligente: viene estratto solo questo disco ed eliminato subito dopo la conversione.</string>
 </resources>

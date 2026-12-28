@@ -3755,6 +3755,44 @@ class BinaryDiscEngineTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun universalArchive_filtersJunkSelectsDirectStreamingAndBuildsMultiTrackCue() {
+        // 1. Junk filter skips nested macOS metadata, docs, images, and traversal paths
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("__MACOSX/game/._mario.rvz"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("pack/__MACOSX/foo.bin"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("sub/.DS_Store"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("readme.txt"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("info/release.nfo"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("cover/box.png"))
+        assertTrue(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("../escape.iso"))
+        assertFalse(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("roms/Mario Kart Wii.rvz"))
+        assertFalse(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("disc/Track 01.bin"))
+        assertFalse(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("disc/Crash.cue"))
+        assertFalse(com.example.tools.EmulatorRomSupport.isJunkArchiveEntry("n64/Zelda.v64"))
+
+        // 2. Direct streaming (0 MB temp) only for sequential formats; smart temp for random-access
+        assertTrue(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.WII, "wbfs"))
+        assertTrue(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.GAMECUBE, "iso"))
+        assertTrue(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.GAMECUBE, "gcm"))
+        assertTrue(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.N64, "v64"))
+        assertTrue(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.PS1, "bin"))
+        assertFalse(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.WII, "rvz"))
+        assertFalse(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.WII, "wia"))
+        assertFalse(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.WII, "iso"))
+        assertFalse(com.example.tools.EmulatorRomSupport.canDirectStreamArchiveEntry(ConsoleSystem.GAMECUBE, "rvz"))
+
+        // 3. Multi-track PS1 Auto-CUE emits Track 01 MODE2/2352 and subsequent AUDIO tracks
+        val multiCue = com.example.tools.EmulatorRomSupport.buildMultiTrackCueSheetContent(
+            listOf("Ridge Racer (Track 1).bin", "Ridge Racer (Track 2).bin", "Ridge Racer (Track 3).bin")
+        )
+        assertTrue(multiCue.contains("FILE \"Ridge Racer (Track 1).bin\" BINARY"))
+        assertTrue(multiCue.contains("TRACK 01 MODE2/2352"))
+        assertTrue(multiCue.contains("FILE \"Ridge Racer (Track 2).bin\" BINARY"))
+        assertTrue(multiCue.contains("TRACK 02 AUDIO"))
+        assertTrue(multiCue.contains("FILE \"Ridge Racer (Track 3).bin\" BINARY"))
+        assertTrue(multiCue.contains("TRACK 03 AUDIO"))
+    }
 }
 
 

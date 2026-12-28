@@ -346,26 +346,63 @@ class JobQueueManager(
             return
         }
 
-        // Wii / GameCube disc inside .zip/.7z/.gz archive -> extract temp file, then reuse untouched disc engine
+        // Wii / GameCube disc inside .zip/.7z/.gz archive:
+        // - Sequential (.wbfs for Wii, .iso/.gcm for GameCube): 0 MB direct streaming to USB/SD
+        // - Random-access (.rvz/.wia/.gcz/.ciso or Wii .iso->.wbfs): smart temp in wmm_stream_tmp with auto-cleanup
         if (backup.system.isNintendoDisc && backup.format == DiscFormat.ZIP_ROM) {
+            val innerExtFromLabel = backup.compressionLabel
+                ?.takeIf { it.contains("→") }
+                ?.substringAfter("→")
+                ?.substringBefore("(")
+                ?.trim()
+                ?.trimStart('.')
+                ?.lowercase()
+            val canStreamDirect = EmulatorRomSupport.canDirectStreamArchiveEntry(backup.system, innerExtFromLabel)
             enqueueInternal(
                 title = backup.displayTitle,
                 gameId = backup.gameId,
                 operation = JobOperationType.EXTRACT_RETRO_ZIP,
                 sourceSummary = "${backup.systemDisplayLabel} • ${backup.format.name} (${BinaryUtils.formatByteSize(backup.totalSizeBytes)})",
-                targetSummary = "$targetRootName (${if (backup.system == ConsoleSystem.GAMECUBE) "/games/game.iso" else "/wbfs/*.wbfs"})",
+                targetSummary = if (canStreamDirect) {
+                    "$targetRootName (${if (backup.system == ConsoleSystem.GAMECUBE) "/games/game.iso" else "/wbfs/*.wbfs"} • 0 MB Temp)"
+                } else {
+                    "$targetRootName (${if (backup.system == ConsoleSystem.GAMECUBE) "/games/game.iso" else "/wbfs/*.wbfs"})"
+                },
                 totalBytes = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
             ) { jobId ->
                 val baseListener = createProgressListener(jobId)
-                val tempFile = File.createTempFile("wmm_disc_", ".tmp", context.cacheDir)
+                if (canStreamDirect) {
+                    val baseSegments = resolveGameBaseSubdir(targetRootUri, targetRootName, backup.system)
+                    val (resolvedId, relOut, written) = EmulatorRomSupport.streamNintendoSequentialDiscFromArchive(
+                        context = context,
+                        srcUri = Uri.parse(backup.primaryUriString),
+                        archiveFileName = backup.primaryFileName,
+                        targetRootUri = targetRootUri,
+                        baseSubdirSegments = baseSegments,
+                        fallbackSystem = backup.system,
+                        fallbackGameId = backup.gameId,
+                        fallbackTitle = backup.displayTitle,
+                        customFolderName = customFolderName,
+                        customFileBaseName = customFileBaseName,
+                        expectedBytes = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes),
+                        progressListener = baseListener
+                    )
+                    autoDeploySavedCheatsIfPresent(targetRootUri, resolvedId, backup.system)
+                    return@enqueueInternal "Direkt-Streaming (0 MB Temp): $relOut (${BinaryUtils.formatByteSize(written)})"
+                }
+
+                val expectedTempBytes = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
+                EmulatorRomSupport.ensureTempSpaceAvailable(context, expectedTempBytes, backup.primaryFileName)
+                val tempDir = EmulatorRomSupport.getStreamTempDir(context)
+                val tempFile = File.createTempFile("wmm_disc_", ".tmp", tempDir)
                 try {
                     val (innerName, extractedBytes) = EmulatorRomSupport.extractFirstMatchingDiscEntryToTempFile(
                         context = context,
                         srcUri = Uri.parse(backup.primaryUriString),
                         archiveFileName = backup.primaryFileName,
                         targetTempFile = tempFile,
-                        expectedBytes = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes),
-                        ioBufferSizeBytes = settings.ioBufferSizeKb * 1024,
+                        expectedBytes = expectedTempBytes,
+                        ioBufferSizeBytes = EmulatorRomSupport.ARCHIVE_STREAM_BUFFER_BYTES,
                         progressListener = baseListener
                     )
                     val tempUri = Uri.fromFile(tempFile)

@@ -229,6 +229,9 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             }
         )
         viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.tools.EmulatorRomSupport.cleanupStreamTempDir(context)
+            }
             val initialSettings = settingsRepo.settingsFlow.first()
             if (!initialSettings.hasSeenOnboarding) {
                 _showOnboardingGuide.value = true

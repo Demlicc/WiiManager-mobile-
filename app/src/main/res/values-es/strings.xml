@@ -513,4 +513,6 @@
     <string name="cheats_tools_open_button">Abrir</string>
     <string name="cheats_tools_edit_button">Editar</string>
     <string name="cheats_tools_entry_summary">%1$d de %2$d activos</string>
+    <string name="convert_note_direct_streaming">Transmisión directa a USB/SD: 0 MB de espacio temporal en el teléfono.</string>
+    <string name="convert_note_smart_temp">Extracción temporal inteligente: solo se extrae este disco y se elimina al terminar.</string>
 </resources>

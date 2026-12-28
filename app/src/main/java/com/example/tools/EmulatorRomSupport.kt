@@ -115,9 +115,77 @@ object EmulatorRomSupport {
             HOMEBREW_EXTENSIONS
 
     val ARCHIVE_EXTENSIONS = setOf("zip", "7z", "gz")
+    const val STREAM_TEMP_DIR_NAME = "wmm_stream_tmp"
+    const val ARCHIVE_STREAM_BUFFER_BYTES = 256 * 1024
+    private const val TEMP_SPACE_SAFETY_MARGIN_BYTES = 32L * 1024L * 1024L
+
+    private val JUNK_ARCHIVE_EXTENSIONS = setOf(
+        "txt", "nfo", "url", "jpg", "jpeg", "png", "md", "pdf", "sfv", "diz", "ini", "bmp", "gif"
+    )
+    private val JUNK_ARCHIVE_NAMES = setOf(
+        ".ds_store", "thumbs.db", "desktop.ini", "folder.jpg", "cover.jpg"
+    )
 
     val ALL_SCAN_RETRO_EXTENSIONS: Set<String> =
         ALL_UNAMBIGUOUS_RETRO_EXTENSIONS + DISC_SHEET_EXTENSIONS + CHD_EXTENSIONS + ARCHIVE_EXTENSIONS
+
+    fun isJunkArchiveEntry(rawPath: String): Boolean {
+        val normalized = rawPath.replace('\\', '/').trim('/')
+        if (normalized.isEmpty() || normalized.endsWith("/")) return true
+        val lower = normalized.lowercase()
+        if (lower.startsWith("__macosx/") || lower.contains("/__macosx/")) return true
+        if (lower.contains("..")) return true
+        val leaf = normalized.substringAfterLast('/')
+        val leafLower = leaf.lowercase()
+        if (leaf.isEmpty() || leaf.startsWith(".")) return true
+        if (leafLower in JUNK_ARCHIVE_NAMES) return true
+        val ext = leafLower.substringAfterLast('.', "")
+        if (ext == leafLower) return false
+        return ext in JUNK_ARCHIVE_EXTENSIONS
+    }
+
+    fun getStreamTempDir(context: Context): File {
+        return File(context.cacheDir, STREAM_TEMP_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    fun cleanupStreamTempDir(context: Context): Int {
+        val dir = File(context.cacheDir, STREAM_TEMP_DIR_NAME)
+        if (!dir.exists()) return 0
+        var removed = 0
+        dir.walkBottomUp().forEach { f ->
+            if (f != dir && f.delete()) removed++
+        }
+        return removed
+    }
+
+    fun ensureTempSpaceAvailable(context: Context, requiredBytes: Long, label: String) {
+        if (requiredBytes <= 0L) return
+        val dir = getStreamTempDir(context)
+        val usable = dir.usableSpace
+        val needed = requiredBytes + TEMP_SPACE_SAFETY_MARGIN_BYTES
+        if (usable in 1L until needed) {
+            throw IOException(
+                "Nicht genug freier Speicher für $label: benötigt ${com.example.io.BinaryUtils.formatByteSize(needed)}, verfügbar ${com.example.io.BinaryUtils.formatByteSize(usable)}."
+            )
+        }
+    }
+
+    /**
+     * Returns true when an archive entry can be streamed sequentially straight to USB/SD (SAF)
+     * with 0 MB temporary phone storage. Returns false when random-access seeking is needed
+     * (e.g. .rvz/.wia/.gcz/.ciso or Wii .iso conversion to .wbfs).
+     */
+    fun canDirectStreamArchiveEntry(system: ConsoleSystem, innerExt: String?): Boolean {
+        val ext = innerExt?.trim()?.trimStart('.')?.lowercase().orEmpty()
+        if (system.isRetroEmulator) return true
+        return when (system) {
+            ConsoleSystem.WII -> ext == "wbfs"
+            ConsoleSystem.GAMECUBE -> ext == "iso" || ext == "gcm"
+            else -> false
+        }
+    }
 
     private val ARCADE_INNER_EXTS = setOf(
         "rom", "bin", "prom", "68k", "z80", "prg", "chr", "snd", "pcm", "adpcm",
@@ -480,6 +548,22 @@ object EmulatorRomSupport {
         return "FILE \"$safeName\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n"
     }
 
+    fun buildMultiTrackCueSheetContent(binFileNames: List<String>): String {
+        if (binFileNames.size <= 1) {
+            return buildCueSheetContent(binFileNames.firstOrNull().orEmpty())
+        }
+        val sb = StringBuilder()
+        binFileNames.forEachIndexed { idx, rawName ->
+            val safeName = rawName.substringAfterLast('/').substringAfterLast('\\').replace("\"", "")
+            val trackNum = String.format("%02d", idx + 1)
+            val trackType = if (idx == 0) "MODE2/2352" else "AUDIO"
+            sb.append("FILE \"$safeName\" BINARY\r\n")
+            sb.append("  TRACK $trackNum $trackType\r\n")
+            sb.append("    INDEX 01 00:00:00\r\n")
+        }
+        return sb.toString()
+    }
+
     /**
      * Detects whether a disc image header (inside a .zip/.7z or standalone) belongs to
      * GameCube (Magic 0xC2339F3D), Wii (Magic 0x5D1C9EA3), or PlayStation 1.
@@ -637,12 +721,7 @@ object EmulatorRomSupport {
     ): ZipRomInspection {
         val cleanNames = entryNames
             .map { it.replace('\\', '/').trim('/') }
-            .filter { name ->
-                name.isNotEmpty() &&
-                    !name.endsWith("/") &&
-                    !name.startsWith("__MACOSX/", ignoreCase = true) &&
-                    !name.substringAfterLast('/').startsWith(".")
-            }
+            .filter { name -> !isJunkArchiveEntry(name) }
 
         if (cleanNames.isEmpty()) {
             return ZipRomInspection(false, ConsoleSystem.UNKNOWN, null, null, 0, 0L, false, null)
@@ -914,7 +993,55 @@ object EmulatorRomSupport {
     }
 
     /**
-     * Inspects a .7z archive header using Apache Commons Compress SevenZFile without decompressing payloads.
+     * Inspects a .gz archive from SAF and peeks up to 64 KiB of inner disc headers when needed
+     * so `.iso.gz` / `.rvz.gz` / `.bin.gz` are classified by magic bytes without temp files.
+     */
+    fun inspectGzArchiveForRetroRom(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        relativeFolder: String,
+        customEmulators: List<CustomEmulatorConfig> = emptyList()
+    ): ZipRomInspection {
+        val innerName = if (fileName.endsWith(".gz", ignoreCase = true)) {
+            fileName.dropLast(3)
+        } else {
+            fileName
+        }
+        if (innerName.isBlank() || !innerName.contains('.')) {
+            return ZipRomInspection(false, ConsoleSystem.UNKNOWN, null, null, 0, 0L, false, null)
+        }
+        val ext = innerName.substringAfterLast('.', "").lowercase()
+        val headerHints = HashMap<String, ByteArray>()
+        if (ext in DISC_ARCHIVE_INNER_EXTENSIONS || ext == "bin") {
+            runCatching {
+                val peekLimit = if (ext == "iso" || ext == "bin") 65_536 else 2_048
+                context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                    GZIPInputStream(BufferedInputStream(rawIn, 64 * 1024)).use { gzis ->
+                        val buf = ByteArray(peekLimit)
+                        var total = 0
+                        while (total < peekLimit) {
+                            val n = gzis.read(buf, total, peekLimit - total)
+                            if (n <= 0) break
+                            total += n
+                        }
+                        if (total > 0) headerHints[innerName] = buf.copyOf(total)
+                    }
+                }
+            }
+        }
+        val base = classifyZipEntryNames(listOf(innerName), relativeFolder, 0L, customEmulators, headerHints)
+        if (!base.isSupportedRomArchive) return base
+        return base.copy(
+            defaultExtractZip = true,
+            summaryLabel = base.summaryLabel?.replaceFirst("ZIP →", "GZ →") ?: "GZ → $innerName"
+        )
+    }
+
+    /**
+     * Inspects a .7z archive header using Apache Commons Compress SevenZFile and peeks up to 64 KiB
+     * of the first disc image entry header in RAM so Wii (0x5D1C9EA3) vs GameCube (0xC2339F3D)
+     * vs PS1 discs inside .7z are accurately classified without full extraction.
      */
     fun inspectSevenZipForRetroRom(
         context: Context,
@@ -925,17 +1052,38 @@ object EmulatorRomSupport {
         return runCatching {
             withSevenZFile(context, uri) { sevenZ ->
                 val names = mutableListOf<String>()
+                val headerHints = HashMap<String, ByteArray>()
                 var uncompressed = 0L
                 var count = 0
-                for (entry in sevenZ.entries) {
-                    if (count >= 512) break
+                var peekedDiscHeader = false
+                while (count < 512) {
+                    val entry = sevenZ.nextEntry ?: break
                     if (!entry.isDirectory) {
-                        names.add(entry.name)
+                        val cleanName = entry.name.replace('\\', '/').trim('/')
+                        names.add(cleanName)
                         if (entry.size > 0L) uncompressed += entry.size
+                        val ext = cleanName.substringAfterLast('.', "").lowercase()
+                        val needsPeek = !peekedDiscHeader &&
+                            !isJunkArchiveEntry(cleanName) &&
+                            (ext in DISC_ARCHIVE_INNER_EXTENSIONS || ext == "bin")
+                        if (needsPeek) {
+                            val peekLimit = if (ext == "iso" || ext == "bin") 65_536 else 2_048
+                            val buf = ByteArray(peekLimit)
+                            var total = 0
+                            while (total < peekLimit) {
+                                val n = sevenZ.read(buf, total, peekLimit - total)
+                                if (n <= 0) break
+                                total += n
+                            }
+                            if (total > 0) {
+                                headerHints[cleanName] = buf.copyOf(total)
+                                peekedDiscHeader = true
+                            }
+                        }
                     }
                     count++
                 }
-                val base = classifyZipEntryNames(names, relativeFolder, uncompressed, customEmulators)
+                val base = classifyZipEntryNames(names, relativeFolder, uncompressed, customEmulators, headerHints)
                 if (!base.isSupportedRomArchive) {
                     base
                 } else {
@@ -962,7 +1110,7 @@ object EmulatorRomSupport {
     ): ZipRomInspection {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "7z" -> inspectSevenZipForRetroRom(context, uri, relativeFolder, customEmulators)
-            "gz" -> inspectGzForRetroRom(fileName, relativeFolder, customEmulators)
+            "gz" -> inspectGzArchiveForRetroRom(context, uri, fileName, relativeFolder, customEmulators)
             else -> inspectZipForRetroRom(context, uri, relativeFolder, customEmulators)
         }
     }
@@ -987,12 +1135,19 @@ object EmulatorRomSupport {
             runCatching { pfd.close() }
         }
 
-        // Fallback for non-seekable SAF document providers: stage into cacheDir and always clean up
-        val tmp = File.createTempFile("wmm_7z_", ".7z", context.cacheDir)
+        // Fallback for non-seekable SAF document providers: stage into wmm_stream_tmp and always clean up
+        val tmpDir = getStreamTempDir(context)
+        val srcSize = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+        }.getOrDefault(0L)
+        if (srcSize > 0L) {
+            ensureTempSpaceAvailable(context, srcSize, ".7z-Archiv")
+        }
+        val tmp = File.createTempFile("wmm_7z_", ".7z", tmpDir)
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                BufferedOutputStream(FileOutputStream(tmp), 512 * 1024).use { out ->
-                    input.copyTo(out, 256 * 1024)
+                BufferedOutputStream(FileOutputStream(tmp), ARCHIVE_STREAM_BUFFER_BYTES).use { out ->
+                    input.copyTo(out, ARCHIVE_STREAM_BUFFER_BYTES)
                     out.flush()
                 }
             } ?: throw IOException("Konnte .7z-Archiv nicht öffnen")
@@ -1136,6 +1291,7 @@ object EmulatorRomSupport {
                 val expectedTotal = backup.virtualDiscSizeBytes.coerceAtLeast(backup.totalSizeBytes)
                 val reporter = ThrottledProgressReporter(expectedTotal, progressListener)
                 var totalWritten = 0L
+                val streamBufSize = ARCHIVE_STREAM_BUFFER_BYTES
 
                 when (archiveExt) {
                     "gz" -> {
@@ -1143,7 +1299,7 @@ object EmulatorRomSupport {
                             backup.primaryFileName.dropLast(3).ifBlank { "rom.bin" }
                         )
                         context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
-                            GZIPInputStream(BufferedInputStream(rawIn, minOf(safeBufSize, 2 * 1024 * 1024))).use { gzis ->
+                            GZIPInputStream(BufferedInputStream(rawIn, streamBufSize)).use { gzis ->
                                 val (outName, converted) = writeStreamWithOptionalN64Conversion(
                                     context = context,
                                     input = gzis,
@@ -1151,7 +1307,7 @@ object EmulatorRomSupport {
                                     originalLeafName = innerName,
                                     isN64System = backup.system == ConsoleSystem.N64,
                                     autoConvertN64ToZ64 = autoConvertN64ToZ64,
-                                    bufferSize = safeBufSize,
+                                    bufferSize = streamBufSize,
                                     onCreatedUri = { createdUris.add(it) },
                                     onDeltaWritten = { delta, name ->
                                         totalWritten += delta
@@ -1170,14 +1326,9 @@ object EmulatorRomSupport {
                                 val entry = sevenZ.nextEntry ?: break
                                 if (entry.isDirectory) continue
                                 val rawName = entry.name.replace('\\', '/').trim('/')
-                                if (rawName.isEmpty() ||
-                                    rawName.startsWith("__MACOSX/", ignoreCase = true) ||
-                                    rawName.contains("..")
-                                ) continue
+                                if (isJunkArchiveEntry(rawName)) continue
                                 val leafName = sanitizeOutputFileName(rawName.substringAfterLast('/'))
-                                if (leafName.isEmpty() || leafName.startsWith(".") ||
-                                    leafName.equals("Thumbs.db", ignoreCase = true)
-                                ) continue
+                                if (leafName.isEmpty()) continue
 
                                 val entryStream = object : InputStream() {
                                     override fun read(): Int {
@@ -1196,7 +1347,7 @@ object EmulatorRomSupport {
                                     originalLeafName = leafName,
                                     isN64System = backup.system == ConsoleSystem.N64,
                                     autoConvertN64ToZ64 = autoConvertN64ToZ64,
-                                    bufferSize = safeBufSize,
+                                    bufferSize = streamBufSize,
                                     onCreatedUri = { createdUris.add(it) },
                                     onDeltaWritten = { delta, name ->
                                         totalWritten += delta
@@ -1210,7 +1361,7 @@ object EmulatorRomSupport {
                     }
                     else -> {
                         context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
-                            ZipInputStream(BufferedInputStream(rawIn, minOf(safeBufSize, 2 * 1024 * 1024))).use { zis ->
+                            ZipInputStream(BufferedInputStream(rawIn, streamBufSize)).use { zis ->
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
                                     val entry = zis.nextEntry ?: break
@@ -1219,17 +1370,12 @@ object EmulatorRomSupport {
                                         continue
                                     }
                                     val rawName = entry.name.replace('\\', '/').trim('/')
-                                    if (rawName.isEmpty() ||
-                                        rawName.startsWith("__MACOSX/", ignoreCase = true) ||
-                                        rawName.contains("..")
-                                    ) {
+                                    if (isJunkArchiveEntry(rawName)) {
                                         zis.closeEntry()
                                         continue
                                     }
                                     val leafName = sanitizeOutputFileName(rawName.substringAfterLast('/'))
-                                    if (leafName.isEmpty() || leafName.startsWith(".") ||
-                                        leafName.equals("Thumbs.db", ignoreCase = true)
-                                    ) {
+                                    if (leafName.isEmpty()) {
                                         zis.closeEntry()
                                         continue
                                     }
@@ -1241,7 +1387,7 @@ object EmulatorRomSupport {
                                         originalLeafName = leafName,
                                         isN64System = backup.system == ConsoleSystem.N64,
                                         autoConvertN64ToZ64 = autoConvertN64ToZ64,
-                                        bufferSize = safeBufSize,
+                                        bufferSize = streamBufSize,
                                         onCreatedUri = { createdUris.add(it) },
                                         onDeltaWritten = { delta, name ->
                                             totalWritten += delta
@@ -1377,7 +1523,9 @@ object EmulatorRomSupport {
     ): String? {
         val hasCue = writtenNames.any { it.endsWith(".cue", ignoreCase = true) }
         if (hasCue) return null
-        val firstBin = writtenNames.firstOrNull { it.endsWith(".bin", ignoreCase = true) } ?: return null
+        val binFiles = writtenNames.filter { it.endsWith(".bin", ignoreCase = true) }.sorted()
+        if (binFiles.isEmpty()) return null
+        val firstBin = binFiles.first()
         val cueFileName = sanitizeOutputFileName("${firstBin.substringBeforeLast('.')}.cue")
         val cueDoc = SafTreeHelper.createOrReplaceFile(
             context = context,
@@ -1386,12 +1534,175 @@ object EmulatorRomSupport {
             mimeType = "text/plain"
         )
         onCreatedUri(cueDoc.uri)
-        val cueBytes = buildCueSheetContent(firstBin).toByteArray(Charsets.UTF_8)
+        val cueBytes = buildMultiTrackCueSheetContent(binFiles).toByteArray(Charsets.UTF_8)
         context.contentResolver.openOutputStream(cueDoc.uri)?.use { os ->
             os.write(cueBytes)
             os.flush()
         } ?: throw IOException("Konnte Auto-CUE nicht schreiben: $cueFileName")
         return cueFileName
+    }
+
+    /**
+     * Streams a ready-to-play sequential Nintendo disc (.wbfs for Wii, .iso/.gcm for GameCube)
+     * directly from a .zip/.7z/.gz decompression stream to USB/SD (SAF) using a 256 KB buffer
+     * and 0 MB temporary phone storage.
+     */
+    suspend fun streamNintendoSequentialDiscFromArchive(
+        context: Context,
+        srcUri: Uri,
+        archiveFileName: String,
+        targetRootUri: Uri,
+        baseSubdirSegments: List<String>,
+        fallbackSystem: ConsoleSystem,
+        fallbackGameId: String,
+        fallbackTitle: String,
+        customFolderName: String? = null,
+        customFileBaseName: String? = null,
+        expectedBytes: Long,
+        progressListener: TransferProgressListener? = null
+    ): Triple<String, String, Long> {
+        val archiveExt = archiveFileName.substringAfterLast('.', "").lowercase()
+        val reporter = ThrottledProgressReporter(expectedBytes.coerceAtLeast(1L), progressListener)
+        val buffer = ByteArray(ARCHIVE_STREAM_BUFFER_BYTES)
+
+        suspend fun streamEntryToSaf(input: InputStream, entryLeafName: String): Triple<String, String, Long> {
+            val ext = entryLeafName.substringAfterLast('.', "").lowercase()
+            val peekLimit = if (ext == "wbfs") 0x300 else 0x100
+            val header = ByteArray(peekLimit)
+            var headerLen = 0
+            while (headerLen < peekLimit) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer, 0, peekLimit - headerLen)
+                if (n <= 0) break
+                System.arraycopy(buffer, 0, header, headerLen, n)
+                headerLen += n
+            }
+
+            val parsedHeader = when {
+                ext == "wbfs" && headerLen >= 0x260 -> runCatching {
+                    com.example.io.DiscHeaderParser.parseNintendoDiscHeader(header, 0x200)
+                }.getOrNull()
+                headerLen >= 0x60 -> runCatching {
+                    com.example.io.DiscHeaderParser.parseNintendoDiscHeader(header, 0)
+                }.getOrNull()
+                else -> null
+            }
+
+            val resolvedSystem = when {
+                parsedHeader?.validMagic == true -> parsedHeader.system
+                ext == "wbfs" -> ConsoleSystem.WII
+                ext == "gcm" -> ConsoleSystem.GAMECUBE
+                else -> fallbackSystem
+            }
+            val resolvedId = parsedHeader?.gameId?.takeIf { it.isNotBlank() } ?: fallbackGameId
+            val resolvedTitle = parsedHeader?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val discNum = parsedHeader?.discNumber ?: 0
+
+            val folderName = com.example.model.Mq1Naming.sanitizeName(customFolderName ?: "")
+                .ifBlank { com.example.model.Mq1Naming.formatGameFolderName(resolvedTitle, resolvedId) }
+            val fileBase = com.example.model.Mq1Naming.sanitizeName(customFileBaseName ?: "")
+                .ifBlank { com.example.model.Mq1Naming.formatGameFileBaseName(resolvedId, resolvedTitle) }
+            val outFileName = if (resolvedSystem == ConsoleSystem.GAMECUBE) {
+                val gcBase = if (customFileBaseName.isNullOrBlank()) {
+                    if (discNum == 0) "game" else "disc${discNum + 1}"
+                } else fileBase
+                "$gcBase.iso"
+            } else {
+                "$fileBase.wbfs"
+            }
+
+            val segments = baseSubdirSegments + folderName
+            val targetDir = SafTreeHelper.getOrCreateSubdirectory(context, targetRootUri, segments)
+            val outDoc = SafTreeHelper.createOrReplaceFile(
+                context = context,
+                directory = targetDir,
+                fileName = outFileName,
+                mimeType = "application/octet-stream"
+            )
+            var totalWritten = 0L
+            try {
+                context.contentResolver.openFileDescriptor(outDoc.uri, "w")?.use { pfd ->
+                    BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), ARCHIVE_STREAM_BUFFER_BYTES).use { bos ->
+                        if (headerLen > 0) {
+                            bos.write(header, 0, headerLen)
+                            totalWritten += headerLen.toLong()
+                            reporter.update(totalWritten, outFileName)
+                        }
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buffer)
+                            if (n <= 0) break
+                            bos.write(buffer, 0, n)
+                            totalWritten += n.toLong()
+                            reporter.update(totalWritten, outFileName)
+                        }
+                        bos.flush()
+                    }
+                } ?: throw IOException("Konnte SAF-Zieldatei nicht schreiben: $outFileName")
+                reporter.update(totalWritten, outFileName, force = true)
+                return Triple(resolvedId, "${segments.joinToString("/")}/$outFileName", totalWritten)
+            } catch (t: Throwable) {
+                SafTreeHelper.deleteDocumentSafely(context, outDoc.uri)
+                throw t
+            }
+        }
+
+        return when (archiveExt) {
+            "gz" -> {
+                val innerName = sanitizeOutputFileName(archiveFileName.dropLast(3).ifBlank { "disc.iso" })
+                context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
+                    GZIPInputStream(BufferedInputStream(rawIn, ARCHIVE_STREAM_BUFFER_BYTES)).use { gzis ->
+                        streamEntryToSaf(gzis, innerName)
+                    }
+                } ?: throw IOException("Konnte GZ-Archiv nicht öffnen: $archiveFileName")
+            }
+            "7z" -> {
+                withSevenZFile(context, srcUri) { sevenZ ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val entry = sevenZ.nextEntry ?: break
+                        if (entry.isDirectory || isJunkArchiveEntry(entry.name)) continue
+                        val leaf = sanitizeOutputFileName(entry.name.replace('\\', '/').substringAfterLast('/'))
+                        val ext = leaf.substringAfterLast('.', "").lowercase()
+                        if (ext == "wbfs" || ext == "iso" || ext == "gcm") {
+                            val es = object : InputStream() {
+                                override fun read(): Int {
+                                    val one = ByteArray(1)
+                                    val n = sevenZ.read(one, 0, 1)
+                                    return if (n <= 0) -1 else one[0].toInt() and 0xFF
+                                }
+                                override fun read(b: ByteArray, off: Int, len: Int): Int = sevenZ.read(b, off, len)
+                            }
+                            return@withSevenZFile streamEntryToSaf(es, leaf)
+                        }
+                    }
+                    throw IOException("Keine kompatible Disc-Datei (.wbfs/.iso/.gcm) in $archiveFileName gefunden")
+                }
+            }
+            else -> {
+                context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
+                    ZipInputStream(BufferedInputStream(rawIn, ARCHIVE_STREAM_BUFFER_BYTES)).use { zis ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val entry = zis.nextEntry ?: break
+                            if (entry.isDirectory || isJunkArchiveEntry(entry.name)) {
+                                zis.closeEntry()
+                                continue
+                            }
+                            val leaf = sanitizeOutputFileName(entry.name.replace('\\', '/').substringAfterLast('/'))
+                            val ext = leaf.substringAfterLast('.', "").lowercase()
+                            if (ext == "wbfs" || ext == "iso" || ext == "gcm") {
+                                val res = streamEntryToSaf(zis, leaf)
+                                zis.closeEntry()
+                                return@use res
+                            }
+                            zis.closeEntry()
+                        }
+                        throw IOException("Keine kompatible Disc-Datei (.wbfs/.iso/.gcm) in $archiveFileName gefunden")
+                    }
+                } ?: throw IOException("Konnte ZIP-Archiv nicht öffnen: $archiveFileName")
+            }
+        }
     }
 
     /**

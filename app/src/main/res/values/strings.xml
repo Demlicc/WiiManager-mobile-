@@ -513,4 +513,6 @@
     <string name="cheats_tools_open_button">Open</string>
     <string name="cheats_tools_edit_button">Edit</string>
     <string name="cheats_tools_entry_summary">%1$d of %2$d active</string>
+    <string name="convert_note_direct_streaming">Direct streaming to USB/SD — 0 MB temporary phone storage used.</string>
+    <string name="convert_note_smart_temp">Smart temp extraction: only this disc file is staged briefly and deleted right after conversion.</string>
 </resources>
