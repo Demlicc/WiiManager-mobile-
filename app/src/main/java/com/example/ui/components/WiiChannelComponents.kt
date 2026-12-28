@@ -264,8 +264,8 @@ fun WiiConsoleBackdrop(
     val imageAlpha = when {
         isDark && emphasizeArtwork -> 0.56f
         isDark -> 0.10f
-        emphasizeArtwork -> 0.24f
-        else -> 0.05f
+        emphasizeArtwork -> 0.78f
+        else -> 0.55f
     }
 
     Box(
@@ -282,7 +282,7 @@ fun WiiConsoleBackdrop(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            WiiTheme.colors.accentCyan.copy(alpha = if (isDark) 0.09f else 0.06f),
+                            WiiTheme.colors.accentCyan.copy(alpha = if (isDark) 0.09f else 0.08f),
                             Color.Transparent
                         )
                     )
@@ -309,27 +309,42 @@ fun WiiConsoleBackdrop(
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to bgColor.copy(alpha = if (emphasizeArtwork) 0.72f else 0.35f),
-                            0.25f to Color.Transparent,
-                            0.72f to Color.Transparent,
-                            1.0f to bgColor
+                            0.0f to bgColor.copy(
+                                alpha = when {
+                                    isDark && emphasizeArtwork -> 0.72f
+                                    isDark -> 0.35f
+                                    emphasizeArtwork -> 0.42f
+                                    else -> 0.25f
+                                }
+                            ),
+                            0.22f to Color.Transparent,
+                            0.74f to Color.Transparent,
+                            1.0f to bgColor.copy(alpha = if (isDark) 1.0f else 0.58f)
                         )
                     )
             )
         }
 
-        // Calm readability scrim over populated screens
+        // Calm readability scrim over populated screens (light translucent veil in Wii White)
         if (!emphasizeArtwork) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                bgColor.copy(alpha = if (isDark) 0.55f else 0.65f),
-                                bgColor.copy(alpha = if (isDark) 0.90f else 0.93f),
-                                bgColor
-                            )
+                            colors = if (isDark) {
+                                listOf(
+                                    bgColor.copy(alpha = 0.55f),
+                                    bgColor.copy(alpha = 0.90f),
+                                    bgColor
+                                )
+                            } else {
+                                listOf(
+                                    bgColor.copy(alpha = 0.45f),
+                                    bgColor.copy(alpha = 0.55f),
+                                    bgColor.copy(alpha = 0.62f)
+                                )
+                            }
                         )
                     )
             )

@@ -3,6 +3,7 @@ package com.example.ui.dialogs
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,7 @@ import com.example.ui.components.MonoTagChip
 import com.example.ui.components.VerificationStatusBadge
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.WiiTheme
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -114,12 +116,14 @@ fun BackupDetailBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val wii = WiiTheme.colors
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(width = 86.dp, height = 116.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(wii.iconContainerBg)
+                        .border(1.dp, wii.iconContainerBorder, RoundedCornerShape(12.dp))
                 ) {
                     if (!coverFilePath.isNullOrBlank()) {
                         AsyncImage(

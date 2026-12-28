@@ -122,17 +122,22 @@ fun SystemMonogramTile(
         modifier = modifier
             .size(width = 68.dp, height = 84.dp)
             .clip(tileShape)
+            .background(if (wii.isDark) Color.Transparent else wii.iconContainerBg)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        topColor.copy(alpha = if (wii.isDark) 0.30f else 0.22f),
-                        bottomColor.copy(alpha = if (wii.isDark) 0.42f else 0.30f)
+                        topColor.copy(alpha = if (wii.isDark) 0.30f else 0.20f),
+                        bottomColor.copy(alpha = if (wii.isDark) 0.42f else 0.28f)
                     )
                 )
             )
             .border(
                 width = 1.dp,
-                color = if (isSelected) wii.accentCyan else topColor.copy(alpha = if (wii.isDark) 0.42f else 0.35f),
+                color = when {
+                    isSelected -> wii.accentCyan
+                    wii.isDark -> topColor.copy(alpha = 0.42f)
+                    else -> wii.iconContainerBorder
+                },
                 shape = tileShape
             )
     ) {

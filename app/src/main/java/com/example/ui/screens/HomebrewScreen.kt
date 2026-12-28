@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -655,7 +656,7 @@ private fun HomebrewAppCard(
 
     Card(
         shape = WiiChannelShape,
-        colors = CardDefaults.cardColors(containerColor = wii.tileSurface.copy(alpha = if (wii.isDark) 0.94f else 0.98f)),
+        colors = CardDefaults.cardColors(containerColor = wii.tileSurface.copy(alpha = if (wii.isDark) 0.94f else 0.92f)),
         border = BorderStroke(
             width = 1.dp,
             color = when {
@@ -684,12 +685,13 @@ private fun HomebrewAppCard(
                     modifier = Modifier
                         .size(width = 88.dp, height = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(wii.tileSurfaceElevated)
+                        .background(wii.iconContainerBg)
+                        .border(1.dp, wii.iconContainerBorder, RoundedCornerShape(10.dp))
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Extension,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
+                        tint = if (wii.isDark) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
                     if (app.iconUrl != null) {

@@ -40,8 +40,10 @@ val OnErrorContainerDark = Color(0xFFFECACA)
 val WiiWhiteBackground = Color(0xFFEEF2F6)
 val WiiWhiteSurface = Color(0xFFFFFFFF)
 val WiiWhiteSurfaceVariant = Color(0xFFE3E9F0)
-val WiiWhiteOutline = Color(0xFFCFD8E3)
+val WiiWhiteOutline = Color(0xFFCBD5E1)
 val WiiWhiteOutlineSubtle = Color(0xFFE2E8F0)
+val WiiWhiteIconContainer = Color(0xFFDCE4EE)
+val WiiWhiteIconContainerBorder = Color(0xFFBAC8D8)
 
 val WiiWhitePrimary = Color(0xFF0095D9)          // Clear Classic Wii Blue
 val WiiWhiteOnPrimary = Color(0xFFFFFFFF)
