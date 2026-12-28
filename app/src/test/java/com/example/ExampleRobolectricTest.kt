@@ -368,7 +368,7 @@ class ExampleRobolectricTest {
             cacheDir.deleteRecursively()
             cacheDir.mkdirs()
 
-            val nowMs = 1_800_000_000_000L
+            val nowMs = 1_700_000_000_000L
             val installedApk = File(cacheDir, "WiiManagerMobile-v1.0.10.apk").apply {
                 writeBytes(ByteArray(2048))
                 setLastModified(nowMs - 60_000L)
@@ -381,6 +381,14 @@ class ExampleRobolectricTest {
                 writeBytes(ByteArray(1024))
                 setLastModified(nowMs - 60_000L)
             }
+
+            // Verify FileProvider exposes cacheDir/wmm_updates/ cleanly
+            val providerUri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                freshNewerApk
+            )
+            assertTrue(providerUri.toString().contains("wmm_updates"))
 
             com.example.io.AppUpdateInstaller.recordPendingInstall(
                 context = context,

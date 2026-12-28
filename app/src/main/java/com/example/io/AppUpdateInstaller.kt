@@ -297,7 +297,7 @@ object AppUpdateInstaller {
                     isInstalledOrOlder = true
                 }
 
-                if (!isInstalledOrOlder) {
+                if (!isInstalledOrOlder && candidateSemVer == null && hasZipMagicHeader(file)) {
                     val archiveInfo = readPackageArchiveInfo(context, file)
                     if (archiveInfo != null) {
                         val archiveCode = extractVersionCode(archiveInfo)
