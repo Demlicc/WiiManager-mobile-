@@ -144,8 +144,23 @@ data class AppUpdateUiState(
     val totalBytes: Long = 0L,
     val downloadedApkPath: String? = null,
     val errorMessage: String? = null,
-    val needsInstallPermission: Boolean = false
+    val needsInstallPermission: Boolean = false,
+    val statusMessage: String? = null,
+    val statusIsError: Boolean = false,
+    val lastCheckedAtMs: Long = 0L
 )
+
+sealed interface WiiloadTestState {
+    data object Idle : WiiloadTestState
+    data object Testing : WiiloadTestState
+    data class Success(val host: String, val port: Int, val latencyMs: Long) : WiiloadTestState
+    data class Error(val message: String) : WiiloadTestState
+}
+
+sealed interface PendingWiiloadAction {
+    data class LaunchHomebrew(val app: HomebrewApp) : PendingWiiloadAction
+    data class SendLocalUri(val uri: Uri, val fileName: String, val gameIdHint: String = "WIILOAD") : PendingWiiloadAction
+}
 
 class TinyWiiViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -196,6 +211,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     val currentOnboardingStep: StateFlow<Int> = _currentOnboardingStep
     private val _appUpdateState = MutableStateFlow(AppUpdateUiState())
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState
+    private val _wiiloadTestState = MutableStateFlow<WiiloadTestState>(WiiloadTestState.Idle)
+    val wiiloadTestState: StateFlow<WiiloadTestState> = _wiiloadTestState
+    private val _showWiiConnectionDialog = MutableStateFlow(false)
+    val showWiiConnectionDialog: StateFlow<Boolean> = _showWiiConnectionDialog
+    private val _pendingWiiloadAction = MutableStateFlow<PendingWiiloadAction?>(null)
+    val pendingWiiloadAction: StateFlow<PendingWiiloadAction?> = _pendingWiiloadAction
     private var autoUpdateCheckLaunched = false
     private var homebrewLoadedOnce = false
 
@@ -229,12 +250,26 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                     "Wii Manager Mobile ready. Mount a folder/USB drive or import files."
                 )
             }
-            if (!autoUpdateCheckLaunched && initialSettings.autoCheckUpdates) {
-                autoUpdateCheckLaunched = true
-                val now = System.currentTimeMillis()
-                if (now - initialSettings.lastUpdateCheckMs >= com.example.io.AppUpdateChecker.AUTO_CHECK_COOLDOWN_MS) {
-                    checkForAppUpdates(manual = false)
-                }
+            if (initialSettings.lastUpdateCheckMs > 0L) {
+                _appUpdateState.update { it.copy(lastCheckedAtMs = initialSettings.lastUpdateCheckMs) }
+            }
+            triggerStartupAutoUpdateCheck(initialSettings)
+        }
+    }
+
+    fun triggerStartupAutoUpdateCheck(preloadedSettings: AppSettings? = null) {
+        if (autoUpdateCheckLaunched) return
+        autoUpdateCheckLaunched = true
+        viewModelScope.launch {
+            val settings = preloadedSettings ?: settingsRepo.settingsFlow.first()
+            if (settings.lastUpdateCheckMs > 0L && _appUpdateState.value.lastCheckedAtMs == 0L) {
+                _appUpdateState.update { it.copy(lastCheckedAtMs = settings.lastUpdateCheckMs) }
+            }
+            if (!settings.autoCheckUpdates) return@launch
+            val now = System.currentTimeMillis()
+            val elapsedMs = now - settings.lastUpdateCheckMs
+            if (settings.lastUpdateCheckMs <= 0L || elapsedMs >= com.example.io.AppUpdateChecker.AUTO_CHECK_COOLDOWN_MS) {
+                checkForAppUpdates(manual = false)
             }
         }
     }
@@ -444,7 +479,8 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         )
     }.combine(jobQueueManager.jobs) { state, allJobs ->
         val jobsBySlug = allJobs
-            .filter { it.operation == JobOperationType.HOMEBREW_INSTALL }
+            .filter { it.operation == JobOperationType.HOMEBREW_INSTALL || it.operation == JobOperationType.WIILOAD_SEND }
+            .sortedByDescending { !it.status.isTerminal }
             .distinctBy { it.gameId }
             .associateBy { it.gameId }
         state.copy(homebrewJobsBySlug = jobsBySlug)
@@ -1317,6 +1353,173 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         installHomebrewApp(customApp, destUri, destName)
     }
 
+    // --- Wiiload (TCP Port 4299) ---
+
+    fun openWiiConnectionDialog(pendingAction: PendingWiiloadAction? = null) {
+        _pendingWiiloadAction.value = pendingAction
+        _wiiloadTestState.value = WiiloadTestState.Idle
+        _showWiiConnectionDialog.value = true
+    }
+
+    fun dismissWiiConnectionDialog() {
+        _showWiiConnectionDialog.value = false
+        _pendingWiiloadAction.value = null
+    }
+
+    fun resetWiiloadTestState() {
+        _wiiloadTestState.value = WiiloadTestState.Idle
+    }
+
+    fun saveWiiConnection(rawIp: String, rawPort: String) {
+        val localized = com.example.io.LocaleHelper.wrapContext(context)
+        val cleanIp = com.example.io.WiiloadClient.normalizeHost(rawIp)
+        if (!com.example.io.WiiloadClient.isValidHostOrIp(cleanIp)) {
+            _wiiloadTestState.value = WiiloadTestState.Error(
+                localized.getString(com.example.R.string.wiiload_err_invalid_ip)
+            )
+            return
+        }
+        val port = com.example.io.WiiloadClient.parsePort(rawPort, com.example.io.WiiloadClient.DEFAULT_PORT)
+        if (port == null) {
+            _wiiloadTestState.value = WiiloadTestState.Error(
+                localized.getString(com.example.R.string.wiiload_err_invalid_port)
+            )
+            return
+        }
+        val pending = _pendingWiiloadAction.value
+        _pendingWiiloadAction.value = null
+        _showWiiConnectionDialog.value = false
+        viewModelScope.launch {
+            settingsRepo.updateWiiConnection(cleanIp, port)
+            jobQueueManager.log(
+                LogSeverity.INFO,
+                "WIILOAD",
+                "Saved Wii target: $cleanIp:$port"
+            )
+            when (pending) {
+                is PendingWiiloadAction.LaunchHomebrew -> {
+                    launchHomebrewOnWiiNow(pending.app, cleanIp, port)
+                }
+                is PendingWiiloadAction.SendLocalUri -> {
+                    sendLocalUriToWiiNow(pending.uri, pending.fileName, cleanIp, port, pending.gameIdHint)
+                }
+                null -> {
+                    _snackbarMessage.value = localized.getString(
+                        com.example.R.string.wiiload_status_target,
+                        cleanIp,
+                        port
+                    )
+                }
+            }
+        }
+    }
+
+    fun testWiiConnection(rawIp: String, rawPort: String) {
+        val localized = com.example.io.LocaleHelper.wrapContext(context)
+        val cleanIp = com.example.io.WiiloadClient.normalizeHost(rawIp)
+        if (!com.example.io.WiiloadClient.isValidHostOrIp(cleanIp)) {
+            _wiiloadTestState.value = WiiloadTestState.Error(
+                localized.getString(com.example.R.string.wiiload_err_invalid_ip)
+            )
+            return
+        }
+        val port = com.example.io.WiiloadClient.parsePort(rawPort, com.example.io.WiiloadClient.DEFAULT_PORT)
+        if (port == null) {
+            _wiiloadTestState.value = WiiloadTestState.Error(
+                localized.getString(com.example.R.string.wiiload_err_invalid_port)
+            )
+            return
+        }
+        viewModelScope.launch {
+            _wiiloadTestState.value = WiiloadTestState.Testing
+            when (val res = com.example.io.WiiloadClient.testConnection(cleanIp, port)) {
+                is com.example.io.WiiloadTestResult.Connected -> {
+                    _wiiloadTestState.value = WiiloadTestState.Success(res.host, res.port, res.latencyMs)
+                    jobQueueManager.log(
+                        LogSeverity.SUCCESS,
+                        "WIILOAD",
+                        "Connection OK: ${res.host}:${res.port} (${res.latencyMs} ms)"
+                    )
+                }
+                is com.example.io.WiiloadTestResult.Failed -> {
+                    val msg = jobQueueManager.formatWiiloadError(res.kind, cleanIp, port, res.detail)
+                    _wiiloadTestState.value = WiiloadTestState.Error(msg)
+                    jobQueueManager.log(
+                        LogSeverity.WARNING,
+                        "WIILOAD",
+                        "Connection test failed ($cleanIp:$port): $msg"
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestLaunchHomebrewOnWii(app: HomebrewApp) {
+        val ip = uiState.value.settings.wiiIpAddress.trim()
+        val port = uiState.value.settings.wiiPort.coerceIn(1, 65535)
+        if (ip.isEmpty() || !com.example.io.WiiloadClient.isValidHostOrIp(ip)) {
+            openWiiConnectionDialog(PendingWiiloadAction.LaunchHomebrew(app))
+            return
+        }
+        launchHomebrewOnWiiNow(app, ip, port)
+    }
+
+    private fun launchHomebrewOnWiiNow(app: HomebrewApp, ip: String, port: Int) {
+        val localized = com.example.io.LocaleHelper.wrapContext(context)
+        jobQueueManager.enqueueWiiloadHomebrew(app, ip, port)
+        _snackbarMessage.value = localized.getString(
+            com.example.R.string.wiiload_queued_snackbar,
+            app.name,
+            "$ip:$port"
+        )
+    }
+
+    fun sendLocalFileToWii(uri: Uri) {
+        val docName = DocumentFile.fromSingleUri(context, uri)?.name
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "boot.dol"
+        val ip = uiState.value.settings.wiiIpAddress.trim()
+        val port = uiState.value.settings.wiiPort.coerceIn(1, 65535)
+        if (ip.isEmpty() || !com.example.io.WiiloadClient.isValidHostOrIp(ip)) {
+            openWiiConnectionDialog(PendingWiiloadAction.SendLocalUri(uri, docName))
+            return
+        }
+        sendLocalUriToWiiNow(uri, docName, ip, port)
+    }
+
+    fun sendLibraryBackupToWii(backup: GameBackup) {
+        if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+            _snackbarMessage.value = demoBlockedNotice()
+            return
+        }
+        val uri = runCatching { Uri.parse(backup.primaryUriString) }.getOrNull() ?: return
+        val ip = uiState.value.settings.wiiIpAddress.trim()
+        val port = uiState.value.settings.wiiPort.coerceIn(1, 65535)
+        if (ip.isEmpty() || !com.example.io.WiiloadClient.isValidHostOrIp(ip)) {
+            openWiiConnectionDialog(
+                PendingWiiloadAction.SendLocalUri(uri, backup.primaryFileName, backup.gameId)
+            )
+            return
+        }
+        sendLocalUriToWiiNow(uri, backup.primaryFileName, ip, port, backup.gameId)
+    }
+
+    private fun sendLocalUriToWiiNow(
+        uri: Uri,
+        fileName: String,
+        ip: String,
+        port: Int,
+        gameIdHint: String = "WIILOAD"
+    ) {
+        val localized = com.example.io.LocaleHelper.wrapContext(context)
+        jobQueueManager.enqueueWiiloadLocalUri(uri, fileName, ip, port, gameIdHint)
+        _snackbarMessage.value = localized.getString(
+            com.example.R.string.wiiload_queued_snackbar,
+            fileName,
+            "$ip:$port"
+        )
+    }
+
     // --- Library & Mounts ---
 
     fun onMountFolderPicked(treeUri: Uri, alsoSetAsTarget: Boolean = false) {
@@ -1853,52 +2056,113 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         if (_appUpdateState.value.isChecking || _appUpdateState.value.isDownloading) return
         viewModelScope.launch {
             val currentSettings = settingsRepo.settingsFlow.first()
-            _appUpdateState.update { it.copy(isChecking = true, errorMessage = null) }
+            _appUpdateState.update {
+                it.copy(
+                    isChecking = true,
+                    errorMessage = null,
+                    statusMessage = context.getString(com.example.R.string.update_checking),
+                    statusIsError = false
+                )
+            }
             val result = com.example.io.AppUpdateChecker.checkForUpdates(
                 skippedUpdateKey = currentSettings.skippedUpdateKey,
                 ignoreSkipped = manual
             )
-            settingsRepo.setLastUpdateCheckMs(System.currentTimeMillis())
 
             when (result) {
                 is com.example.io.AppUpdateCheckResult.UpdateAvailable -> {
+                    val checkedAt = System.currentTimeMillis()
+                    settingsRepo.setLastUpdateCheckMs(checkedAt)
                     _appUpdateState.value = AppUpdateUiState(
                         isChecking = false,
-                        availableUpdate = result.info
+                        availableUpdate = result.info,
+                        statusMessage = context.getString(
+                            com.example.R.string.update_status_available,
+                            result.info.displayVersion
+                        ),
+                        statusIsError = false,
+                        lastCheckedAtMs = checkedAt
                     )
                     jobQueueManager.log(
                         LogSeverity.INFO,
                         "UPDATE",
-                        "Update available: ${result.info.displayVersion}"
+                        "Update available: ${result.info.displayVersion} (tag=${result.info.tagName})"
                     )
                 }
                 is com.example.io.AppUpdateCheckResult.UpToDate -> {
-                    _appUpdateState.update { it.copy(isChecking = false) }
+                    val checkedAt = System.currentTimeMillis()
+                    settingsRepo.setLastUpdateCheckMs(checkedAt)
+                    val msg = context.getString(com.example.R.string.update_up_to_date)
+                    _appUpdateState.update {
+                        it.copy(
+                            isChecking = false,
+                            statusMessage = msg,
+                            statusIsError = false,
+                            lastCheckedAtMs = checkedAt
+                        )
+                    }
+                    jobQueueManager.log(
+                        LogSeverity.INFO,
+                        "UPDATE",
+                        "App is up to date (v${com.example.BuildConfig.VERSION_NAME}, repo=${com.example.BuildConfig.GITHUB_OWNER}/${com.example.BuildConfig.GITHUB_REPO})."
+                    )
                     if (manual) {
-                        _snackbarMessage.value = context.getString(com.example.R.string.update_up_to_date)
+                        _snackbarMessage.value = msg
                     }
                 }
                 is com.example.io.AppUpdateCheckResult.Skipped -> {
-                    _appUpdateState.update { it.copy(isChecking = false) }
+                    val checkedAt = System.currentTimeMillis()
+                    settingsRepo.setLastUpdateCheckMs(checkedAt)
+                    jobQueueManager.log(
+                        LogSeverity.INFO,
+                        "UPDATE",
+                        "Skipped update ${result.info.displayVersion} (tag=${result.info.tagName})."
+                    )
                     if (manual) {
                         _appUpdateState.value = AppUpdateUiState(
                             isChecking = false,
-                            availableUpdate = result.info
+                            availableUpdate = result.info,
+                            statusMessage = context.getString(
+                                com.example.R.string.update_status_available,
+                                result.info.displayVersion
+                            ),
+                            statusIsError = false,
+                            lastCheckedAtMs = checkedAt
                         )
+                    } else {
+                        _appUpdateState.update {
+                            it.copy(
+                                isChecking = false,
+                                statusMessage = context.getString(
+                                    com.example.R.string.update_skipped_notice,
+                                    result.info.displayVersion
+                                ),
+                                statusIsError = false,
+                                lastCheckedAtMs = checkedAt
+                            )
+                        }
                     }
                 }
                 is com.example.io.AppUpdateCheckResult.Error -> {
-                    _appUpdateState.update { it.copy(isChecking = false) }
+                    // Never store lastUpdateCheckMs after a failed request so errors do not block future checks.
+                    val failText = context.getString(
+                        com.example.R.string.update_check_failed,
+                        result.message
+                    )
+                    _appUpdateState.update {
+                        it.copy(
+                            isChecking = false,
+                            statusMessage = failText,
+                            statusIsError = true
+                        )
+                    }
                     jobQueueManager.log(
-                        LogSeverity.WARNING,
+                        if (result.isRateLimited) LogSeverity.WARNING else LogSeverity.ERROR,
                         "UPDATE",
                         "Update check failed: ${result.message}"
                     )
                     if (manual) {
-                        _snackbarMessage.value = context.getString(
-                            com.example.R.string.update_check_failed,
-                            result.message
-                        )
+                        _snackbarMessage.value = failText
                     }
                 }
             }
@@ -1921,11 +2185,18 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         if (_appUpdateState.value.isDownloading) return
         viewModelScope.launch {
             settingsRepo.setSkippedUpdateKey(info.updateKey)
-            _appUpdateState.value = AppUpdateUiState()
-            _snackbarMessage.value = context.getString(
+            val notice = context.getString(
                 com.example.R.string.update_skipped_notice,
                 info.displayVersion
             )
+            _appUpdateState.update {
+                AppUpdateUiState(
+                    statusMessage = notice,
+                    statusIsError = false,
+                    lastCheckedAtMs = it.lastCheckedAtMs
+                )
+            }
+            _snackbarMessage.value = notice
         }
     }
 

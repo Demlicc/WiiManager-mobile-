@@ -51,14 +51,27 @@ fun ToolsThemeSection(
     selectedMode: AppThemeMode,
     onSelectThemeMode: (AppThemeMode) -> Unit
 ) {
+    ToolsSectionCard(title = stringResource(R.string.settings_theme_title)) {
+        ToolsThemePickerContent(
+            selectedMode = selectedMode,
+            onSelectThemeMode = onSelectThemeMode
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ToolsThemePickerContent(
+    selectedMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit
+) {
     val wii = WiiTheme.colors
 
-    ToolsSectionCard(title = stringResource(R.string.settings_theme_title)) {
-        Text(
-            text = stringResource(R.string.settings_theme_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    Text(
+        text = stringResource(R.string.settings_theme_subtitle),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -107,7 +120,6 @@ fun ToolsThemeSection(
             MonoTagChip(stringResource(R.string.badge_legend_retro), wii.retroBadgeContainer, wii.retroBadgeAccent)
             MonoTagChip(stringResource(R.string.badge_legend_homebrew), wii.homebrewBadgeContainer, wii.homebrewBadgeAccent)
         }
-    }
 }
 
 @Composable

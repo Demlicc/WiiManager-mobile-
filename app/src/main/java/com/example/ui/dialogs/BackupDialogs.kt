@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.BuildCircle
 import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCut
@@ -99,6 +100,7 @@ fun BackupDetailBottomSheet(
     onVerifyHeader: () -> Unit,
     onVerifyFullHash: () -> Unit,
     onCheckMq1Path: () -> Unit,
+    onSendToWii: (() -> Unit)? = null,
     onRequestDelete: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -329,6 +331,20 @@ fun BackupDetailBottomSheet(
                     Icon(Icons.Filled.DriveFileMove, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
                     Text("Transfer to USB/SD")
+                }
+                val isHomebrewBinary = backup.format == DiscFormat.HOMEBREW ||
+                    backup.system == ConsoleSystem.HOMEBREW ||
+                    backup.primaryFileName.endsWith(".dol", ignoreCase = true) ||
+                    backup.primaryFileName.endsWith(".elf", ignoreCase = true)
+                if (isHomebrewBinary && onSendToWii != null) {
+                    Button(
+                        onClick = onSendToWii,
+                        modifier = Modifier.testTag("detail_wiiload_button")
+                    ) {
+                        Icon(Icons.Filled.Cast, contentDescription = null)
+                        Spacer(Modifier.padding(4.dp))
+                        Text(androidx.compose.ui.res.stringResource(com.example.R.string.wiiload_btn_send_to_wii))
+                    }
                 }
                 if (!backup.system.isRetroEmulator) {
                     Button(

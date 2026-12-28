@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -41,7 +44,6 @@ import com.example.model.BackupJob
 import com.example.model.JobStatus
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.WiiChannelOutlinedButton
-import com.example.ui.components.WiiConsoleBackdrop
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.WiiChannelShape
@@ -54,9 +56,12 @@ fun QueueScreen(
     onClearFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
-        WiiConsoleBackdrop(emphasizeArtwork = false)
-
+    val wii = WiiTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -100,12 +105,38 @@ fun QueueScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .padding(bottom = 32.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.queue_empty_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Card(
+                        shape = WiiChannelShape,
+                        colors = CardDefaults.cardColors(containerColor = wii.tileSurface),
+                        border = BorderStroke(1.dp, wii.tileBorder),
+                        modifier = Modifier
+                            .widthIn(max = 380.dp)
+                            .fillMaxWidth()
+                            .testTag("queue_empty_card")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.HourglassTop,
+                                contentDescription = null,
+                                tint = wii.accentCyan,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.queue_empty_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -167,6 +198,8 @@ private fun JobCard(
                             stringResource(R.string.queue_op_extract_zip)
                         job.operation == com.example.model.JobOperationType.TRANSFER_ORGANIZED ->
                             stringResource(R.string.queue_op_transfer)
+                        job.operation == com.example.model.JobOperationType.WIILOAD_SEND ->
+                            stringResource(R.string.wiiload_op_label)
                         else -> job.operation.label
                     }
                     Text(
@@ -182,24 +215,46 @@ private fun JobCard(
             }
 
             if (job.status == JobStatus.RUNNING) {
-                LinearProgressIndicator(
-                    progress = { job.progressFraction },
-                    color = wii.accentCyan,
-                    trackColor = wii.tileBorder,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                val hasKnownTotal = job.totalBytes > 0L
+                if (hasKnownTotal) {
+                    LinearProgressIndicator(
+                        progress = { job.progressFraction },
+                        color = wii.accentCyan,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = wii.accentCyan,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val pct = (job.progressFraction * 100f).toInt()
+                    val leftText = if (hasKnownTotal) {
+                        val pct = (job.progressFraction * 100f).toInt()
+                        "$pct% • ${BinaryUtils.formatByteSize(job.bytesProcessed)} / ${BinaryUtils.formatByteSize(job.totalBytes)}"
+                    } else {
+                        stringResource(
+                            R.string.homebrew_progress_downloaded_only,
+                            BinaryUtils.formatByteSize(job.bytesProcessed)
+                        )
+                    }
+                    val rightText = if (hasKnownTotal) {
+                        "${BinaryUtils.formatSpeed(job.speedBytesPerSec)} • ETA ${BinaryUtils.formatEta(job.etaSeconds)}"
+                    } else {
+                        BinaryUtils.formatSpeed(job.speedBytesPerSec)
+                    }
                     Text(
-                        text = "$pct% • ${BinaryUtils.formatByteSize(job.bytesProcessed)} / ${BinaryUtils.formatByteSize(job.totalBytes)}",
+                        text = leftText,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "${BinaryUtils.formatSpeed(job.speedBytesPerSec)} • ETA ${BinaryUtils.formatEta(job.etaSeconds)}",
+                        text = rightText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )

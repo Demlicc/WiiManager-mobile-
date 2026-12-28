@@ -11,6 +11,15 @@ import com.example.io.SafTreeHelper
 import com.example.io.SplitMergeEngine
 import com.example.io.TransferProgressListener
 import com.example.io.WbfsCodec
+import com.example.io.WiiloadClient
+import com.example.io.WiiloadErrorKind
+import com.example.io.WiiloadException
+import com.example.io.LocaleHelper
+import com.example.R
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.BufferedInputStream
 import com.example.model.AppSettings
 import com.example.model.BackupJob
 import com.example.model.ConsoleSystem
@@ -843,13 +852,14 @@ class JobQueueManager(
         targetRootName: String,
         ioBufferKb: Int
     ) {
+        val sizeSuffix = if (app.archiveSizeBytes > 0L) " (${BinaryUtils.formatByteSize(app.archiveSizeBytes)})" else ""
         enqueueInternal(
             title = app.name,
             gameId = app.slug,
             operation = JobOperationType.HOMEBREW_INSTALL,
-            sourceSummary = "${app.sourceBadgeLabel} v${app.version} (${BinaryUtils.formatByteSize(app.archiveSizeBytes)})",
+            sourceSummary = "${app.sourceBadgeLabel} v${app.version}$sizeSuffix",
             targetSummary = "$targetRootName/apps/${app.slug}/",
-            totalBytes = app.archiveSizeBytes.coerceAtLeast(1L)
+            totalBytes = app.archiveSizeBytes.coerceAtLeast(0L)
         ) { jobId ->
             val res = HomebrewClient.downloadAndInstallZip(
                 context = context,
@@ -858,7 +868,7 @@ class JobQueueManager(
                 expectedMd5Hex = app.archiveMd5Hex,
                 expectedSizeBytes = app.archiveSizeBytes,
                 targetRootUri = targetRootUri,
-                ioBufferBytes = ioBufferKb * 1024,
+                ioBufferBytes = (ioBufferKb * 1024).coerceAtLeast(262_144),
                 binaryFallbackUrl = app.binaryUrl,
                 metaFallbackUrl = app.metaUrl,
                 iconFallbackUrl = app.iconUrl,
@@ -866,6 +876,210 @@ class JobQueueManager(
             )
             val md5Note = if (res.verifiedMd5) "Prüfsumme OK" else "Stream OK"
             "Installiert: ${res.extractedFiles} Datei(en) (${BinaryUtils.formatByteSize(res.totalExtractedBytes)}) -> ${res.destinationSummary} ($md5Note)"
+        }
+    }
+
+    fun enqueueWiiloadHomebrew(
+        app: HomebrewApp,
+        wiiIp: String,
+        wiiPort: Int
+    ) {
+        val localized = LocaleHelper.wrapContext(context)
+        val sizeSuffix = if (app.archiveSizeBytes > 0L) " (${BinaryUtils.formatByteSize(app.archiveSizeBytes)})" else ""
+        val hostPort = "$wiiIp:$wiiPort"
+        enqueueInternal(
+            title = app.name,
+            gameId = app.slug,
+            operation = JobOperationType.WIILOAD_SEND,
+            sourceSummary = "${app.sourceBadgeLabel} v${app.version}$sizeSuffix",
+            targetSummary = "Wii ($hostPort)",
+            totalBytes = app.archiveSizeBytes.coerceAtLeast(0L)
+        ) { jobId ->
+            val listener = createProgressListener(jobId)
+            var tempFile: File? = null
+            try {
+                updateJob(jobId) {
+                    it.copy(stageDescription = localized.getString(R.string.wiiload_stage_downloading, app.name))
+                }
+                val (downloadedFile, suggestedName) = WiiloadClient.downloadToTempCache(
+                    context = context,
+                    primaryUrl = app.archiveUrl,
+                    fallbackBinaryUrl = app.binaryUrl,
+                    appSlug = app.slug,
+                    expectedSizeBytes = app.archiveSizeBytes,
+                    progressListener = listener
+                )
+                tempFile = downloadedFile
+
+                updateJob(jobId) {
+                    it.copy(stageDescription = localized.getString(R.string.wiiload_stage_extracting, suggestedName))
+                }
+                val payload = WiiloadClient.preparePayloadFromFile(downloadedFile, suggestedName)
+                if (payload.isCompressed) {
+                    updateJob(jobId) {
+                        it.copy(stageDescription = localized.getString(R.string.wiiload_stage_compressing, payload.displayFileName))
+                    }
+                }
+                updateJob(jobId) {
+                    it.copy(
+                        bytesProcessed = 0L,
+                        totalBytes = payload.payloadBytes.size.toLong(),
+                        stageDescription = localized.getString(R.string.wiiload_stage_sending, hostPort, payload.displayFileName)
+                    )
+                }
+                val res = WiiloadClient.sendPayload(
+                    rawHost = wiiIp,
+                    port = wiiPort,
+                    payload = payload,
+                    progressLabel = payload.displayFileName,
+                    progressListener = listener
+                )
+                val summary = if (res.extractedFromZip) {
+                    localized.getString(
+                        R.string.wiiload_result_sent_from_zip,
+                        res.fileName,
+                        BinaryUtils.formatByteSize(res.sentBytes),
+                        res.host,
+                        res.port
+                    )
+                } else {
+                    localized.getString(
+                        R.string.wiiload_result_sent,
+                        res.fileName,
+                        BinaryUtils.formatByteSize(res.sentBytes),
+                        res.host,
+                        res.port
+                    )
+                }
+                log(LogSeverity.SUCCESS, "WIILOAD", summary, "original=${BinaryUtils.formatByteSize(res.originalBytes)}, zlib=${res.compressed}")
+                summary
+            } catch (we: WiiloadException) {
+                val friendly = formatWiiloadError(we.kind, wiiIp, wiiPort, we.message)
+                log(LogSeverity.ERROR, "WIILOAD", "${app.name} -> $hostPort: $friendly")
+                throw IOException(friendly, we)
+            } catch (ce: CancellationException) {
+                log(LogSeverity.WARNING, "WIILOAD", "Cancelled: ${app.name} -> $hostPort")
+                throw ce
+            } finally {
+                tempFile?.delete()
+            }
+        }
+    }
+
+    fun enqueueWiiloadLocalUri(
+        uri: Uri,
+        displayName: String,
+        wiiIp: String,
+        wiiPort: Int,
+        gameIdHint: String = "WIILOAD"
+    ) {
+        val localized = LocaleHelper.wrapContext(context)
+        val cleanName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "boot.dol" }
+        val hostPort = "$wiiIp:$wiiPort"
+        enqueueInternal(
+            title = cleanName,
+            gameId = gameIdHint,
+            operation = JobOperationType.WIILOAD_SEND,
+            sourceSummary = cleanName,
+            targetSummary = "Wii ($hostPort)",
+            totalBytes = 0L
+        ) { jobId ->
+            val listener = createProgressListener(jobId)
+            val tempFile = File.createTempFile("wiiload_local_", ".part", context.cacheDir)
+            try {
+                updateJob(jobId) {
+                    it.copy(stageDescription = localized.getString(R.string.wiiload_stage_extracting, cleanName))
+                }
+                val buf = ByteArray(131_072)
+                var copied = 0L
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: throw WiiloadException(WiiloadErrorKind.EMPTY_PAYLOAD, "Cannot open $cleanName")
+                BufferedInputStream(stream, 131_072).use { input ->
+                    BufferedOutputStream(FileOutputStream(tempFile), 131_072).use { out ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            copied += n.toLong()
+                            if (copied > WiiloadClient.MAX_PAYLOAD_BYTES) {
+                                throw WiiloadException(
+                                    WiiloadErrorKind.FILE_TOO_LARGE,
+                                    "File exceeds ${BinaryUtils.formatByteSize(WiiloadClient.MAX_PAYLOAD_BYTES)}"
+                                )
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                }
+                if (copied <= 0L) {
+                    throw WiiloadException(WiiloadErrorKind.EMPTY_PAYLOAD, "Empty file: $cleanName")
+                }
+
+                val payload = WiiloadClient.preparePayloadFromFile(tempFile, cleanName)
+                if (payload.isCompressed) {
+                    updateJob(jobId) {
+                        it.copy(stageDescription = localized.getString(R.string.wiiload_stage_compressing, payload.displayFileName))
+                    }
+                }
+                updateJob(jobId) {
+                    it.copy(
+                        bytesProcessed = 0L,
+                        totalBytes = payload.payloadBytes.size.toLong(),
+                        stageDescription = localized.getString(R.string.wiiload_stage_sending, hostPort, payload.displayFileName)
+                    )
+                }
+                val res = WiiloadClient.sendPayload(
+                    rawHost = wiiIp,
+                    port = wiiPort,
+                    payload = payload,
+                    progressLabel = payload.displayFileName,
+                    progressListener = listener
+                )
+                val summary = if (res.extractedFromZip) {
+                    localized.getString(
+                        R.string.wiiload_result_sent_from_zip,
+                        res.fileName,
+                        BinaryUtils.formatByteSize(res.sentBytes),
+                        res.host,
+                        res.port
+                    )
+                } else {
+                    localized.getString(
+                        R.string.wiiload_result_sent,
+                        res.fileName,
+                        BinaryUtils.formatByteSize(res.sentBytes),
+                        res.host,
+                        res.port
+                    )
+                }
+                log(LogSeverity.SUCCESS, "WIILOAD", summary, "original=${BinaryUtils.formatByteSize(res.originalBytes)}, zlib=${res.compressed}")
+                summary
+            } catch (we: WiiloadException) {
+                val friendly = formatWiiloadError(we.kind, wiiIp, wiiPort, we.message)
+                log(LogSeverity.ERROR, "WIILOAD", "$cleanName -> $hostPort: $friendly")
+                throw IOException(friendly, we)
+            } catch (ce: CancellationException) {
+                log(LogSeverity.WARNING, "WIILOAD", "Cancelled: $cleanName -> $hostPort")
+                throw ce
+            } finally {
+                tempFile.delete()
+            }
+        }
+    }
+
+    fun formatWiiloadError(kind: WiiloadErrorKind, host: String, port: Int, detail: String): String {
+        val localized = LocaleHelper.wrapContext(context)
+        return when (kind) {
+            WiiloadErrorKind.INVALID_ADDRESS -> localized.getString(R.string.wiiload_err_invalid_ip)
+            WiiloadErrorKind.INVALID_PORT -> localized.getString(R.string.wiiload_err_invalid_port)
+            WiiloadErrorKind.TIMEOUT -> localized.getString(R.string.wiiload_err_timeout, host, port)
+            WiiloadErrorKind.CONNECTION_REFUSED -> localized.getString(R.string.wiiload_err_refused, host, port)
+            WiiloadErrorKind.UNREACHABLE -> localized.getString(R.string.wiiload_err_unreachable, host, port)
+            WiiloadErrorKind.UNKNOWN_HOST -> localized.getString(R.string.wiiload_err_unknown_host, host)
+            WiiloadErrorKind.FILE_TOO_LARGE -> localized.getString(R.string.wiiload_err_too_large)
+            WiiloadErrorKind.EMPTY_PAYLOAD -> localized.getString(R.string.wiiload_err_empty)
+            WiiloadErrorKind.IO_ERROR -> localized.getString(R.string.wiiload_err_io, detail)
         }
     }
 
@@ -1026,7 +1240,10 @@ class JobQueueManager(
                     )
                 }
                 log(LogSeverity.SUCCESS, operation.label, "Completed: $title [$gameId]", summary)
-                if (operation != JobOperationType.VERIFY_INTEGRITY && operation != JobOperationType.HOMEBREW_INSTALL) {
+                if (operation != JobOperationType.VERIFY_INTEGRITY &&
+                    operation != JobOperationType.HOMEBREW_INSTALL &&
+                    operation != JobOperationType.WIILOAD_SEND
+                ) {
                     onLibraryMutated()
                 }
             })
@@ -1100,11 +1317,18 @@ class JobQueueManager(
                 updateJob(jobId) { job ->
                     job.copy(
                         bytesProcessed = bytesProcessed,
-                        totalBytes = totalBytes.coerceAtLeast(1L),
+                        totalBytes = if (
+                            job.operation == JobOperationType.HOMEBREW_INSTALL ||
+                            job.operation == JobOperationType.WIILOAD_SEND
+                        ) {
+                            totalBytes.coerceAtLeast(0L)
+                        } else {
+                            totalBytes.coerceAtLeast(1L)
+                        },
                         speedBytesPerSec = speedBytesPerSec,
                         etaSeconds = etaSeconds,
                         currentFileName = currentFile,
-                        stageDescription = "Streaming $currentFile"
+                        stageDescription = currentFile
                     )
                 }
             }

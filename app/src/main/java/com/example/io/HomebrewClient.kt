@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.model.HomebrewApp
 import com.example.model.HomebrewCategory
 import com.example.model.Mq1Naming
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -93,6 +94,21 @@ object HomebrewClient {
         return if (value.equals("null", ignoreCase = true)) "" else value
     }
 
+    internal fun extractPositiveSizeBytes(vararg objs: JSONObject?): Long {
+        val keys = arrayOf("size", "file_size", "zip_size", "uncompressed_size")
+        for (obj in objs) {
+            if (obj == null) continue
+            for (key in keys) {
+                if (obj.isNull(key)) continue
+                val numeric = obj.optLong(key, 0L)
+                if (numeric > 0L) return numeric
+                val parsed = obj.optString(key, "").trim().toLongOrNull()
+                if (parsed != null && parsed > 0L) return parsed
+            }
+        }
+        return 0L
+    }
+
     internal fun parseCatalogJson(jsonText: String): List<HomebrewApp> {
         val array = JSONArray(jsonText)
         val list = ArrayList<HomebrewApp>(array.length())
@@ -116,8 +132,13 @@ object HomebrewClient {
 
             val archiveUrl = optCleanString(archiveObj, "url")
                 .ifBlank { "https://hbb1.oscwii.org/api/contents/$slug/$slug.zip" }
-            val iconUrl = optCleanString(iconObj, "url")
-                .ifBlank { "https://hbb1.oscwii.org/api/contents/$slug/icon.png" }
+            val urlObj = obj.optJSONObject("url")
+            val iconUrl = listOf(
+                optCleanString(iconObj, "url"),
+                optCleanString(obj, "icon_url"),
+                optCleanString(urlObj, "icon"),
+                HomebrewImageLoader.oscFallbackIconUrl(slug).orEmpty()
+            ).firstNotNullOfOrNull { HomebrewImageLoader.normalizeIconUrl(it) }
             val binaryUrl = optCleanString(binaryObj, "url").takeIf { it.isNotBlank() }
             val metaUrl = optCleanString(metaObj, "url").takeIf { it.isNotBlank() }
 
@@ -136,7 +157,7 @@ object HomebrewClient {
                     downloadsCount = obj.optInt("downloads", 0),
                     iconUrl = iconUrl,
                     archiveUrl = archiveUrl,
-                    archiveSizeBytes = archiveObj?.optLong("size", 0L) ?: 0L,
+                    archiveSizeBytes = extractPositiveSizeBytes(archiveObj, obj, binaryObj),
                     archiveMd5Hex = rawHash,
                     binaryUrl = binaryUrl,
                     metaUrl = metaUrl
@@ -178,7 +199,7 @@ object HomebrewClient {
 
         val tempDownload = File.createTempFile("osc_${cleanSlug}_", ".part", context.cacheDir)
         val createdUris = mutableListOf<Uri>()
-        val bufSize = ioBufferBytes.coerceIn(65_536, 524_288)
+        val bufSize = ioBufferBytes.coerceIn(131_072, 524_288)
 
         try {
             val archiveUrls = buildMirrorCandidateUrls(trimmedUrl, appSlug)
@@ -323,13 +344,13 @@ object HomebrewClient {
                             response.header("Content-Disposition")
                         )
                         val reporter = ThrottledProgressReporter(
-                            totalBytes = totalExpected.coerceAtLeast(startOffset + 1L),
+                            totalBytes = totalExpected,
                             listener = progressListener,
-                            minIntervalMs = 80L
+                            minIntervalMs = 200L
                         )
 
                         var downloaded = startOffset
-                        body.byteStream().use { input ->
+                        BufferedInputStream(body.byteStream(), bufferSize).use { input ->
                             BufferedOutputStream(FileOutputStream(destFile, isResumedPartial), bufferSize).use { out ->
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
@@ -338,11 +359,7 @@ object HomebrewClient {
                                     if (n == 0) continue
                                     out.write(buf, 0, n)
                                     downloaded += n.toLong()
-                                    if (totalExpected > 0L) {
-                                        reporter.update(downloaded, "Download: $labelName")
-                                    } else {
-                                        reporter.update(downloaded, "Download: $labelName")
-                                    }
+                                    reporter.update(downloaded, "Download: $labelName")
                                 }
                                 out.flush()
                             }
@@ -475,8 +492,8 @@ object HomebrewClient {
                 } ?: return@mapNotNull null
                 entry to rel
             }
-            val totalUncompressed = preparedEntries.sumOf { it.first.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
-            val reporter = ThrottledProgressReporter(totalUncompressed, progressListener, minIntervalMs = 80L)
+            val totalUncompressed = preparedEntries.sumOf { it.first.size.coerceAtLeast(0L) }.coerceAtLeast(0L)
+            val reporter = ThrottledProgressReporter(totalUncompressed, progressListener, minIntervalMs = 200L)
 
             for ((idx, pair) in preparedEntries.withIndex()) {
                 currentCoroutineContext().ensureActive()
@@ -499,7 +516,7 @@ object HomebrewClient {
                 val outUri = createOrReplaceFileUriCached(dirKey, parentDirUri, fileName)
                 createdUris.add(outUri)
 
-                zip.getInputStream(entry).use { zin ->
+                BufferedInputStream(zip.getInputStream(entry), bufSize).use { zin ->
                     val writtenViaPfd = resolver.openFileDescriptor(outUri, "w")?.use { pfd ->
                         BufferedOutputStream(FileOutputStream(pfd.fileDescriptor), bufSize).use { out ->
                             while (true) {
@@ -510,7 +527,7 @@ object HomebrewClient {
                                 extractedBytes += n.toLong()
                                 reporter.update(
                                     extractedBytes,
-                                    "Entpacken (${idx + 1}/${preparedEntries.size}): $fileName"
+                                    "USB/SD: ${idx + 1} / ${preparedEntries.size} • $fileName"
                                 )
                             }
                             out.flush()
@@ -528,7 +545,7 @@ object HomebrewClient {
                                 extractedBytes += n.toLong()
                                 reporter.update(
                                     extractedBytes,
-                                    "Entpacken (${idx + 1}/${preparedEntries.size}): $fileName"
+                                    "USB/SD: ${idx + 1} / ${preparedEntries.size} • $fileName"
                                 )
                             }
                             out.flush()
@@ -787,7 +804,7 @@ object HomebrewClient {
         progressListener: TransferProgressListener?
     ): Long {
         val totalSize = srcFile.length().coerceAtLeast(1L)
-        val reporter = ThrottledProgressReporter(totalSize, progressListener, minIntervalMs = 80L)
+        val reporter = ThrottledProgressReporter(totalSize, progressListener, minIntervalMs = 200L)
         val buf = ByteArray(bufSize)
         var written = 0L
 

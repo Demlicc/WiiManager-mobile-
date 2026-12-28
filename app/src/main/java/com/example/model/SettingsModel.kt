@@ -118,7 +118,9 @@ data class AppSettings(
     val customHomebrewRepos: List<CustomHomebrewRepo> = emptyList(),
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateKey: String? = null,
-    val lastUpdateCheckMs: Long = 0L
+    val lastUpdateCheckMs: Long = 0L,
+    val wiiIpAddress: String = "",
+    val wiiPort: Int = 4299
 ) {
     fun resolveMaxSplitBytes(): Long {
         return when (defaultSplitPreset) {

@@ -44,7 +44,12 @@ sealed interface AppUpdateCheckResult {
     data class UpdateAvailable(val info: AppUpdateInfo) : AppUpdateCheckResult
     data object UpToDate : AppUpdateCheckResult
     data class Skipped(val info: AppUpdateInfo) : AppUpdateCheckResult
-    data class Error(val message: String, val isRateLimited: Boolean = false) : AppUpdateCheckResult
+    data class Error(
+        val message: String,
+        val isRateLimited: Boolean = false,
+        val httpCode: Int? = null,
+        val queriedUrl: String = ""
+    ) : AppUpdateCheckResult
 }
 
 enum class ApkInstallLaunchResult {
@@ -56,8 +61,8 @@ enum class ApkInstallLaunchResult {
 object AppUpdateChecker {
 
     const val USER_AGENT = "WiiManagerMobile"
-    const val AUTO_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L // 6 hours
-    const val ROLLING_BUILD_BUFFER_MS = 10L * 60L * 1000L // 10 minutes
+    const val AUTO_CHECK_COOLDOWN_MS = 1L * 60L * 60L * 1000L // 1 hour
+    const val ROLLING_BUILD_BUFFER_MS = 5L * 60L * 1000L // 5 minutes
     private const val UPDATES_SUBDIR = "updates"
     private const val DEFAULT_APK_FILENAME = "WiiManagerMobile-latest.apk"
 
@@ -74,6 +79,11 @@ object AppUpdateChecker {
         owner: String = BuildConfig.GITHUB_OWNER,
         repo: String = BuildConfig.GITHUB_REPO
     ): String = "https://api.github.com/repos/$owner/$repo/releases/latest"
+
+    fun releasesListApiUrl(
+        owner: String = BuildConfig.GITHUB_OWNER,
+        repo: String = BuildConfig.GITHUB_REPO
+    ): String = "https://api.github.com/repos/$owner/$repo/releases?per_page=5"
 
     fun releasePageUrl(
         owner: String = BuildConfig.GITHUB_OWNER,
@@ -122,6 +132,9 @@ object AppUpdateChecker {
         normalized = normalized.replace(Regex("\\.\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)"), "")
         if (normalized.endsWith("+00:00")) {
             normalized = normalized.removeSuffix("+00:00") + "Z"
+        } else {
+            // API 24 SimpleDateFormat "Z" expects +0200 instead of +02:00
+            normalized = normalized.replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
         }
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -154,23 +167,35 @@ object AppUpdateChecker {
         val remoteSemVer = parseSemVer(tagName)
         val localSemVer = parseSemVer(currentVersionName)
         if (remoteSemVer != null && localSemVer != null) {
-            return compareSemVer(remoteSemVer, localSemVer) > 0
-        }
-        if (remoteSemVer != null) {
-            // Non-SemVer local build vs SemVer release tag
+            val cmp = compareSemVer(remoteSemVer, localSemVer)
+            if (cmp != 0) return cmp > 0
+            // Identical SemVer (e.g. v1.0 == 1.0): compare APK updated_at against BUILD_TIME_EPOCH_MS + 5 min buffer
+            if (assetTimestampMs <= 0L || currentBuildTimeMs <= 0L) return false
             return assetTimestampMs > (currentBuildTimeMs + ROLLING_BUILD_BUFFER_MS)
         }
-        // Rolling "latest" tag: compare APK updated_at / published_at against build time + 10 min safety buffer
+        if (remoteSemVer != null) {
+            if (assetTimestampMs <= 0L || currentBuildTimeMs <= 0L) return false
+            return assetTimestampMs > (currentBuildTimeMs + ROLLING_BUILD_BUFFER_MS)
+        }
+        // Rolling "latest" tag: compare APK updated_at / published_at against build time + 5 min safety buffer
         if (assetTimestampMs <= 0L || currentBuildTimeMs <= 0L) return false
         return assetTimestampMs > (currentBuildTimeMs + ROLLING_BUILD_BUFFER_MS)
     }
 
-    fun buildUpdateKey(tagName: String, assetTimestampMs: Long): String {
+    fun buildUpdateKey(
+        tagName: String,
+        assetTimestampMs: Long,
+        currentVersionName: String? = null
+    ): String {
         val semVer = parseSemVer(tagName)
-        return if (semVer != null) {
-            "semver:${semVer.joinToString(".")}"
-        } else {
-            "latest:$assetTimestampMs"
+        val localSemVer = currentVersionName?.let { parseSemVer(it) }
+        return when {
+            semVer != null && localSemVer != null && compareSemVer(semVer, localSemVer) == 0 ->
+                "semver:${semVer.joinToString(".")}:$assetTimestampMs"
+            semVer != null ->
+                "semver:${semVer.joinToString(".")}"
+            else ->
+                "latest:$assetTimestampMs"
         }
     }
 
@@ -182,69 +207,171 @@ object AppUpdateChecker {
         skippedUpdateKey: String? = null,
         ignoreSkipped: Boolean = false
     ): AppUpdateCheckResult = withContext(Dispatchers.IO) {
+        val latestUrl = releaseApiUrl(owner, repo)
+        val listUrl = releasesListApiUrl(owner, repo)
+        val fallbackHtmlUrl = releasePageUrl(owner, repo)
+
+        val latestFetch = fetchReleaseJson(latestUrl)
+        val info = when (latestFetch) {
+            is ReleaseFetchOutcome.Success -> {
+                parseLatestReleaseJson(
+                    jsonText = latestFetch.body,
+                    fallbackHtmlUrl = fallbackHtmlUrl,
+                    currentVersionName = currentVersionName
+                )
+            }
+            is ReleaseFetchOutcome.HttpError -> {
+                if (latestFetch.code != 404) {
+                    val isRateLimited = latestFetch.isRateLimited
+                    val detail = if (isRateLimited) {
+                        "HTTP ${latestFetch.code} (rate limit) • $latestUrl"
+                    } else {
+                        "HTTP ${latestFetch.code} • $latestUrl"
+                    }
+                    return@withContext AppUpdateCheckResult.Error(
+                        message = detail,
+                        isRateLimited = isRateLimited,
+                        httpCode = latestFetch.code,
+                        queriedUrl = latestUrl
+                    )
+                }
+                // Fallback: /releases/latest returned 404 (common for pre-releases or certain latest-tag setups)
+                when (val listFetch = fetchReleaseJson(listUrl)) {
+                    is ReleaseFetchOutcome.Success -> {
+                        parseLatestReleaseFromListJson(
+                            jsonText = listFetch.body,
+                            fallbackHtmlUrl = fallbackHtmlUrl,
+                            currentVersionName = currentVersionName
+                        ) ?: return@withContext AppUpdateCheckResult.Error(
+                            message = "No non-draft APK release found • $listUrl",
+                            httpCode = 404,
+                            queriedUrl = listUrl
+                        )
+                    }
+                    is ReleaseFetchOutcome.HttpError -> {
+                        val detail = if (listFetch.isRateLimited) {
+                            "HTTP ${listFetch.code} (rate limit) • $listUrl"
+                        } else {
+                            "HTTP ${listFetch.code} (after /latest 404) • $listUrl"
+                        }
+                        return@withContext AppUpdateCheckResult.Error(
+                            message = detail,
+                            isRateLimited = listFetch.isRateLimited,
+                            httpCode = listFetch.code,
+                            queriedUrl = listUrl
+                        )
+                    }
+                    is ReleaseFetchOutcome.Failure -> {
+                        return@withContext AppUpdateCheckResult.Error(
+                            message = "${listFetch.reason} • $listUrl",
+                            queriedUrl = listUrl
+                        )
+                    }
+                }
+            }
+            is ReleaseFetchOutcome.Failure -> {
+                return@withContext AppUpdateCheckResult.Error(
+                    message = "${latestFetch.reason} • $latestUrl",
+                    queriedUrl = latestUrl
+                )
+            }
+        }
+
+        val isNewer = isNewerRelease(
+            tagName = info.tagName,
+            assetTimestampMs = info.publishedAtEpochMs,
+            currentVersionName = currentVersionName,
+            currentBuildTimeMs = currentBuildTimeMs
+        )
+        when {
+            !isNewer -> AppUpdateCheckResult.UpToDate
+            !ignoreSkipped && !skippedUpdateKey.isNullOrBlank() && skippedUpdateKey == info.updateKey ->
+                AppUpdateCheckResult.Skipped(info)
+            else -> AppUpdateCheckResult.UpdateAvailable(info)
+        }
+    }
+
+    private sealed interface ReleaseFetchOutcome {
+        data class Success(val body: String) : ReleaseFetchOutcome
+        data class HttpError(val code: Int, val isRateLimited: Boolean) : ReleaseFetchOutcome
+        data class Failure(val reason: String) : ReleaseFetchOutcome
+    }
+
+    private fun fetchReleaseJson(url: String): ReleaseFetchOutcome {
         val req = Request.Builder()
-            .url(releaseApiUrl(owner, repo))
+            .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/vnd.github+json")
             .build()
-
-        try {
+        return try {
             httpClient.newCall(req).execute().use { resp ->
                 val code = resp.code
-                if (code == 429 || (code == 403 && resp.header("X-RateLimit-Remaining") == "0")) {
-                    return@withContext AppUpdateCheckResult.Error(
-                        message = "HTTP $code",
-                        isRateLimited = true
-                    )
-                }
-                if (code == 403) {
-                    return@withContext AppUpdateCheckResult.Error(
-                        message = "HTTP 403",
-                        isRateLimited = true
-                    )
-                }
+                val isRateLimited = code == 429 ||
+                    code == 403 ||
+                    (code == 403 && resp.header("X-RateLimit-Remaining") == "0")
                 if (!resp.isSuccessful) {
-                    return@withContext AppUpdateCheckResult.Error("HTTP $code")
+                    return ReleaseFetchOutcome.HttpError(code = code, isRateLimited = isRateLimited)
                 }
                 val body = resp.body?.string().orEmpty()
                 if (body.isBlank()) {
-                    return@withContext AppUpdateCheckResult.Error("Empty response")
+                    return ReleaseFetchOutcome.Failure("Empty response")
                 }
-
-                val info = parseLatestReleaseJson(
-                    jsonText = body,
-                    fallbackHtmlUrl = releasePageUrl(owner, repo)
-                )
-                val isNewer = isNewerRelease(
-                    tagName = info.tagName,
-                    assetTimestampMs = info.publishedAtEpochMs,
-                    currentVersionName = currentVersionName,
-                    currentBuildTimeMs = currentBuildTimeMs
-                )
-                when {
-                    !isNewer -> AppUpdateCheckResult.UpToDate
-                    !ignoreSkipped && !skippedUpdateKey.isNullOrBlank() && skippedUpdateKey == info.updateKey ->
-                        AppUpdateCheckResult.Skipped(info)
-                    else -> AppUpdateCheckResult.UpdateAvailable(info)
-                }
+                ReleaseFetchOutcome.Success(body)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            AppUpdateCheckResult.Error(e.message ?: "Network error")
+            ReleaseFetchOutcome.Failure(
+                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            )
         }
     }
 
     internal fun parseLatestReleaseJson(
         jsonText: String,
-        fallbackHtmlUrl: String
+        fallbackHtmlUrl: String,
+        currentVersionName: String? = null
     ): AppUpdateInfo {
-        val obj = JSONObject(jsonText)
+        return parseReleaseObject(
+            obj = JSONObject(jsonText),
+            fallbackHtmlUrl = fallbackHtmlUrl,
+            currentVersionName = currentVersionName
+        )
+    }
+
+    internal fun parseLatestReleaseFromListJson(
+        jsonText: String,
+        fallbackHtmlUrl: String,
+        currentVersionName: String? = null
+    ): AppUpdateInfo? {
+        val array = JSONArray(jsonText)
+        var newestWithApk: AppUpdateInfo? = null
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            if (obj.optBoolean("draft", false)) continue
+            val info = parseReleaseObject(
+                obj = obj,
+                fallbackHtmlUrl = fallbackHtmlUrl,
+                currentVersionName = currentVersionName
+            )
+            if (info.apkDownloadUrl.isNullOrBlank()) continue
+            if (newestWithApk == null || info.publishedAtEpochMs > newestWithApk.publishedAtEpochMs) {
+                newestWithApk = info
+            }
+        }
+        return newestWithApk
+    }
+
+    private fun parseReleaseObject(
+        obj: JSONObject,
+        fallbackHtmlUrl: String,
+        currentVersionName: String? = null
+    ): AppUpdateInfo {
         val tagName = optClean(obj, "tag_name").ifBlank { "latest" }
         val releaseName = optClean(obj, "name")
         val releaseNotes = optClean(obj, "body")
         val htmlUrl = optClean(obj, "html_url").takeIf { isSafeHttpsUrl(it) } ?: fallbackHtmlUrl
-        val releasePublishedIso = optClean(obj, "published_at")
+        val releasePublishedIso = optClean(obj, "published_at").ifBlank { optClean(obj, "created_at") }
         val releasePublishedMs = parseIso8601ToEpochMs(releasePublishedIso)
 
         val assets = obj.optJSONArray("assets") ?: JSONArray()
@@ -284,7 +411,7 @@ object AppUpdateChecker {
             apkSizeBytes = apkSize,
             publishedAtIso = assetUpdatedIso,
             publishedAtEpochMs = assetUpdatedMs,
-            updateKey = buildUpdateKey(tagName, assetUpdatedMs)
+            updateKey = buildUpdateKey(tagName, assetUpdatedMs, currentVersionName)
         )
     }
 

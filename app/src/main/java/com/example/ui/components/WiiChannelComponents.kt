@@ -7,7 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,7 +52,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -62,14 +60,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.model.ConsoleSystem
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.WiiChannelShape
@@ -250,109 +245,6 @@ fun WiiDriveStatusChip(
 }
 
 /**
- * Atmospheric Disc + SD + USB console backdrop.
- * When games/content are displayed (emphasizeArtwork = false), the image is strongly dimmed
- * and faded into the background so cards stay razor-sharp and calm to read.
- */
-@Composable
-fun WiiConsoleBackdrop(
-    emphasizeArtwork: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    val bgColor = MaterialTheme.colorScheme.background
-    val isDark = WiiTheme.colors.isDark
-    val imageAlpha = when {
-        isDark && emphasizeArtwork -> 0.56f
-        isDark -> 0.10f
-        emphasizeArtwork -> 0.78f
-        else -> 0.55f
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgColor)
-    ) {
-        // Subtle ambient Wii-Cyan glow near top edge for console depth
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            WiiTheme.colors.accentCyan.copy(alpha = if (isDark) 0.09f else 0.08f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Box(
-            contentAlignment = if (emphasizeArtwork) Alignment.Center else Alignment.TopCenter,
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(if (emphasizeArtwork) Alignment.Center else Alignment.TopCenter)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.bg_start_onboarding),
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                alignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(imageAlpha)
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to bgColor.copy(
-                                alpha = when {
-                                    isDark && emphasizeArtwork -> 0.72f
-                                    isDark -> 0.35f
-                                    emphasizeArtwork -> 0.42f
-                                    else -> 0.25f
-                                }
-                            ),
-                            0.22f to Color.Transparent,
-                            0.74f to Color.Transparent,
-                            1.0f to bgColor.copy(alpha = if (isDark) 1.0f else 0.58f)
-                        )
-                    )
-            )
-        }
-
-        // Calm readability scrim over populated screens (light translucent veil in Wii White)
-        if (!emphasizeArtwork) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    bgColor.copy(alpha = 0.55f),
-                                    bgColor.copy(alpha = 0.90f),
-                                    bgColor
-                                )
-                            } else {
-                                listOf(
-                                    bgColor.copy(alpha = 0.45f),
-                                    bgColor.copy(alpha = 0.55f),
-                                    bgColor.copy(alpha = 0.62f)
-                                )
-                            }
-                        )
-                    )
-            )
-        }
-    }
-}
-
-/**
  * Animated console-style segmented switch for Intern / USB-SD storage separation.
  */
 @Composable
@@ -502,13 +394,14 @@ fun WiiSearchField(
     placeholder: String,
     modifier: Modifier = Modifier,
     accentColor: Color = WiiTheme.colors.accentCyan,
-    testTagName: String = "library_search_input"
+    testTagName: String = "library_search_input",
+    fieldHeight: Dp = 46.dp
 ) {
     val wii = WiiTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(46.dp)
+            .height(fieldHeight)
             .clip(RoundedCornerShape(14.dp))
             .background(wii.searchBarFill)
             .border(
@@ -516,7 +409,7 @@ fun WiiSearchField(
                 color = if (wii.isDark) Color.White.copy(alpha = 0.06f) else wii.tileBorder.copy(alpha = 0.7f),
                 shape = RoundedCornerShape(14.dp)
             )
-            .padding(start = 14.dp, end = if (query.isNotEmpty()) 2.dp else 14.dp)
+            .padding(start = 12.dp, end = if (query.isNotEmpty()) 2.dp else 12.dp)
     ) {
         Icon(
             imageVector = Icons.Filled.Search,

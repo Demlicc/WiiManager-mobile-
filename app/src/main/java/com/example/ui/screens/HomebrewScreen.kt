@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,10 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
@@ -48,25 +51,34 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.io.BinaryUtils
+import com.example.io.HomebrewImageLoader
 import com.example.model.BackupJob
 import com.example.model.CustomHomebrewRepo
 import com.example.model.GitHubFeedStatus
@@ -80,7 +92,6 @@ import com.example.ui.components.MonoTagChip
 import com.example.ui.components.WiiChannelButton
 import com.example.ui.components.WiiChannelChip
 import com.example.ui.components.WiiChannelOutlinedButton
-import com.example.ui.components.WiiConsoleBackdrop
 import com.example.ui.components.WiiSearchField
 import com.example.ui.components.homebrewBadgeColors
 import com.example.ui.dialogs.ManageCustomReposDialog
@@ -96,6 +107,9 @@ fun HomebrewScreen(
     uiState: HomebrewUiState,
     targetDriveUri: String?,
     targetDriveName: String?,
+    wiiIpAddress: String = "",
+    onOpenWiiConnection: () -> Unit = {},
+    onLaunchOnWii: (HomebrewApp) -> Unit = {},
     onEnsureLoaded: () -> Unit,
     onRefresh: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -133,145 +147,163 @@ fun HomebrewScreen(
         uiState.customRepos.associate { it.id to it.name }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        WiiConsoleBackdrop(emphasizeArtwork = false)
-
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
-            Spacer(Modifier.height(8.dp))
-
-            // Top Bar: Target Drive + Custom URL + Refresh
+            // Row 1: Compact action & connection bar (Drive | Wii | .ZIP | Refresh)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 10.dp)
             ) {
-                WiiChannelOutlinedButton(
-                    onClick = onPickTargetDrive,
+                val driveLabel = targetDriveName?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.homebrew_drive_short)
+                CompactHeaderPill(
+                    icon = Icons.Filled.Usb,
+                    label = driveLabel,
                     highlighted = targetDriveName != null,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    accentColor = wii.accentCyan,
+                    showStatusDot = targetDriveName != null,
+                    statusDotColor = wii.accentCyan,
+                    fillWidth = true,
+                    onClick = onPickTargetDrive,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("homebrew_target_drive_button")
-                ) {
-                    Icon(Icons.Filled.Usb, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = targetDriveName?.let { "$it/apps/" } ?: stringResource(R.string.drive_select_target),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
 
-                WiiChannelButton(
+                val wiiConnected = wiiIpAddress.isNotBlank()
+                CompactHeaderPill(
+                    icon = Icons.Filled.Cast,
+                    label = if (wiiConnected) wiiIpAddress else stringResource(R.string.homebrew_wii_short),
+                    highlighted = wiiConnected,
+                    accentColor = if (wiiConnected) StatusSuccess else wii.accentCyan,
+                    showStatusDot = wiiConnected,
+                    statusDotColor = StatusSuccess,
+                    fillWidth = true,
+                    onClick = onOpenWiiConnection,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("homebrew_wii_ip_chip")
+                )
+
+                CompactHeaderPill(
+                    icon = Icons.Filled.Link,
+                    label = stringResource(R.string.homebrew_zip_short),
+                    highlighted = false,
+                    filled = true,
+                    accentColor = wii.accentCyan,
                     onClick = { showCustomZipDialog = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.testTag("homebrew_custom_zip_button")
-                ) {
-                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(".ZIP / .WII", style = MaterialTheme.typography.labelLarge)
-                }
+                )
 
                 IconButton(
                     onClick = onRefresh,
                     modifier = Modifier.testTag("homebrew_refresh_button")
                 ) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.homebrew_refresh_desc),
-                        tint = wii.accentCyan
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(wii.tileSurface.copy(alpha = 0.85f))
+                            .border(1.dp, wii.tileBorder, RoundedCornerShape(10.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.homebrew_refresh_desc),
+                            tint = wii.accentCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
             // Live Homebrew Download / Error Status Banner directly visible inside HomebrewScreen
             if (activeOrFailedJobs.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                activeOrFailedJobs.take(2).forEach { job ->
-                    HomebrewJobBanner(
-                        job = job,
-                        onCancel = { onCancelJob(job.id) }
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-
-            // Source Filter Chips (All / Open Shop Channel / GitHub Releases / Custom Repos) + compact "+ Repo"
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            ) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                Spacer(Modifier.height(2.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
-                    items(HomebrewSourceFilter.entries) { filter ->
-                        val chipAccent = when (filter) {
-                            HomebrewSourceFilter.OSC -> wii.homebrewBadgeAccent
-                            HomebrewSourceFilter.GITHUB -> wii.accentCyan
-                            HomebrewSourceFilter.CUSTOM -> StatusWarning
-                            HomebrewSourceFilter.ALL -> wii.accentCyan
-                        }
-                        val label = when (filter) {
-                            HomebrewSourceFilter.ALL -> stringResource(R.string.filter_all)
-                            HomebrewSourceFilter.OSC -> stringResource(R.string.homebrew_source_osc)
-                            HomebrewSourceFilter.GITHUB -> stringResource(R.string.homebrew_source_github)
-                            HomebrewSourceFilter.CUSTOM -> stringResource(R.string.homebrew_source_custom)
-                        }
-                        WiiChannelChip(
-                            label = label,
-                            selected = uiState.selectedSourceFilter == filter,
-                            onClick = { onSourceFilterChange(filter) },
-                            accentColor = chipAccent,
-                            modifier = Modifier.testTag("homebrew_source_${filter.name.lowercase()}")
+                    activeOrFailedJobs.take(2).forEach { job ->
+                        HomebrewJobBanner(
+                            job = job,
+                            onCancel = { onCancelJob(job.id) }
                         )
                     }
                 }
+                Spacer(Modifier.height(2.dp))
+            }
 
-                WiiChannelOutlinedButton(
-                    onClick = { showManageReposDialog = true },
-                    highlighted = uiState.customRepos.any { it.enabled },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("homebrew_manage_repos_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+            // Row 2: Full-width horizontally scrollable source filter chips + trailing "+ Repo" chip
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(HomebrewSourceFilter.entries) { filter ->
+                    val chipAccent = when (filter) {
+                        HomebrewSourceFilter.OSC -> wii.homebrewBadgeAccent
+                        HomebrewSourceFilter.GITHUB -> wii.accentCyan
+                        HomebrewSourceFilter.CUSTOM -> StatusWarning
+                        HomebrewSourceFilter.ALL -> wii.accentCyan
+                    }
+                    val label = when (filter) {
+                        HomebrewSourceFilter.ALL -> stringResource(R.string.filter_all)
+                        HomebrewSourceFilter.OSC -> stringResource(R.string.homebrew_source_osc)
+                        HomebrewSourceFilter.GITHUB -> stringResource(R.string.homebrew_source_github)
+                        HomebrewSourceFilter.CUSTOM -> stringResource(R.string.homebrew_source_custom)
+                    }
+                    WiiChannelChip(
+                        label = label,
+                        selected = uiState.selectedSourceFilter == filter,
+                        onClick = { onSourceFilterChange(filter) },
+                        accentColor = chipAccent,
+                        modifier = Modifier.testTag("homebrew_source_${filter.name.lowercase()}")
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.homebrew_btn_repo).removePrefix("+ ").trim(),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                }
+                item(key = "manage_custom_repos") {
+                    WiiChannelChip(
+                        label = stringResource(R.string.homebrew_btn_repo).removePrefix("+ ").trim(),
+                        selected = uiState.customRepos.any { it.enabled },
+                        onClick = { showManageReposDialog = true },
+                        accentColor = StatusWarning,
+                        leadingIcon = Icons.Filled.Add,
+                        modifier = Modifier.testTag("homebrew_manage_repos_button")
                     )
                 }
             }
 
-            // Flat Console Search Bar
+            // Row 3: Compact flat console search bar (42.dp height)
             WiiSearchField(
                 query = uiState.searchQuery,
                 onQueryChange = onSearchChange,
                 placeholder = stringResource(R.string.homebrew_search_all_placeholder),
                 accentColor = wii.homebrewBadgeAccent,
                 testTagName = "homebrew_search_input",
+                fieldHeight = 42.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .padding(top = 4.dp)
             )
 
-            // Category Filter Chips (Emerald Homebrew accent)
+            // Row 4: Full-width category filter chips (Emerald Homebrew accent)
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                modifier = Modifier.fillMaxWidth()
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 4.dp)
             ) {
                 items(HomebrewCategory.entries) { cat ->
                     val label = categoryLabel(cat)
@@ -284,60 +316,66 @@ fun HomebrewScreen(
                 }
             }
 
-            // Non-blocking GitHub feed notices (rate limit, error, loading, cache)
+            // Non-blocking GitHub feed notices (rate limit, error, loading) — cache status is folded into summary line
+            val showGitHubCacheInline = showGitHubBanners &&
+                uiState.githubStatus == GitHubFeedStatus.OK &&
+                uiState.githubFromCache
+
             if (showGitHubBanners) {
                 when (uiState.githubStatus) {
                     GitHubFeedStatus.LOADING -> {
-                        HomebrewNoticeBanner(
-                            text = stringResource(R.string.homebrew_github_loading),
-                            accentColor = wii.accentCyan,
-                            isProgress = true
-                        )
-                        Spacer(Modifier.height(6.dp))
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            HomebrewNoticeBanner(
+                                text = stringResource(R.string.homebrew_github_loading),
+                                accentColor = wii.accentCyan,
+                                isProgress = true
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
                     }
                     GitHubFeedStatus.RATE_LIMITED -> {
-                        HomebrewNoticeBanner(
-                            text = stringResource(R.string.homebrew_github_rate_limited),
-                            accentColor = StatusWarning,
-                            isWarning = true
-                        )
-                        Spacer(Modifier.height(6.dp))
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            HomebrewNoticeBanner(
+                                text = stringResource(R.string.homebrew_github_rate_limited),
+                                accentColor = StatusWarning,
+                                isWarning = true
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
                     }
                     GitHubFeedStatus.ERROR -> {
-                        HomebrewNoticeBanner(
-                            text = stringResource(
-                                R.string.homebrew_github_error,
-                                uiState.githubErrorDetail ?: "HTTP"
-                            ),
-                            accentColor = StatusWarning,
-                            isWarning = true
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    GitHubFeedStatus.OK -> {
-                        if (uiState.githubFromCache) {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                             HomebrewNoticeBanner(
-                                text = stringResource(R.string.homebrew_github_cached_hint),
-                                accentColor = wii.accentCyan
+                                text = stringResource(
+                                    R.string.homebrew_github_error,
+                                    uiState.githubErrorDetail ?: "HTTP"
+                                ),
+                                accentColor = StatusWarning,
+                                isWarning = true
                             )
-                            Spacer(Modifier.height(6.dp))
                         }
+                        Spacer(Modifier.height(4.dp))
                     }
-                    GitHubFeedStatus.IDLE -> Unit
+                    GitHubFeedStatus.OK, GitHubFeedStatus.IDLE -> Unit
                 }
             }
 
             // Non-blocking per-repo custom JSON error notices
             if (showCustomRepoErrors && uiState.customRepoErrors.isNotEmpty()) {
-                uiState.customRepoErrors.entries.take(2).forEach { (repoId, err) ->
-                    val repoName = repoNamesById[repoId] ?: repoId
-                    HomebrewNoticeBanner(
-                        text = stringResource(R.string.homebrew_custom_repo_error, repoName, err),
-                        accentColor = MaterialTheme.colorScheme.error,
-                        isWarning = true
-                    )
-                    Spacer(Modifier.height(6.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                ) {
+                    uiState.customRepoErrors.entries.take(2).forEach { (repoId, err) ->
+                        val repoName = repoNamesById[repoId] ?: repoId
+                        HomebrewNoticeBanner(
+                            text = stringResource(R.string.homebrew_custom_repo_error, repoName, err),
+                            accentColor = MaterialTheme.colorScheme.error,
+                            isWarning = true
+                        )
+                    }
                 }
+                Spacer(Modifier.height(4.dp))
             }
 
             when (val catalog = uiState.catalogState) {
@@ -392,14 +430,32 @@ fun HomebrewScreen(
 
                 is HomebrewCatalogState.Success -> {
                     val targetLabel = targetDriveName ?: stringResource(R.string.homebrew_select_on_download)
-                    Text(
-                        text = stringResource(R.string.homebrew_count_summary, uiState.visibleApps.size, targetLabel),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                    val summaryText = stringResource(
+                        R.string.homebrew_count_summary,
+                        uiState.visibleApps.size,
+                        targetLabel
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = if (showGitHubCacheInline) {
+                                "$summaryText • ${stringResource(R.string.homebrew_github_cached_short)}"
+                            } else {
+                                summaryText
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
                     if (uiState.visibleApps.isEmpty()) {
                         Box(
@@ -445,7 +501,7 @@ fun HomebrewScreen(
                     } else {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             items(
@@ -457,6 +513,7 @@ fun HomebrewScreen(
                                     app = app,
                                     job = job,
                                     onInstall = { onRequestInstallApp(app) },
+                                    onLaunchOnWii = { onLaunchOnWii(app) },
                                     onCancel = { job?.let { onCancelJob(it.id) } }
                                 )
                             }
@@ -503,9 +560,82 @@ private fun categoryLabel(category: HomebrewCategory): String = when (category) 
 }
 
 @Composable
+private fun CompactHeaderPill(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    fillWidth: Boolean = false,
+    showStatusDot: Boolean = false,
+    statusDotColor: Color = accentColor
+) {
+    val wii = WiiTheme.colors
+    val containerColor = when {
+        filled -> wii.tileSurfaceElevated
+        highlighted -> accentColor.copy(alpha = if (wii.isDark) 0.14f else 0.11f)
+        else -> wii.tileSurface.copy(alpha = 0.85f)
+    }
+    val borderColor = when {
+        highlighted -> accentColor.copy(alpha = 0.72f)
+        filled -> if (wii.isDark) wii.cardTopHighlight else wii.tileBorder
+        else -> wii.tileBorder
+    }
+    val iconTint = when {
+        highlighted -> accentColor
+        filled -> wii.accentCyan
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .height(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(containerColor)
+                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp)
+        ) {
+            if (showStatusDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor)
+                )
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                fontWeight = if (highlighted || filled) FontWeight.SemiBold else FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomebrewNoticeBanner(
     text: String,
-    accentColor: androidx.compose.ui.graphics.Color,
+    accentColor: Color,
     isWarning: Boolean = false,
     isProgress: Boolean = false
 ) {
@@ -518,31 +648,33 @@ private fun HomebrewNoticeBanner(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             when {
                 isProgress -> CircularProgressIndicator(
                     color = accentColor,
                     strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(14.dp)
                 )
                 isWarning -> Icon(
                     imageVector = Icons.Filled.WarningAmber,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 else -> Icon(
                     imageVector = Icons.Filled.Info,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -612,15 +744,43 @@ private fun HomebrewJobBanner(
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
             } else {
-                LinearProgressIndicator(
-                    progress = { job.progressFraction },
-                    color = wii.homebrewBadgeAccent,
-                    trackColor = wii.tileBorder,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                val pct = (job.progressFraction * 100f).toInt()
+                val hasKnownTotal = job.totalBytes > 0L
+                if (hasKnownTotal) {
+                    LinearProgressIndicator(
+                        progress = { job.progressFraction },
+                        color = wii.homebrewBadgeAccent,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = wii.homebrewBadgeAccent,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val formattedProcessed = BinaryUtils.formatByteSize(job.bytesProcessed)
+                val formattedSpeed = BinaryUtils.formatSpeed(job.speedBytesPerSec)
+                val bannerText = when {
+                    hasKnownTotal -> stringResource(
+                        R.string.homebrew_progress_downloading,
+                        formattedProcessed,
+                        BinaryUtils.formatByteSize(job.totalBytes),
+                        formattedSpeed,
+                        (job.progressFraction * 100f).toInt()
+                    )
+                    job.speedBytesPerSec > 0.0 -> stringResource(
+                        R.string.homebrew_progress_downloaded_unknown,
+                        formattedProcessed,
+                        formattedSpeed
+                    )
+                    else -> stringResource(
+                        R.string.homebrew_progress_downloaded_only,
+                        formattedProcessed
+                    )
+                }
                 Text(
-                    text = "$pct% • ${BinaryUtils.formatByteSize(job.bytesProcessed)} / ${BinaryUtils.formatByteSize(job.totalBytes)} • ${BinaryUtils.formatSpeed(job.speedBytesPerSec)}",
+                    text = bannerText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -634,6 +794,7 @@ private fun HomebrewAppCard(
     app: HomebrewApp,
     job: BackupJob?,
     onInstall: () -> Unit,
+    onLaunchOnWii: () -> Unit,
     onCancel: () -> Unit
 ) {
     val isActive = job != null && !job.status.isTerminal
@@ -680,29 +841,7 @@ private fun HomebrewAppCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(width = 88.dp, height = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(wii.iconContainerBg)
-                        .border(1.dp, wii.iconContainerBorder, RoundedCornerShape(10.dp))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Extension,
-                        contentDescription = null,
-                        tint = if (wii.isDark) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    if (app.iconUrl != null) {
-                        AsyncImage(
-                            model = app.iconUrl,
-                            contentDescription = "${app.name} icon",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+                HomebrewAppIcon(app = app)
 
                 Spacer(Modifier.width(12.dp))
 
@@ -717,15 +856,36 @@ private fun HomebrewAppCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "${app.author} • v${app.version}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sourceFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (app.archiveSizeBytes > 0L) {
+                            MonoTagChip(
+                                text = BinaryUtils.formatByteSize(app.archiveSizeBytes),
+                                containerColor = wii.tileSurfaceElevated,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    val displayDescription = remember(app.source, app.shortDescription) {
+                        if (app.source == HomebrewSource.GITHUB) {
+                            stripSimpleMarkdown(app.shortDescription)
+                        } else {
+                            app.shortDescription
+                        }
+                    }
                     Text(
-                        text = "${app.author} • v${app.version}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = sourceFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = app.shortDescription,
+                        text = displayDescription,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -747,12 +907,6 @@ private fun HomebrewAppCard(
                                 text = "DOL",
                                 containerColor = wii.tileSurfaceElevated,
                                 contentColor = wii.accentCyan
-                            )
-                        } else if (app.archiveSizeBytes > 0L) {
-                            MonoTagChip(
-                                text = BinaryUtils.formatByteSize(app.archiveSizeBytes),
-                                containerColor = wii.tileSurfaceElevated,
-                                contentColor = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -787,16 +941,100 @@ private fun HomebrewAppCard(
                 }
             }
 
-            if (isActive && job != null) {
-                LinearProgressIndicator(
-                    progress = { job.progressFraction },
-                    color = wii.accentCyan,
-                    trackColor = wii.tileBorder,
+            if (!isActive) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
-                val pct = (job.progressFraction * 100f).toInt()
+                ) {
+                    WiiChannelOutlinedButton(
+                        onClick = onLaunchOnWii,
+                        highlighted = true,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wiiload_homebrew_$cardTagKey")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Cast,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.wiiload_btn_launch_on_wii),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    WiiChannelOutlinedButton(
+                        onClick = onInstall,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("install_label_homebrew_$cardTagKey")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.homebrew_btn_install),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (isActive && job != null) {
+                val hasKnownTotal = job.totalBytes > 0L
+                if (hasKnownTotal) {
+                    LinearProgressIndicator(
+                        progress = { job.progressFraction },
+                        color = wii.accentCyan,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = wii.accentCyan,
+                        trackColor = wii.tileBorder,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val stageText = job.currentFileName.ifBlank { job.stageDescription }
+                val isUsbTransfer = stageText.startsWith("USB/SD:", ignoreCase = true) ||
+                    stageText.startsWith("Schreibe ", ignoreCase = true)
+                val formattedProcessed = BinaryUtils.formatByteSize(job.bytesProcessed)
+                val formattedSpeed = BinaryUtils.formatSpeed(job.speedBytesPerSec)
+                val liveLine = when {
+                    isUsbTransfer -> stringResource(
+                        R.string.homebrew_progress_transferring_usb,
+                        stageText.removePrefix("USB/SD:").trim()
+                    )
+                    hasKnownTotal -> stringResource(
+                        R.string.homebrew_progress_downloading,
+                        formattedProcessed,
+                        BinaryUtils.formatByteSize(job.totalBytes),
+                        formattedSpeed,
+                        (job.progressFraction * 100f).toInt()
+                    )
+                    job.speedBytesPerSec > 0.0 -> stringResource(
+                        R.string.homebrew_progress_downloaded_unknown,
+                        formattedProcessed,
+                        formattedSpeed
+                    )
+                    else -> stringResource(
+                        R.string.homebrew_progress_downloaded_only,
+                        formattedProcessed
+                    )
+                }
                 Text(
-                    text = "${job.currentFileName.ifBlank { job.stageDescription }} • $pct% (${BinaryUtils.formatSpeed(job.speedBytesPerSec)})",
+                    text = liveLine,
                     style = MaterialTheme.typography.labelSmall,
                     color = wii.accentCyan,
                     maxLines = 1,
@@ -843,6 +1081,105 @@ private fun HomebrewAppCard(
             }
         }
     }
+}
+
+@Composable
+private fun HomebrewAppIcon(app: HomebrewApp) {
+    val wii = WiiTheme.colors
+    val context = LocalContext.current
+    val imageLoader = remember(context) { HomebrewImageLoader.get(context) }
+
+    // Ordered candidate URLs: primary normalized icon + source-specific fallback (OSC v3 / GitHub avatar)
+    val candidateUrls = remember(app.source, app.slug, app.author, app.sourceRepoId, app.iconUrl) {
+        buildList {
+            HomebrewImageLoader.normalizeIconUrl(app.iconUrl)?.let { add(it) }
+            when (app.source) {
+                HomebrewSource.OSC -> {
+                    HomebrewImageLoader.oscFallbackIconUrl(app.slug)?.let { fallback ->
+                        if (fallback !in this) add(fallback)
+                    }
+                }
+                HomebrewSource.GITHUB -> {
+                    val repoOwner = app.sourceRepoId?.substringBefore('/')?.takeIf { it.isNotBlank() } ?: app.author
+                    HomebrewImageLoader.githubOwnerAvatarUrl(repoOwner)?.let { fallback ->
+                        if (fallback !in this) add(fallback)
+                    }
+                }
+                HomebrewSource.CUSTOM -> Unit
+            }
+        }
+    }
+
+    key(app.source, app.sourceRepoId, app.slug, app.iconUrl) {
+        var urlIndex by remember { mutableIntStateOf(0) }
+        val activeUrl = candidateUrls.getOrNull(urlIndex)
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 88.dp, height = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(wii.iconContainerBg)
+                .border(1.dp, wii.iconContainerBorder, RoundedCornerShape(10.dp))
+                .padding(4.dp)
+        ) {
+            if (activeUrl == null) {
+                HomebrewFallbackIconGlyph(source = app.source)
+            } else {
+                val request = remember(context, activeUrl) {
+                    ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .memoryCacheKey(activeUrl)
+                        .diskCacheKey(activeUrl)
+                        .crossfade(160)
+                        .build()
+                }
+                SubcomposeAsyncImage(
+                    model = request,
+                    imageLoader = imageLoader,
+                    contentDescription = "${app.name} icon",
+                    contentScale = ContentScale.Fit,
+                    loading = {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            CircularProgressIndicator(
+                                color = wii.accentCyan.copy(alpha = 0.7f),
+                                strokeWidth = 1.5.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    error = {
+                        HomebrewFallbackIconGlyph(source = app.source)
+                    },
+                    onError = {
+                        if (urlIndex + 1 < candidateUrls.size) {
+                            urlIndex += 1
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomebrewFallbackIconGlyph(source: HomebrewSource) {
+    val wii = WiiTheme.colors
+    val tint = when (source) {
+        HomebrewSource.OSC -> wii.homebrewBadgeAccent
+        HomebrewSource.GITHUB -> wii.accentCyan
+        HomebrewSource.CUSTOM -> StatusWarning
+    }
+    Icon(
+        imageVector = Icons.Filled.Extension,
+        contentDescription = null,
+        tint = tint.copy(alpha = 0.85f),
+        modifier = Modifier.size(22.dp)
+    )
 }
 
 @Composable
@@ -916,4 +1253,33 @@ private fun CustomHomebrewZipDialog(
             TextButton(onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(com.example.R.string.action_cancel)) }
         }
     )
+}
+
+private val MD_IMAGE_REGEX = Regex("""!\[[^\]]*]\([^)]*\)""")
+private val MD_LINK_REGEX = Regex("""\[([^\]]+)]\([^)]+\)""")
+private val MD_BOLD_STAR_REGEX = Regex("""\*\*([^*]+)\*\*""")
+private val MD_BOLD_UNDER_REGEX = Regex("""__([^_]+)__""")
+private val MD_ITALIC_STAR_REGEX = Regex("""\*([^*]+)\*""")
+private val MD_INLINE_CODE_REGEX = Regex("""`([^`]+)`""")
+private val MD_HEADING_PREFIX_REGEX = Regex("""^\s{0,3}#{1,6}\s+""", RegexOption.MULTILINE)
+private val MD_LIST_PREFIX_REGEX = Regex("""^\s*[-*>]\s+""", RegexOption.MULTILINE)
+private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+/**
+ * Strips simple Markdown formatting from GitHub release descriptions so Homebrew cards
+ * show clean readable text instead of raw links, hashes, or bold markers.
+ */
+internal fun stripSimpleMarkdown(raw: String): String {
+    if (raw.isBlank()) return raw
+    return raw
+        .replace(MD_IMAGE_REGEX, "")
+        .replace(MD_LINK_REGEX, "$1")
+        .replace(MD_BOLD_STAR_REGEX, "$1")
+        .replace(MD_BOLD_UNDER_REGEX, "$1")
+        .replace(MD_ITALIC_STAR_REGEX, "$1")
+        .replace(MD_INLINE_CODE_REGEX, "$1")
+        .replace(MD_HEADING_PREFIX_REGEX, "")
+        .replace(MD_LIST_PREFIX_REGEX, "")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
 }

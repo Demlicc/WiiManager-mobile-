@@ -1,7 +1,6 @@
 package com.example.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -205,8 +202,7 @@ fun OnboardingGuideDialog(
             dismissOnClickOutside = false
         )
     ) {
-        // Force dark color scheme inside the onboarding dialog because the backdrop
-        // (BackdropDeepNavy + bg_start_onboarding) is always dark in both Light & Dark system modes.
+        // Keep onboarding dialog on a clean solid dark surface for high contrast.
         TinyWiiTheme(darkTheme = true) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -224,64 +220,7 @@ fun OnboardingGuideDialog(
                         .fillMaxWidth()
                         .background(BackdropDeepNavy)
                 ) {
-                    // Layer 1 (Back): Uncropped centered Discs + SD + USB artwork on ALL pages
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.Center)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.bg_start_onboarding),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillWidth,
-                            alignment = Alignment.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        // Soft top & bottom fade into BackdropDeepNavy (no hard edges)
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to BackdropDeepNavy,
-                                        0.20f to Color.Transparent,
-                                        0.80f to Color.Transparent,
-                                        1.0f to BackdropDeepNavy
-                                    )
-                                )
-                        )
-                        // Subtle left & right fade so artwork blends cleanly
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        0.0f to BackdropDeepNavy,
-                                        0.06f to Color.Transparent,
-                                        0.94f to Color.Transparent,
-                                        1.0f to BackdropDeepNavy
-                                    )
-                                )
-                        )
-                    }
-
-                    // Gentle full-dialog scrim so artwork stays visible while white text pops
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        BackdropDeepNavy.copy(alpha = 0.44f),
-                                        BackdropDeepNavy.copy(alpha = 0.26f),
-                                        BackdropDeepNavy.copy(alpha = 0.58f)
-                                    )
-                                )
-                            )
-                    )
-
-                    // Layer 2 (Front): Header + Step Pills + Scrollable Step Card + Bottom Actions
+                    // Header + Step Pills + Scrollable Step Card + Bottom Actions
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier

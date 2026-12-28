@@ -55,6 +55,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_KEY = stringPreferencesKey("skipped_update_key")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val WII_IP_ADDRESS = stringPreferencesKey("wii_ip_address")
+        val WII_PORT = intPreferencesKey("wii_port")
     }
 
     val settingsFlow: Flow<AppSettings> = context.tinyWiiDataStore.data.map { prefs ->
@@ -100,7 +102,9 @@ class SettingsRepository(private val context: Context) {
             customHomebrewRepos = parseCustomHomebrewRepos(prefs[Keys.CUSTOM_HOMEBREW_REPOS].orEmpty()),
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             skippedUpdateKey = prefs[Keys.SKIPPED_UPDATE_KEY]?.takeIf { it.isNotBlank() },
-            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            wiiIpAddress = prefs[Keys.WII_IP_ADDRESS].orEmpty().trim(),
+            wiiPort = (prefs[Keys.WII_PORT] ?: 4299).coerceIn(1, 65535)
         )
     }
 
@@ -272,6 +276,18 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLastUpdateCheckMs(timestampMs: Long) {
         context.tinyWiiDataStore.edit { prefs ->
             prefs[Keys.LAST_UPDATE_CHECK_MS] = timestampMs
+        }
+    }
+
+    suspend fun updateWiiConnection(ipAddress: String, port: Int) {
+        context.tinyWiiDataStore.edit { prefs ->
+            val cleanIp = ipAddress.trim()
+            if (cleanIp.isEmpty()) {
+                prefs.remove(Keys.WII_IP_ADDRESS)
+            } else {
+                prefs[Keys.WII_IP_ADDRESS] = cleanIp
+            }
+            prefs[Keys.WII_PORT] = port.coerceIn(1, 65535)
         }
     }
 

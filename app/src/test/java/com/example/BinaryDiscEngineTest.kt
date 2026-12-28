@@ -3456,6 +3456,12 @@ class BinaryDiscEngineTest {
             "https://api.github.com/repos/Demlicc/WiiManager-mobile/releases/latest",
             checker.releaseApiUrl("Demlicc", "WiiManager-mobile")
         )
+        assertEquals(
+            "https://api.github.com/repos/Demlicc/WiiManager-mobile/releases?per_page=5",
+            checker.releasesListApiUrl("Demlicc", "WiiManager-mobile")
+        )
+        assertEquals(3_600_000L, checker.AUTO_CHECK_COOLDOWN_MS)
+        assertEquals(300_000L, checker.ROLLING_BUILD_BUFFER_MS)
         assertTrue(checker.isSafeHttpsUrl("https://github.com/Demlicc/WiiManager-mobile/releases/latest"))
         assertFalse(checker.isSafeHttpsUrl("http://github.com/Demlicc/WiiManager-mobile/releases/latest"))
 
@@ -3469,18 +3475,156 @@ class BinaryDiscEngineTest {
         assertTrue(baseMs > 0L)
         val fracMs = checker.parseIso8601ToEpochMs("2026-12-27T12:00:00.500Z")
         assertEquals(baseMs, fracMs)
+        val offsetMs = checker.parseIso8601ToEpochMs("2026-12-27T14:00:00+02:00")
+        assertEquals(baseMs, offsetMs)
 
         // SemVer comparison
         assertTrue(checker.isNewerRelease("v1.1.0", baseMs, "1.0", baseMs))
-        assertFalse(checker.isNewerRelease("v1.0.0", baseMs + 3_600_000L, "1.0", baseMs))
+        assertFalse(checker.isNewerRelease("v1.0.0", baseMs + 4L * 60_000L, "1.0", baseMs))
+        // Identical SemVer (e.g. v1.0 == 1.0) compares updated_at against build time + 5 min buffer
+        assertTrue(checker.isNewerRelease("v1.0.0", baseMs + 6L * 60_000L, "1.0", baseMs))
 
-        // Rolling "latest" tag with 10-minute buffer
+        // Rolling "latest" tag with 5-minute buffer
+        assertFalse(checker.isNewerRelease("latest", baseMs + 4L * 60_000L, "1.0", baseMs))
         assertFalse(checker.isNewerRelease("latest", baseMs + 5L * 60_000L, "1.0", baseMs))
-        assertFalse(checker.isNewerRelease("latest", baseMs + 10L * 60_000L, "1.0", baseMs))
-        assertTrue(checker.isNewerRelease("latest", baseMs + 11L * 60_000L, "1.0", baseMs))
+        assertTrue(checker.isNewerRelease("latest", baseMs + 6L * 60_000L, "1.0", baseMs))
 
         assertEquals("semver:1.2.0", checker.buildUpdateKey("v1.2.0", baseMs))
+        assertEquals("semver:1.0.0:${baseMs + 6L * 60_000L}", checker.buildUpdateKey("v1.0.0", baseMs + 6L * 60_000L, "1.0"))
         assertEquals("latest:$baseMs", checker.buildUpdateKey("latest", baseMs))
+    }
+
+    @Test
+    fun homebrewImageLoader_normalizesUrlsAndBuildsSourceFallbacks() {
+        val loader = com.example.io.HomebrewImageLoader
+        assertEquals(
+            "https://hbb1.oscwii.org/api/v3/contents/my%20app/icon.png",
+            loader.normalizeIconUrl("  http://hbb1.oscwii.org/api/v3/contents/my app/icon.png  ")
+        )
+        assertEquals(
+            "https://avatars.githubusercontent.com/u/1234?v=4",
+            loader.normalizeIconUrl("https://avatars.githubusercontent.com/u/1234?v=4")
+        )
+        assertEquals(
+            "https://example.org/icon.png",
+            loader.normalizeIconUrl("//example.org/icon.png")
+        )
+        assertNull(loader.normalizeIconUrl("   "))
+        assertNull(loader.normalizeIconUrl("null"))
+        assertNull(loader.normalizeIconUrl("ftp://example.org/icon.png"))
+
+        assertEquals(
+            "https://hbb1.oscwii.org/api/v3/contents/usbloader%20gx/icon.png",
+            loader.oscFallbackIconUrl("usbloader gx")
+        )
+        assertEquals(
+            "https://github.com/FIX94.png?size=128",
+            loader.githubOwnerAvatarUrl("FIX94")
+        )
+        assertNull(loader.githubOwnerAvatarUrl("invalid/owner"))
+    }
+
+    @Test
+    fun wiiloadClient_v05HeaderZlibZipExtractionAndValidation() {
+        val client = com.example.io.WiiloadClient
+
+        // 1. Exact 16-byte Big-Endian Wiiload v0.5 header
+        val header = client.buildHeader(
+            argsLen = 9,
+            compressedSize = 0x0001_0203L,
+            uncompressedSize = 0x0004_0506L
+        )
+        assertEquals(16, header.size)
+        assertEquals('H'.code.toByte(), header[0])
+        assertEquals('A'.code.toByte(), header[1])
+        assertEquals('X'.code.toByte(), header[2])
+        assertEquals('X'.code.toByte(), header[3])
+        assertEquals(0x00.toByte(), header[4])
+        assertEquals(0x05.toByte(), header[5])
+        assertEquals(9, BinaryUtils.readU16BE(header, 6))
+        assertEquals(0x0001_0203L, BinaryUtils.readU32BE(header, 8))
+        assertEquals(0x0004_0506L, BinaryUtils.readU32BE(header, 12))
+
+        // 2. .dol payload uses standard Zlib (header 0x78, nowrap=false) and sets uncompressedSize
+        val rawDol = ByteArray(2048) { ((it * 13) and 0x0F).toByte() }
+        val dolPayload = client.preparePayloadFromBytes("boot.dol", rawDol)
+        assertTrue(dolPayload.isCompressed)
+        assertEquals("boot.dol\u0000", dolPayload.argsString)
+        assertEquals(rawDol.size, dolPayload.uncompressedSize)
+        assertEquals(0x78.toByte(), dolPayload.payloadBytes[0])
+
+        val inflater = java.util.zip.Inflater(false)
+        val inflated = try {
+            inflater.setInput(dolPayload.payloadBytes)
+            val baos = java.io.ByteArrayOutputStream(rawDol.size)
+            val buf = ByteArray(1024)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n <= 0) break
+                baos.write(buf, 0, n)
+            }
+            baos.toByteArray()
+        } finally {
+            inflater.end()
+        }
+        assertArrayEquals(rawDol, inflated)
+
+        // 3. .zip payload stays uncompressed with uncompressedSize == 0
+        val rawZip = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02, 0x03, 0x04)
+        val zipPayload = client.preparePayloadFromBytes("homebrew.zip", rawZip)
+        assertFalse(zipPayload.isCompressed)
+        assertEquals(0, zipPayload.uncompressedSize)
+        assertEquals("homebrew.zip\u0000", zipPayload.argsString)
+        assertArrayEquals(rawZip, zipPayload.payloadBytes)
+
+        // 4. ZIP executable extraction prefers apps/*/boot.dol and rejects Zip-Slip (../) entries
+        val tempZip = java.io.File.createTempFile("wiiload_test_", ".zip")
+        try {
+            val expectedDol = byteArrayOf(0x00, 0x00, 0x01, 0x00, 0x11, 0x22, 0x33, 0x44)
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(tempZip)).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("../evil.dol"))
+                zos.write(byteArrayOf(0x7F, 0x45, 0x4C, 0x46))
+                zos.closeEntry()
+
+                zos.putNextEntry(java.util.zip.ZipEntry("extra/other.elf"))
+                zos.write(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+                zos.closeEntry()
+
+                zos.putNextEntry(java.util.zip.ZipEntry("apps/testapp/boot.dol"))
+                zos.write(expectedDol)
+                zos.closeEntry()
+            }
+            val extracted = client.extractPreferredExecutableFromZip(tempZip)
+            assertEquals("boot.dol", extracted?.first)
+            assertArrayEquals(expectedDol, extracted?.second)
+        } finally {
+            tempZip.delete()
+        }
+
+        // 5. Host & port validation edge cases
+        assertTrue(client.isValidHostOrIp("192.168.178.42"))
+        assertTrue(client.isValidHostOrIp("wii.local"))
+        assertFalse(client.isValidHostOrIp(""))
+        assertFalse(client.isValidHostOrIp("999.999.999.999"))
+        assertFalse(client.isValidHostOrIp("bad host!"))
+        assertEquals(4299, client.parsePort(""))
+        assertEquals(4299, client.parsePort("4299"))
+        assertNull(client.parsePort("0"))
+        assertNull(client.parsePort("70000"))
+        assertNull(client.parsePort("abc"))
+    }
+
+    @Test
+    fun homebrewScreen_stripSimpleMarkdownCleansLinksBoldAndHeadings() {
+        val raw = "## **Release Notes** — See [Changelog](https://example.com/v2) and `boot.dol` ![badge](https://img.shields.io/test)"
+        assertEquals(
+            "Release Notes — See Changelog and boot.dol",
+            com.example.ui.screens.stripSimpleMarkdown(raw)
+        )
+        assertEquals(
+            "Fixed Wiimote sync",
+            com.example.ui.screens.stripSimpleMarkdown("- *Fixed* **Wiimote** sync")
+        )
     }
 }
 

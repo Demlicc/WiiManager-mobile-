@@ -19,6 +19,7 @@ enum class JobOperationType(val label: String) {
     RENAME_NORMALIZE("Normalize Name"),
     NATIVE_TRANSCODE("GCZ / Native Encoder"),
     HOMEBREW_INSTALL("Homebrew / .wii Download"),
+    WIILOAD_SEND("Wiiload (TCP 4299)"),
     WAD_SPLIT("WAD Split"),
     WAD_MERGE("WAD Merge"),
     WAD_UNPACK("WAD Unpack Contents"),

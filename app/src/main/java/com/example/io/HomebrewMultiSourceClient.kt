@@ -285,6 +285,10 @@ object HomebrewMultiSourceClient {
             return directDolUrl?.let { buildDirectDolFallbackApp(spec, it, versionOverride = version) }
         }
 
+        val authorObj = obj.optJSONObject("author")
+        val resolvedIconUrl = HomebrewImageLoader.normalizeIconUrl(optClean(authorObj, "avatar_url"))
+            ?: HomebrewImageLoader.githubOwnerAvatarUrl(spec.owner)
+
         val isDirectDol = assetName.endsWith(".dol") || assetName.endsWith(".elf")
         return HomebrewApp(
             slug = spec.slug,
@@ -295,7 +299,7 @@ object HomebrewMultiSourceClient {
             shortDescription = bodyText.ifBlank { spec.fallbackDescription },
             longDescription = optClean(obj, "body").ifBlank { spec.fallbackDescription },
             downloadsCount = chosenAsset.optInt("download_count", 0),
-            iconUrl = null,
+            iconUrl = resolvedIconUrl,
             archiveUrl = assetUrl,
             archiveSizeBytes = assetSize,
             archiveMd5Hex = null,
@@ -355,7 +359,7 @@ object HomebrewMultiSourceClient {
         shortDescription = spec.fallbackDescription,
         longDescription = spec.fallbackDescription,
         downloadsCount = 0,
-        iconUrl = null,
+        iconUrl = HomebrewImageLoader.githubOwnerAvatarUrl(spec.owner),
         archiveUrl = dolUrl,
         archiveSizeBytes = 0L,
         archiveMd5Hex = null,
@@ -463,18 +467,24 @@ object HomebrewMultiSourceClient {
                 optClean(obj, "long_description").ifBlank { shortDesc }
             }
 
-            val iconUrl = optClean(obj, "icon_url")
-                .ifBlank { optClean(assets?.optJSONObject("icon"), "url") }
-                .takeIf { it.startsWith("https://", ignoreCase = true) }
+            val urlObj = obj.optJSONObject("url")
+            val authorObj = obj.optJSONObject("author")
+            val iconUrl = listOf(
+                optClean(obj, "icon_url"),
+                optClean(urlObj, "icon"),
+                optClean(assets?.optJSONObject("icon"), "url"),
+                optClean(authorObj, "avatar_url")
+            ).firstNotNullOfOrNull { HomebrewImageLoader.normalizeIconUrl(it) }
 
             val binaryUrl = optClean(obj, "binary_url")
                 .ifBlank { optClean(assets?.optJSONObject("binary"), "url") }
                 .takeIf { it.startsWith("https://", ignoreCase = true) }
 
-            val sizeBytes = obj.optLong("size", 0L)
-                .takeIf { it > 0L }
-                ?: assets?.optJSONObject("archive")?.optLong("size", 0L)
-                ?: 0L
+            val sizeBytes = HomebrewClient.extractPositiveSizeBytes(
+                obj,
+                assets?.optJSONObject("archive"),
+                assets?.optJSONObject("binary")
+            )
 
             val isDol = archiveUrl.substringBefore('?').lowercase(Locale.US).let {
                 it.endsWith(".dol") || it.endsWith(".elf")
@@ -531,7 +541,8 @@ object HomebrewMultiSourceClient {
                     shortDescription = o.optString("shortDescription"),
                     longDescription = o.optString("longDescription"),
                     downloadsCount = o.optInt("downloadsCount", 0),
-                    iconUrl = optClean(o, "iconUrl").takeIf { it.isNotBlank() },
+                    iconUrl = HomebrewImageLoader.normalizeIconUrl(optClean(o, "iconUrl"))
+                        ?: HomebrewImageLoader.githubOwnerAvatarUrl(o.optString("author")),
                     archiveUrl = o.optString("archiveUrl"),
                     archiveSizeBytes = o.optLong("archiveSizeBytes", 0L),
                     archiveMd5Hex = null,

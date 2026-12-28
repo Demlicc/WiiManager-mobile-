@@ -73,7 +73,6 @@ import com.example.ui.components.GameBackupCard
 import com.example.ui.components.WiiChannelButton
 import com.example.ui.components.WiiChannelChip
 import com.example.ui.components.WiiChannelOutlinedButton
-import com.example.ui.components.WiiConsoleBackdrop
 import com.example.ui.components.WiiDiscLogoMark
 import com.example.ui.components.WiiSearchField
 import com.example.ui.components.WiiSegmentedSwitch
@@ -112,10 +111,11 @@ fun LibraryScreen(
     val hasPopulatedList = state.visibleBackups.isNotEmpty()
     val wii = WiiTheme.colors
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Dim background artwork strongly when games are shown so cards stay razor-sharp
-        WiiConsoleBackdrop(emphasizeArtwork = !hasPopulatedList && hasNoMounts)
-
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

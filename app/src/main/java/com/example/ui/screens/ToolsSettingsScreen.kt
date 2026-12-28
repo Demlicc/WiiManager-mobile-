@@ -1,42 +1,53 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
@@ -49,22 +60,30 @@ import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
-import com.example.ui.components.WiiChannelChip
-import com.example.ui.components.WiiChannelOutlinedButton
-import com.example.ui.components.WiiConsoleBackdrop
 import com.example.ui.dialogs.ManageCustomReposDialog
-import com.example.ui.screens.tools.ToolsSectionCard
-import com.example.ui.screens.tools.ToolsCheatsSection
-import com.example.ui.screens.tools.ToolsCoversCreditsSection
-import com.example.ui.screens.tools.ToolsDemoSection
-import com.example.ui.screens.tools.ToolsLanguageSection
-import com.example.ui.screens.tools.ToolsSectionFilter
-import com.example.ui.screens.tools.ToolsSystemsEmulatorsSection
-import com.example.ui.screens.tools.ToolsThemeSection
-import com.example.ui.screens.tools.ToolsTransferSection
-import com.example.ui.screens.tools.ToolsWadSection
+import com.example.ui.screens.tools.AboutCreditsDialog
+import com.example.ui.screens.tools.CheatManagerPickerDialog
+import com.example.ui.screens.tools.EmulatorsManagerDialog
+import com.example.ui.screens.tools.LanguageSelectionDialog
+import com.example.ui.screens.tools.SettingsGroupCard
+import com.example.ui.screens.tools.SettingsInlineActionPill
+import com.example.ui.screens.tools.SettingsQuickTile
+import com.example.ui.screens.tools.SettingsRow
+import com.example.ui.screens.tools.SettingsRowDivider
+import com.example.ui.screens.tools.SettingsSectionHeader
+import com.example.ui.screens.tools.SplitOptionsDialog
+import com.example.ui.screens.tools.StorageMountsDialog
+import com.example.ui.screens.tools.ThemeSelectionDialog
+import com.example.ui.screens.tools.WadManagerDialog
+import com.example.ui.screens.tools.WiiloadToolDialog
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.WiiTheme
 import com.example.viewmodel.ToolsUiState
+import com.example.viewmodel.WiiloadTestState
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ToolsSettingsScreen(
@@ -109,19 +128,64 @@ fun ToolsSettingsScreen(
     onFetchAllCovers: () -> Unit,
     onOpenOnboardingGuide: () -> Unit,
     isCheckingUpdates: Boolean = false,
+    updateStatusMessage: String? = null,
+    updateStatusIsError: Boolean = false,
+    lastUpdateCheckMs: Long = 0L,
     onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
     onCheckForUpdatesNow: () -> Unit = {},
+    wiiloadTestState: WiiloadTestState = WiiloadTestState.Idle,
+    onOpenWiiConnectionDialog: () -> Unit = {},
+    onTestWiiConnection: () -> Unit = {},
+    onSendLocalFileToWii: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedSection by rememberSaveable { mutableStateOf(ToolsSectionFilter.ALL) }
-    var showManageCustomReposDialog by remember { mutableStateOf(false) }
     val wii = WiiTheme.colors
 
-    Box(modifier = modifier.fillMaxSize()) {
-        WiiConsoleBackdrop(emphasizeArtwork = false)
+    var showWiiloadDialog by remember { mutableStateOf(false) }
+    var showManageCustomReposDialog by remember { mutableStateOf(false) }
+    var showStorageDialog by remember { mutableStateOf(false) }
+    var showSplitOptionsDialog by remember { mutableStateOf(false) }
+    var showEmulatorsDialog by remember { mutableStateOf(false) }
+    var showWadDialog by remember { mutableStateOf(false) }
+    var showCheatsDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
 
+    val wiiHasIp = settings.wiiIpAddress.isNotBlank()
+    val wiiStatusDot = when {
+        wiiloadTestState is WiiloadTestState.Success -> StatusSuccess
+        wiiloadTestState is WiiloadTestState.Error -> MaterialTheme.colorScheme.error
+        wiiHasIp -> wii.accentCyan
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    }
+
+    val activeBuiltInCount = remember(settings.enabledSystems) {
+        ConsoleSystem.BUILT_IN_SELECTABLE.count { settings.isSystemEnabled(it) }
+    }
+    val themeLabel = if (settings.themeMode == AppThemeMode.WII_BLACK) {
+        stringResource(R.string.theme_wii_black_title)
+    } else {
+        stringResource(R.string.theme_wii_white_title)
+    }
+    val languageLabel = if (settings.appLanguage == AppLanguage.SYSTEM) {
+        stringResource(R.string.language_system_default)
+    } else {
+        settings.appLanguage.nativeLabel
+    }
+    val sectorSizeMb = when (settings.wbfsSectorShift) {
+        21 -> 2
+        23 -> 8
+        else -> 4
+    }
+    val bufferSizeMb = (settings.ioBufferSizeKb / 1024).coerceAtLeast(1)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
@@ -130,208 +194,394 @@ fun ToolsSettingsScreen(
             Text(
                 text = stringResource(R.string.tools_title),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(ToolsSectionFilter.entries) { filter ->
-                    val chipAccent = when (filter) {
-                        ToolsSectionFilter.WAD -> wii.homebrewBadgeAccent
-                        ToolsSectionFilter.SYSTEMS -> wii.retroBadgeAccent
-                        else -> wii.accentCyan
-                    }
-                    val filterLabel = when (filter) {
-                        ToolsSectionFilter.ALL -> stringResource(R.string.tools_tab_all)
-                        ToolsSectionFilter.DESIGN -> stringResource(R.string.tools_tab_design)
-                        ToolsSectionFilter.SYSTEMS -> stringResource(R.string.tools_tab_systems)
-                        ToolsSectionFilter.TRANSFER -> stringResource(R.string.tools_tab_transfer)
-                        ToolsSectionFilter.WAD -> stringResource(R.string.tools_tab_wad)
-                        ToolsSectionFilter.CHEATS -> stringResource(R.string.tools_tab_cheats)
-                        ToolsSectionFilter.COVERS_INFO -> stringResource(R.string.tools_tab_about)
-                    }
-                    WiiChannelChip(
-                        label = filterLabel,
-                        selected = selectedSection == filter,
-                        onClick = { selectedSection = filter },
-                        accentColor = chipAccent,
-                        modifier = Modifier.testTag("tools_filter_${filter.name.lowercase()}")
+            Spacer(Modifier.height(12.dp))
+
+            // 1. Compact 2-Column Quick Access Grid
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SettingsQuickTile(
+                        icon = Icons.Filled.Cast,
+                        title = stringResource(R.string.tools_quick_wiiload_title),
+                        subtitle = if (wiiHasIp) {
+                            "${settings.wiiIpAddress}:${settings.wiiPort}"
+                        } else {
+                            stringResource(R.string.tools_quick_wiiload_unconfigured)
+                        },
+                        accentColor = if (wiiHasIp && wiiloadTestState is WiiloadTestState.Success) {
+                            StatusSuccess
+                        } else {
+                            wii.accentCyan
+                        },
+                        statusDotColor = wiiStatusDot,
+                        onClick = { showWiiloadDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tools_wiiload_section")
+                    )
+
+                    val canCheckPaths = backups.isNotEmpty() || !settings.targetDriveUri.isNullOrBlank()
+                    SettingsQuickTile(
+                        icon = Icons.AutoMirrored.Filled.FactCheck,
+                        title = stringResource(R.string.tools_quick_path_checker_title),
+                        subtitle = stringResource(R.string.tools_quick_path_checker_subtitle),
+                        accentColor = wii.accentCyan,
+                        enabled = canCheckPaths,
+                        onClick = onCheckMq1Paths,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("check_mq1_paths_button")
                     )
                 }
-            }
 
-            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.DESIGN) {
-                ToolsThemeSection(
-                    selectedMode = settings.themeMode,
-                    onSelectThemeMode = onUpdateThemeMode
-                )
-                ToolsLanguageSection(
-                    selectedLanguage = settings.appLanguage,
-                    onSelectLanguage = onUpdateAppLanguage
-                )
-            }
-
-            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.SYSTEMS) {
-                ToolsSystemsEmulatorsSection(
-                    settings = settings,
-                    onToggleSystemEnabled = onToggleSystemEnabled,
-                    onUpdateEnabledSystems = onUpdateEnabledSystems,
-                    onSelectOnlyWii = onSelectOnlyWii,
-                    onUpdateEmulatorOverride = onUpdateEmulatorOverride,
-                    onUpsertCustomEmulator = onUpsertCustomEmulator,
-                    onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
-                    onDeleteCustomEmulator = onDeleteCustomEmulator
-                )
-            }
-
-        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.TRANSFER) {
-            ToolsTransferSection(
-                settings = settings,
-                targetStorageSpace = targetStorageSpace,
-                duplicateGameIds = duplicateGameIds,
-                backupCount = backups.size,
-                onMountFolder = onMountFolder,
-                onPickTargetDrive = onPickTargetDrive,
-                onSetMountAsTarget = onSetMountAsTarget,
-                onToggleMountSourceType = onToggleMountSourceType,
-                onRemoveMount = onRemoveMount,
-                onUpdateSplitPreset = onUpdateSplitPreset,
-                onUpdateConversionOptions = onUpdateConversionOptions,
-                onUpdateTransferDefaults = onUpdateTransferDefaults,
-                onUpdateAutoConvertAndFormat = onUpdateAutoConvertAndFormat,
-                onExportGameList = onExportGameList,
-                onCheckMq1Paths = onCheckMq1Paths
-            )
-        }
-
-        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.WAD) {
-            ToolsWadSection(
-                scannedWads = toolsState.scannedWads,
-                activeWad = toolsState.activeWad,
-                settings = settings,
-                onPickWadFile = onPickWadFile,
-                onPickWadPartsForMerge = onPickWadPartsForMerge,
-                onSelectWad = onSelectWad,
-                onPickTargetDest = onPickTargetDest,
-                onSplitWadChunks = onSplitWadChunks,
-                onUnpackWad = onUnpackWad
-            )
-        }
-
-        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.CHEATS) {
-            ToolsCheatsSection(
-                backups = backups,
-                savedCheatSets = toolsState.savedCheatSets,
-                onOpenCheatManager = onOpenCheatManager
-            )
-        }
-
-        if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.COVERS_INFO) {
-            ToolsCoversCreditsSection(
-                cachedCoversCount = cachedCoversCount,
-                onFetchAllCovers = onFetchAllCovers,
-                onOpenOnboardingGuide = onOpenOnboardingGuide
-            )
-        }
-
-            if (selectedSection == ToolsSectionFilter.ALL || selectedSection == ToolsSectionFilter.COVERS_INFO) {
-                ToolsSectionCard(title = stringResource(R.string.homebrew_repos_settings_title)) {
-                    Text(
-                        text = stringResource(
-                            R.string.homebrew_repos_settings_subtitle,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SettingsQuickTile(
+                        icon = Icons.Filled.Public,
+                        title = stringResource(R.string.tools_quick_repos_title),
+                        subtitle = stringResource(
+                            R.string.tools_quick_repos_subtitle,
                             settings.customHomebrewRepos.size
                         ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    WiiChannelOutlinedButton(
+                        accentColor = StatusWarning,
+                        statusDotColor = if (settings.customHomebrewRepos.any { it.enabled }) StatusSuccess else null,
                         onClick = { showManageCustomReposDialog = true },
-                        highlighted = settings.customHomebrewRepos.any { it.enabled },
-                        modifier = Modifier.testTag("settings_manage_custom_repos_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.homebrew_repos_settings_manage_btn))
-                    }
-                }
-
-                ToolsSectionCard(title = stringResource(R.string.update_section_title)) {
-                    Text(
-                        text = stringResource(
-                            R.string.update_current_version,
-                            com.example.BuildConfig.VERSION_NAME
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = wii.accentCyan
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_manage_custom_repos_button")
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.update_auto_check_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+
+                    SettingsQuickTile(
+                        icon = Icons.AutoMirrored.Filled.HelpOutline,
+                        title = stringResource(R.string.tools_quick_guide_title),
+                        subtitle = stringResource(R.string.tools_quick_guide_subtitle),
+                        accentColor = wii.homebrewBadgeAccent,
+                        onClick = onOpenOnboardingGuide,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reopen_onboarding_guide_button")
+                    )
+                }
+            }
+
+            // 2. Section 1: Storage & Conversion
+            SettingsSectionHeader(title = stringResource(R.string.tools_section_storage_conversion))
+            SettingsGroupCard {
+                SettingsRow(
+                    icon = Icons.Filled.Storage,
+                    title = stringResource(R.string.tools_row_storage_title),
+                    subtitle = if (settings.targetDriveName.isNullOrBlank()) {
+                        stringResource(R.string.tools_row_storage_none, settings.mountedFolders.size)
+                    } else {
+                        stringResource(
+                            R.string.tools_row_storage_value,
+                            settings.targetDriveName,
+                            settings.mountedFolders.size
+                        )
+                    },
+                    onClick = { showStorageDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_storage")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.SwapHoriz,
+                    title = stringResource(R.string.tools_row_transfer_mode_title),
+                    subtitle = if (settings.autoConvertAndFormat) {
+                        stringResource(R.string.tools_row_transfer_mode_auto)
+                    } else {
+                        stringResource(R.string.tools_row_transfer_mode_copy)
+                    },
+                    subtitleColor = if (settings.autoConvertAndFormat) {
+                        wii.accentCyan
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    trailing = {
+                        Switch(
+                            checked = settings.autoConvertAndFormat,
+                            onCheckedChange = onUpdateAutoConvertAndFormat,
+                            modifier = Modifier.testTag("switch_auto_convert_and_format")
+                        )
+                    }
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Tune,
+                    title = stringResource(R.string.tools_row_split_title),
+                    subtitle = stringResource(
+                        R.string.tools_row_split_subtitle,
+                        settings.defaultSplitPreset.label,
+                        sectorSizeMb,
+                        bufferSizeMb
+                    ),
+                    onClick = { showSplitOptionsDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_split")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.VideogameAsset,
+                    title = stringResource(R.string.tools_row_emulators_title),
+                    subtitle = stringResource(
+                        R.string.tools_row_emulators_subtitle,
+                        activeBuiltInCount,
+                        settings.customEmulators.size
+                    ),
+                    iconTint = wii.retroBadgeAccent,
+                    iconContainerColor = wii.retroBadgeContainer,
+                    onClick = { showEmulatorsDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_emulators")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.FolderZip,
+                    title = stringResource(R.string.tools_row_wad_title),
+                    subtitle = stringResource(
+                        R.string.tools_row_wad_subtitle,
+                        toolsState.scannedWads.size
+                    ),
+                    iconTint = wii.homebrewBadgeAccent,
+                    iconContainerColor = wii.homebrewBadgeContainer,
+                    onClick = { showWadDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_wad")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Code,
+                    title = stringResource(R.string.tools_row_cheats_title),
+                    subtitle = stringResource(
+                        R.string.tools_row_cheats_subtitle,
+                        toolsState.savedCheatSets.size
+                    ),
+                    onClick = { showCheatsDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_cheats")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Description,
+                    title = stringResource(R.string.tools_row_export_title),
+                    subtitle = stringResource(
+                        R.string.tools_row_export_subtitle,
+                        backups.size,
+                        duplicateGameIds.size
+                    ),
+                    subtitleColor = if (duplicateGameIds.isNotEmpty()) {
+                        StatusWarning
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SettingsInlineActionPill(
+                                label = stringResource(R.string.tools_export_txt),
+                                enabled = backups.isNotEmpty(),
+                                onClick = { onExportGameList(false) },
+                                modifier = Modifier.testTag("export_gamelist_txt_button")
                             )
-                            Text(
-                                text = stringResource(R.string.update_auto_check_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            SettingsInlineActionPill(
+                                label = stringResource(R.string.tools_export_csv),
+                                enabled = backups.isNotEmpty(),
+                                onClick = { onExportGameList(true) },
+                                modifier = Modifier.testTag("export_gamelist_csv_button")
                             )
                         }
+                    }
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.ImageSearch,
+                    title = stringResource(R.string.tools_row_covers_title),
+                    subtitle = stringResource(R.string.tools_row_covers_subtitle, cachedCoversCount),
+                    trailing = {
+                        SettingsInlineActionPill(
+                            label = stringResource(R.string.tools_row_covers_action),
+                            onClick = onFetchAllCovers,
+                            modifier = Modifier.testTag("fetch_all_covers_button")
+                        )
+                    }
+                )
+            }
+
+            // 3. Section 2: Appearance & Language
+            SettingsSectionHeader(title = stringResource(R.string.tools_section_appearance_language))
+            SettingsGroupCard {
+                SettingsRow(
+                    icon = Icons.Filled.Palette,
+                    title = stringResource(R.string.tools_row_theme_title),
+                    subtitle = themeLabel,
+                    onClick = { showThemeDialog = true },
+                    trailing = {
+                        val isWhite = settings.themeMode == AppThemeMode.WII_WHITE
+                        Switch(
+                            checked = isWhite,
+                            onCheckedChange = { checked ->
+                                onUpdateThemeMode(if (checked) AppThemeMode.WII_WHITE else AppThemeMode.WII_BLACK)
+                            },
+                            modifier = Modifier.testTag("theme_quick_switch")
+                        )
+                    },
+                    modifier = Modifier.testTag("tools_row_theme")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Language,
+                    title = stringResource(R.string.tools_row_language_title),
+                    subtitle = languageLabel,
+                    onClick = { showLanguageDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_language")
+                )
+            }
+
+            // 4. Section 3: App & Updates
+            SettingsSectionHeader(title = stringResource(R.string.tools_section_app_updates))
+            SettingsGroupCard {
+                val formattedLastCheck = remember(lastUpdateCheckMs) {
+                    if (lastUpdateCheckMs > 0L) {
+                        DateFormat.getDateTimeInstance(
+                            DateFormat.SHORT,
+                            DateFormat.SHORT,
+                            Locale.getDefault()
+                        ).format(Date(lastUpdateCheckMs))
+                    } else {
+                        null
+                    }
+                }
+                val repoSlug = "${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}"
+                val updateSubtitle = when {
+                    !updateStatusMessage.isNullOrBlank() -> updateStatusMessage
+                    formattedLastCheck != null -> stringResource(R.string.update_last_checked, formattedLastCheck)
+                    else -> stringResource(R.string.tools_row_updates_version, BuildConfig.VERSION_NAME, repoSlug)
+                }
+                val updateSubtitleColor = when {
+                    isCheckingUpdates -> wii.accentCyan
+                    !updateStatusMessage.isNullOrBlank() && updateStatusIsError -> MaterialTheme.colorScheme.error
+                    !updateStatusMessage.isNullOrBlank() -> StatusSuccess
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                SettingsRow(
+                    icon = Icons.Filled.SystemUpdate,
+                    title = "${stringResource(R.string.tools_row_updates_title)} • v${BuildConfig.VERSION_NAME}",
+                    subtitle = updateSubtitle,
+                    subtitleColor = updateSubtitleColor,
+                    trailing = {
+                        if (isCheckingUpdates) {
+                            CircularProgressIndicator(
+                                color = wii.accentCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .size(20.dp)
+                            )
+                        } else {
+                            SettingsInlineActionPill(
+                                label = stringResource(R.string.tools_row_updates_btn),
+                                onClick = onCheckForUpdatesNow,
+                                modifier = Modifier.testTag("check_updates_now_button")
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("update_status_row")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.SystemUpdate,
+                    title = stringResource(R.string.update_auto_check_title),
+                    subtitle = stringResource(R.string.update_auto_check_subtitle),
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    iconContainerColor = wii.tileSurfaceElevated,
+                    trailing = {
                         Switch(
                             checked = settings.autoCheckUpdates,
                             onCheckedChange = onToggleAutoCheckUpdates,
                             modifier = Modifier.testTag("auto_check_updates_switch")
                         )
                     }
-                    WiiChannelOutlinedButton(
-                        onClick = onCheckForUpdatesNow,
-                        enabled = !isCheckingUpdates,
-                        highlighted = !isCheckingUpdates,
-                        modifier = Modifier.testTag("check_updates_now_button")
-                    ) {
-                        if (isCheckingUpdates) {
-                            CircularProgressIndicator(
-                                color = wii.accentCyan,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.update_checking))
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.update_btn_check_now))
-                        }
-                    }
-                }
+                )
 
-                ToolsDemoSection(
-                    demoLibraryEnabled = settings.demoLibraryEnabled,
-                    onToggleDemoLibrary = onUpdateDemoLibraryEnabled
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Info,
+                    title = stringResource(R.string.tools_row_about_title),
+                    subtitle = stringResource(R.string.tools_row_about_subtitle),
+                    onClick = { showAboutDialog = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_about")
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            // 5. Section 4: Developer & Testing (visually subtle at bottom)
+            SettingsSectionHeader(title = stringResource(R.string.tools_section_developer_test))
+            SettingsGroupCard(subtle = true) {
+                SettingsRow(
+                    icon = Icons.Filled.BugReport,
+                    title = stringResource(R.string.settings_demo_library_title),
+                    subtitle = if (settings.demoLibraryEnabled) {
+                        stringResource(R.string.demo_mode_active_banner)
+                    } else {
+                        stringResource(R.string.settings_demo_library_subtitle)
+                    },
+                    iconTint = if (settings.demoLibraryEnabled) wii.retroBadgeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    iconContainerColor = if (settings.demoLibraryEnabled) wii.retroBadgeContainer else wii.tileSurfaceElevated,
+                    subtitleColor = if (settings.demoLibraryEnabled) wii.retroBadgeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    trailing = {
+                        Switch(
+                            checked = settings.demoLibraryEnabled,
+                            onCheckedChange = onUpdateDemoLibraryEnabled,
+                            modifier = Modifier.testTag("demo_library_switch")
+                        )
+                    }
+                )
+            }
+
+            // Generous bottom breathing room so bottom navigation never overlaps the last row
+            Spacer(Modifier.height(28.dp))
         }
+    }
+
+    // Modal Dialogs keeping every single tool & setting 1 tap away
+    if (showWiiloadDialog) {
+        WiiloadToolDialog(
+            wiiIpAddress = settings.wiiIpAddress,
+            wiiPort = settings.wiiPort,
+            testState = wiiloadTestState,
+            onOpenConfigDialog = onOpenWiiConnectionDialog,
+            onTestConnection = onTestWiiConnection,
+            onSendLocalFile = onSendLocalFileToWii,
+            onDismiss = { showWiiloadDialog = false }
+        )
     }
 
     if (showManageCustomReposDialog) {
@@ -342,6 +592,89 @@ fun ToolsSettingsScreen(
             onToggleRepoEnabled = onToggleCustomHomebrewRepoEnabled,
             onDeleteRepo = onDeleteCustomHomebrewRepo,
             onDismiss = { showManageCustomReposDialog = false }
+        )
+    }
+
+    if (showStorageDialog) {
+        StorageMountsDialog(
+            settings = settings,
+            targetStorageSpace = targetStorageSpace,
+            onMountFolder = onMountFolder,
+            onPickTargetDrive = onPickTargetDrive,
+            onSetMountAsTarget = onSetMountAsTarget,
+            onToggleMountSourceType = onToggleMountSourceType,
+            onRemoveMount = onRemoveMount,
+            onDismiss = { showStorageDialog = false }
+        )
+    }
+
+    if (showSplitOptionsDialog) {
+        SplitOptionsDialog(
+            settings = settings,
+            onUpdateSplitPreset = onUpdateSplitPreset,
+            onUpdateConversionOptions = onUpdateConversionOptions,
+            onUpdateTransferDefaults = onUpdateTransferDefaults,
+            onDismiss = { showSplitOptionsDialog = false }
+        )
+    }
+
+    if (showEmulatorsDialog) {
+        EmulatorsManagerDialog(
+            settings = settings,
+            onToggleSystemEnabled = onToggleSystemEnabled,
+            onUpdateEnabledSystems = onUpdateEnabledSystems,
+            onSelectOnlyWii = onSelectOnlyWii,
+            onUpdateEmulatorOverride = onUpdateEmulatorOverride,
+            onUpsertCustomEmulator = onUpsertCustomEmulator,
+            onToggleCustomEmulatorEnabled = onToggleCustomEmulatorEnabled,
+            onDeleteCustomEmulator = onDeleteCustomEmulator,
+            onDismiss = { showEmulatorsDialog = false }
+        )
+    }
+
+    if (showWadDialog) {
+        WadManagerDialog(
+            scannedWads = toolsState.scannedWads,
+            activeWad = toolsState.activeWad,
+            settings = settings,
+            onPickWadFile = onPickWadFile,
+            onPickWadPartsForMerge = onPickWadPartsForMerge,
+            onSelectWad = onSelectWad,
+            onPickTargetDest = onPickTargetDest,
+            onSplitWadChunks = onSplitWadChunks,
+            onUnpackWad = onUnpackWad,
+            onDismiss = { showWadDialog = false }
+        )
+    }
+
+    if (showCheatsDialog) {
+        CheatManagerPickerDialog(
+            backups = backups,
+            savedCheatSets = toolsState.savedCheatSets,
+            onOpenCheatManager = onOpenCheatManager,
+            onDismiss = { showCheatsDialog = false }
+        )
+    }
+
+    if (showThemeDialog) {
+        ThemeSelectionDialog(
+            selectedMode = settings.themeMode,
+            onSelectThemeMode = onUpdateThemeMode,
+            onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showLanguageDialog) {
+        LanguageSelectionDialog(
+            selectedLanguage = settings.appLanguage,
+            onSelectLanguage = onUpdateAppLanguage,
+            onDismiss = { showLanguageDialog = false }
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutCreditsDialog(
+            onDismiss = { showAboutDialog = false }
         )
     }
 }

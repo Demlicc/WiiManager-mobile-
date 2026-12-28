@@ -164,12 +164,19 @@ fun TinyWiiApp(
     val pendingTargetRequest by viewModel.pendingTargetRequest.collectAsStateWithLifecycle()
     val showOnboardingGuide by viewModel.showOnboardingGuide.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val wiiloadTestState by viewModel.wiiloadTestState.collectAsStateWithLifecycle()
+    val showWiiConnectionDialog by viewModel.showWiiConnectionDialog.collectAsStateWithLifecycle()
+    val pendingWiiloadAction by viewModel.pendingWiiloadAction.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     if (currentTab != AppTab.LIBRARY) {
         BackHandler { currentTab = AppTab.LIBRARY }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.triggerStartupAutoUpdateCheck()
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -236,6 +243,13 @@ fun TinyWiiApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) viewModel.importCheatsFromUri(uri)
+    }
+
+    // SAF Single File Picker for sending local .dol / .elf / .zip to Wii via Wiiload
+    val wiiloadLocalFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.sendLocalFileToWii(uri)
     }
 
     var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
@@ -488,6 +502,9 @@ fun TinyWiiApp(
                             uiState = homebrewState,
                             targetDriveUri = uiState.settings.targetDriveUri,
                             targetDriveName = uiState.settings.targetDriveName,
+                            wiiIpAddress = uiState.settings.wiiIpAddress,
+                            onOpenWiiConnection = { viewModel.openWiiConnectionDialog() },
+                            onLaunchOnWii = { app -> viewModel.requestLaunchHomebrewOnWii(app) },
                             onEnsureLoaded = { viewModel.ensureHomebrewCatalogLoaded() },
                             onRefresh = { viewModel.refreshHomebrewCatalog() },
                             onSearchChange = { viewModel.setHomebrewSearch(it) },
@@ -614,8 +631,20 @@ fun TinyWiiApp(
                             onFetchAllCovers = { viewModel.fetchAllMissingCovers() },
                             onOpenOnboardingGuide = { viewModel.openOnboardingGuide() },
                             isCheckingUpdates = appUpdateState.isChecking,
+                            updateStatusMessage = appUpdateState.statusMessage,
+                            updateStatusIsError = appUpdateState.statusIsError,
+                            lastUpdateCheckMs = appUpdateState.lastCheckedAtMs,
                             onToggleAutoCheckUpdates = { viewModel.updateAutoCheckUpdates(it) },
-                            onCheckForUpdatesNow = { viewModel.checkForAppUpdates(manual = true) }
+                            onCheckForUpdatesNow = { viewModel.checkForAppUpdates(manual = true) },
+                            wiiloadTestState = wiiloadTestState,
+                            onOpenWiiConnectionDialog = { viewModel.openWiiConnectionDialog() },
+                            onTestWiiConnection = {
+                                viewModel.testWiiConnection(
+                                    uiState.settings.wiiIpAddress,
+                                    uiState.settings.wiiPort.toString()
+                                )
+                            },
+                            onSendLocalFileToWii = { wiiloadLocalFileLauncher.launch(arrayOf("*/*")) }
                         )
                     }
                 }
@@ -661,6 +690,19 @@ fun TinyWiiApp(
         )
     }
 
+    if (showWiiConnectionDialog) {
+        com.example.ui.dialogs.WiiConnectionDialog(
+            initialIp = uiState.settings.wiiIpAddress,
+            initialPort = uiState.settings.wiiPort,
+            testState = wiiloadTestState,
+            hasPendingLaunch = pendingWiiloadAction != null,
+            onTestConnection = { ip, port -> viewModel.testWiiConnection(ip, port) },
+            onSave = { ip, port -> viewModel.saveWiiConnection(ip, port) },
+            onInputChanged = { viewModel.resetWiiloadTestState() },
+            onDismiss = { viewModel.dismissWiiConnectionDialog() }
+        )
+    }
+
     // Detail Sheet (or interactive read-only Format & Target Preview for Demo entries)
     uiState.detailBackup?.let { backup ->
         if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
@@ -686,6 +728,10 @@ fun TinyWiiApp(
                 onVerifyHeader = { viewModel.verifySingle(backup, fullHash = false) },
                 onVerifyFullHash = { viewModel.verifySingle(backup, fullHash = true) },
                 onCheckMq1Path = { viewModel.checkSingleBackupMq1Path(backup) },
+                onSendToWii = {
+                    viewModel.openDetail(null)
+                    viewModel.sendLibraryBackupToWii(backup)
+                },
                 onRequestDelete = { viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(listOf(backup))) }
             )
         }
