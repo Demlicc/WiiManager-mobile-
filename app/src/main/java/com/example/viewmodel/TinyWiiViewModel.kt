@@ -259,11 +259,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
                 _appUpdateState.update { it.copy(lastCheckedAtMs = settings.lastUpdateCheckMs) }
             }
             if (!settings.autoCheckUpdates) return@launch
-            val now = System.currentTimeMillis()
-            val elapsedMs = now - settings.lastUpdateCheckMs
-            if (settings.lastUpdateCheckMs <= 0L || elapsedMs >= com.example.io.AppUpdateChecker.AUTO_CHECK_COOLDOWN_MS) {
-                checkForAppUpdates(manual = false)
-            }
+            checkForAppUpdates(manual = false)
         }
     }
 

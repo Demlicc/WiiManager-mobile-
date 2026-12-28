@@ -62,11 +62,21 @@ jobs:
           if [ -n "$EFFECTIVE_B64" ] && [ -n "$EFFECTIVE_STORE_PW" ] && [ -n "$EFFECTIVE_KEY_PW" ]; then
             mkdir -p app
             printf '%s' "$EFFECTIVE_B64" | tr -d '\r\n ' | base64 --decode > "${{ github.workspace }}/app/release-keystore.jks"
-            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
-            echo "apk_variant=release (signed)" >> "$GITHUB_OUTPUT"
+            if keytool -list \
+              -keystore "${{ github.workspace }}/app/release-keystore.jks" \
+              -storepass "$EFFECTIVE_STORE_PW" \
+              -alias upload > /dev/null 2>&1; then
+              echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+              echo "apk_variant=release (signed v1+v2)" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Release keystore could not be unlocked or is missing alias 'upload'. Falling back to fixed debug.keystore so the APK stays installable."
+              rm -f "${{ github.workspace }}/app/release-keystore.jks"
+              echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+              echo "apk_variant=debug fallback (signed v1+v2 with debug.keystore)" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
-            echo "apk_variant=debug (signed with debug.keystore)" >> "$GITHUB_OUTPUT"
+            echo "apk_variant=debug (signed v1+v2 with debug.keystore)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Make gradlew executable
@@ -84,19 +94,59 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/WiiManagerMobile-latest.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/WiiManagerMobile-unsigned-check.apk
 
       - name: Build Installable Debug APK (Fallback)
         if: steps.signing.outputs.has_release_signing != 'true'
         run: |
           ./gradlew :app:assembleDebug --stacktrace
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/WiiManagerMobile-latest.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/WiiManagerMobile-unsigned-check.apk
 
-      - name: Verify APK output
+      - name: Align, Sign (v1 + v2) & Verify APK Signature
+        env:
+          HAS_RELEASE: ${{ steps.signing.outputs.has_release_signing }}
+          EFFECTIVE_STORE_PW: ${{ secrets.SIGNING_STORE_PASSWORD || secrets.STORE_PASSWORD }}
+          EFFECTIVE_KEY_PW: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.KEY_PASSWORD }}
         run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+            echo "::error::Android build-tools (zipalign/apksigner) not found under $SDK_ROOT"
+            exit 1
+          fi
+
+          # Always 4-byte align before signing (required for Android 11+ uncompressed resources)
+          "$ZIPALIGN" -f -p 4 dist/WiiManagerMobile-unsigned-check.apk dist/WiiManagerMobile-aligned.apk
+
+          if [ "$HAS_RELEASE" = "true" ]; then
+            "$APKSIGNER" sign \
+              --ks "${{ github.workspace }}/app/release-keystore.jks" \
+              --ks-key-alias upload \
+              --ks-pass "env:EFFECTIVE_STORE_PW" \
+              --key-pass "env:EFFECTIVE_KEY_PW" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --out dist/WiiManagerMobile-latest.apk \
+              dist/WiiManagerMobile-aligned.apk
+          else
+            "$APKSIGNER" sign \
+              --ks "${{ github.workspace }}/debug.keystore" \
+              --ks-key-alias androiddebugkey \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --out dist/WiiManagerMobile-latest.apk \
+              dist/WiiManagerMobile-aligned.apk
+          fi
+
+          rm -f dist/WiiManagerMobile-unsigned-check.apk dist/WiiManagerMobile-aligned.apk
           ls -lh dist/WiiManagerMobile-latest.apk
           test -s dist/WiiManagerMobile-latest.apk
+          "$ZIPALIGN" -c 4 dist/WiiManagerMobile-latest.apk
+          "$APKSIGNER" verify --verbose --print-certs dist/WiiManagerMobile-latest.apk
 
       - name: Update latest release tag
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
