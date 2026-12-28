@@ -3,15 +3,12 @@ package com.example.ui.screens.tools
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -26,21 +23,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -51,7 +40,6 @@ import com.example.model.CustomEmulatorConfig
 import com.example.model.GameBackup
 import com.example.model.GameCheatSet
 import com.example.model.MountedFolder
-import com.example.model.SplitPreset
 import com.example.model.StorageSourceType
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
@@ -215,196 +203,6 @@ fun StorageMountsDialog(
                                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Unmount ${folder.displayName}")
                             }
                         }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
-            }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SplitOptionsDialog(
-    settings: AppSettings,
-    onUpdateSplitPreset: (SplitPreset, Int?) -> Unit,
-    onUpdateConversionOptions: (Boolean, Boolean, Int, Int) -> Unit,
-    onUpdateTransferDefaults: (Boolean, Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var customMbText by remember(settings.customSplitSizeMb) {
-        mutableStateOf(settings.customSplitSizeMb.toString())
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.tools_row_split_title),
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Wii ISO / RVZ / CISO → WBFS", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "USB Loader GX / WiiFlow",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.defaultConvertWiiIsoToWbfs,
-                        enabled = settings.autoConvertAndFormat,
-                        onCheckedChange = {
-                            onUpdateTransferDefaults(it, settings.defaultVerifyAfterTransfer)
-                        }
-                    )
-                }
-
-                HorizontalDivider()
-                Text("FAT32 & Custom Split Boundary", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SplitPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = settings.defaultSplitPreset == preset,
-                            onClick = { onUpdateSplitPreset(preset, null) },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-                Text(
-                    text = settings.defaultSplitPreset.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (settings.defaultSplitPreset == SplitPreset.CUSTOM) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customMbText,
-                            onValueChange = { customMbText = it.filter(Char::isDigit) },
-                            label = { Text("Custom Split (MiB)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val mb = customMbText.toIntOrNull() ?: 2048
-                                onUpdateSplitPreset(SplitPreset.CUSTOM, mb)
-                            }
-                        ) {
-                            Text(stringResource(R.string.action_save))
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Scrub Empty WBFS Sectors", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "WLBA",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.scrubEmptyBlocksOnWbfs,
-                        onCheckedChange = {
-                            onUpdateConversionOptions(
-                                it,
-                                settings.scrubUpdatePartitions,
-                                settings.wbfsSectorShift,
-                                settings.ioBufferSizeKb
-                            )
-                        },
-                        modifier = Modifier.testTag("switch_scrub_empty")
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Remove Wii Update Partition", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Switch(
-                        checked = settings.scrubUpdatePartitions,
-                        onCheckedChange = {
-                            onUpdateConversionOptions(
-                                settings.scrubEmptyBlocksOnWbfs,
-                                it,
-                                settings.wbfsSectorShift,
-                                settings.ioBufferSizeKb
-                            )
-                        },
-                        modifier = Modifier.testTag("switch_scrub_update")
-                    )
-                }
-
-                Text("WBFS Sector Size", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(21 to "2 MiB (SL)", 22 to "4 MiB (DL/Std)", 23 to "8 MiB").forEach { (shift, label) ->
-                        FilterChip(
-                            selected = settings.wbfsSectorShift == shift,
-                            onClick = {
-                                onUpdateConversionOptions(
-                                    settings.scrubEmptyBlocksOnWbfs,
-                                    settings.scrubUpdatePartitions,
-                                    shift,
-                                    settings.ioBufferSizeKb
-                                )
-                            },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                Text("Stream-I/O-Puffer (USB/SD)", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        1024 to "1 MiB",
-                        2048 to "2 MiB",
-                        4096 to "4 MiB",
-                        8192 to "8 MiB"
-                    ).forEach { (kb, label) ->
-                        FilterChip(
-                            selected = settings.ioBufferSizeKb == kb,
-                            onClick = {
-                                onUpdateConversionOptions(
-                                    settings.scrubEmptyBlocksOnWbfs,
-                                    settings.scrubUpdatePartitions,
-                                    settings.wbfsSectorShift,
-                                    kb
-                                )
-                            },
-                            label = { Text(label) }
-                        )
                     }
                 }
             }

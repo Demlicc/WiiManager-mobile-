@@ -775,6 +775,7 @@ fun ToolsSettingsScreen(
             onUpdateSplitPreset = onUpdateSplitPreset,
             onUpdateConversionOptions = onUpdateConversionOptions,
             onUpdateTransferDefaults = onUpdateTransferDefaults,
+            onUpdateAutoConvertAndFormat = onUpdateAutoConvertAndFormat,
             onDismiss = { showSplitOptionsDialog = false }
         )
     }
