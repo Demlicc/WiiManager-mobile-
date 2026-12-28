@@ -102,4 +102,84 @@ class ExampleRobolectricTest {
         )
         org.junit.Assert.assertNull(result)
     }
+
+    @Test
+    fun `homebrew feeds extract sizes from nested file_size, zip_size, extracted_size, github and custom repos`() {
+        val oscJson = """
+            [
+              {
+                "slug": "nested_app",
+                "name": "Nested Size App",
+                "version": "1.0",
+                "category": "utilities",
+                "downloads": 100,
+                "file_size": { "zip_compressed": 570675, "zip_uncompressed": 1200000 },
+                "assets": { "archive": { "url": "https://hbb1.oscwii.org/api/contents/nested_app/nested_app.zip" } }
+              },
+              {
+                "slug": "zip_size_app",
+                "name": "Zip Size App",
+                "version": "1.1",
+                "category": "games",
+                "downloads": 90,
+                "zip_size": "2048000",
+                "assets": { "archive": { "url": "https://hbb1.oscwii.org/api/contents/zip_size_app/zip_size_app.zip" } }
+              },
+              {
+                "slug": "extracted_app",
+                "name": "Extracted Size App",
+                "version": "2.0",
+                "category": "emulators",
+                "downloads": 80,
+                "extracted_size": 3145728,
+                "assets": { "archive": { "url": "https://hbb1.oscwii.org/api/contents/extracted_app/extracted_app.zip" } }
+              }
+            ]
+        """.trimIndent()
+        val oscApps = HomebrewClient.parseCatalogJson(oscJson).associateBy { it.slug }
+        assertEquals(570675L, oscApps.getValue("nested_app").archiveSizeBytes)
+        assertEquals(2048000L, oscApps.getValue("zip_size_app").archiveSizeBytes)
+        assertEquals(3145728L, oscApps.getValue("extracted_app").archiveSizeBytes)
+
+        val ghJson = """
+            {
+              "tag_name": "v4.0",
+              "body": "Release notes",
+              "assets": [
+                {
+                  "name": "mytool_wii.zip",
+                  "browser_download_url": "https://example.org/mytool_wii.zip",
+                  "size": 11114905,
+                  "download_count": 42
+                }
+              ]
+            }
+        """.trimIndent()
+        val ghSpec = com.example.model.CuratedGitHubRepo(
+            owner = "tester",
+            repo = "mytool",
+            slug = "mytool",
+            displayName = "My Tool",
+            category = HomebrewCategory.UTILITIES,
+            fallbackDescription = "Desc"
+        )
+        val ghApp = com.example.io.HomebrewMultiSourceClient.parseGitHubReleaseJson(ghJson, ghSpec)
+        assertEquals(11114905L, ghApp?.archiveSizeBytes)
+
+        val customRepo = com.example.model.CustomHomebrewRepo(
+            id = "r1",
+            name = "Custom",
+            url = "https://example.org/repo.json"
+        )
+        val customJson = """
+            [
+              { "name": "App A", "url": "https://example.org/a.zip", "zip_size": 654321 },
+              { "name": "App B", "url": "https://example.org/b.dol", "file_size": 98765 }
+            ]
+        """.trimIndent()
+        val customApps = com.example.io.HomebrewMultiSourceClient.parseCustomRepoJson(customJson, customRepo)
+            .associateBy { it.name }
+        assertEquals(654321L, customApps.getValue("App A").archiveSizeBytes)
+        assertEquals(98765L, customApps.getValue("App B").archiveSizeBytes)
+    }
 }

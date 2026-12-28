@@ -95,18 +95,79 @@ object HomebrewClient {
     }
 
     internal fun extractPositiveSizeBytes(vararg objs: JSONObject?): Long {
-        val keys = arrayOf("size", "file_size", "zip_size", "uncompressed_size")
+        val keys = arrayOf("zip_size", "file_size", "size", "uncompressed_size", "extracted_size")
         for (obj in objs) {
             if (obj == null) continue
             for (key in keys) {
                 if (obj.isNull(key)) continue
-                val numeric = obj.optLong(key, 0L)
-                if (numeric > 0L) return numeric
-                val parsed = obj.optString(key, "").trim().toLongOrNull()
-                if (parsed != null && parsed > 0L) return parsed
+                val value = obj.opt(key) ?: continue
+                val parsed = when (value) {
+                    is JSONObject -> extractPositiveSizeFromNestedObject(value)
+                    else -> parsePositiveLongValue(value)
+                }
+                if (parsed > 0L) return parsed
             }
         }
         return 0L
+    }
+
+    private fun extractPositiveSizeFromNestedObject(obj: JSONObject): Long {
+        val priorityKeys = arrayOf(
+            "zip_compressed",
+            "zip_size",
+            "zip",
+            "compressed",
+            "archive",
+            "download",
+            "size",
+            "bytes",
+            "total",
+            "uncompressed",
+            "zip_uncompressed",
+            "uncompressed_size",
+            "extracted",
+            "extracted_size"
+        )
+        for (key in priorityKeys) {
+            if (obj.isNull(key)) continue
+            val parsed = parsePositiveLongValue(obj.opt(key))
+            if (parsed > 0L) return parsed
+        }
+        val iter = obj.keys()
+        while (iter.hasNext()) {
+            val key = iter.next()
+            if (obj.isNull(key)) continue
+            val nestedValue = obj.opt(key) ?: continue
+            val parsed = if (nestedValue is JSONObject) {
+                extractPositiveSizeFromNestedObject(nestedValue)
+            } else {
+                parsePositiveLongValue(nestedValue)
+            }
+            if (parsed > 0L) return parsed
+        }
+        return 0L
+    }
+
+    private fun parsePositiveLongValue(raw: Any?): Long {
+        return when (raw) {
+            is Long -> if (raw > 0L) raw else 0L
+            is Int -> if (raw > 0) raw.toLong() else 0L
+            is Number -> {
+                val asLong = raw.toDouble().toLong()
+                if (asLong > 0L) asLong else 0L
+            }
+            is String -> {
+                val trimmed = raw.trim()
+                val direct = trimmed.toLongOrNull()
+                if (direct != null && direct > 0L) {
+                    direct
+                } else {
+                    val asDouble = trimmed.toDoubleOrNull()
+                    if (asDouble != null && asDouble > 0.0 && asDouble.isFinite()) asDouble.toLong() else 0L
+                }
+            }
+            else -> 0L
+        }
     }
 
     internal fun parseCatalogJson(jsonText: String): List<HomebrewApp> {
@@ -157,7 +218,7 @@ object HomebrewClient {
                     downloadsCount = obj.optInt("downloads", 0),
                     iconUrl = iconUrl,
                     archiveUrl = archiveUrl,
-                    archiveSizeBytes = extractPositiveSizeBytes(archiveObj, obj, binaryObj),
+                    archiveSizeBytes = extractPositiveSizeBytes(archiveObj, obj, binaryObj, assets),
                     archiveMd5Hex = rawHash,
                     binaryUrl = binaryUrl,
                     metaUrl = metaUrl

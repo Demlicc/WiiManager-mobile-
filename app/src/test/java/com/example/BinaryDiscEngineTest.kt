@@ -3793,6 +3793,20 @@ class BinaryDiscEngineTest {
         assertTrue(multiCue.contains("FILE \"Ridge Racer (Track 3).bin\" BINARY"))
         assertTrue(multiCue.contains("TRACK 03 AUDIO"))
     }
+
+    @Test
+    fun homebrewSizeResolver_buildsCacheKeysAndParsesHttpHeaders() {
+        assertEquals(
+            "https://example.org/a.zip|1.2.3",
+            com.example.io.HomebrewSizeResolver.buildCacheKey(" https://example.org/a.zip ", " 1.2.3 ")
+        )
+        assertEquals(557300L, com.example.io.HomebrewSizeResolver.parseContentLengthHeader("557300"))
+        assertEquals(0L, com.example.io.HomebrewSizeResolver.parseContentLengthHeader("-1"))
+        assertEquals(0L, com.example.io.HomebrewSizeResolver.parseContentLengthHeader(null))
+        assertEquals(1048576L, com.example.io.HomebrewSizeResolver.parseContentRangeTotalBytes("bytes 0-0/1048576"))
+        assertEquals(2097152L, com.example.io.HomebrewSizeResolver.parseContentRangeTotalBytes("bytes */2097152"))
+        assertEquals(0L, com.example.io.HomebrewSizeResolver.parseContentRangeTotalBytes("bytes 0-0/*"))
+    }
 }
 
 

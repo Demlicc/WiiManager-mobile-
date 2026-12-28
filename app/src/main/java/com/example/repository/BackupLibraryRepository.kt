@@ -133,9 +133,11 @@ class BackupLibraryRepository(private val context: Context) {
         val nodes = uris.mapNotNull { uri ->
             val doc = DocumentFile.fromSingleUri(context, uri)
             val name = doc?.name ?: uri.lastPathSegment ?: return@mapNotNull null
-            val size = doc?.length()?.takeIf { it > 0L } ?: runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
-            }.getOrDefault(0L)
+            val size = SafTreeHelper.resolveDocumentSizeBytes(
+                context = context,
+                uri = uri,
+                knownLength = doc?.length() ?: 0L
+            )
             SafFileNode(
                 uri = uri,
                 name = name,

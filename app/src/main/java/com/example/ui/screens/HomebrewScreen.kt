@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -69,6 +70,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +82,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.io.BinaryUtils
 import com.example.io.HomebrewImageLoader
+import com.example.io.HomebrewSizeResolver
 import com.example.model.BackupJob
 import com.example.model.CustomHomebrewRepo
 import com.example.model.GitHubFeedStatus
@@ -95,6 +99,7 @@ import com.example.ui.components.WiiChannelOutlinedButton
 import com.example.ui.components.WiiSearchField
 import com.example.ui.components.homebrewBadgeColors
 import com.example.ui.dialogs.ManageCustomReposDialog
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.WiiChannelShape
@@ -512,8 +517,8 @@ fun HomebrewScreen(
                                 HomebrewAppCard(
                                     app = app,
                                     job = job,
-                                    onInstall = { onRequestInstallApp(app) },
-                                    onLaunchOnWii = { onLaunchOnWii(app) },
+                                    onInstall = { resolvedApp -> onRequestInstallApp(resolvedApp) },
+                                    onLaunchOnWii = { resolvedApp -> onLaunchOnWii(resolvedApp) },
                                     onCancel = { job?.let { onCancelJob(it.id) } }
                                 )
                             }
@@ -793,10 +798,38 @@ private fun HomebrewJobBanner(
 private fun HomebrewAppCard(
     app: HomebrewApp,
     job: BackupJob?,
-    onInstall: () -> Unit,
-    onLaunchOnWii: () -> Unit,
+    onInstall: (HomebrewApp) -> Unit,
+    onLaunchOnWii: (HomebrewApp) -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
+    val sizeKey = "${app.archiveUrl.trim()}|${app.version.trim()}"
+    var resolvedSizeBytes by remember(sizeKey, app.archiveSizeBytes) {
+        mutableStateOf(
+            when {
+                app.archiveSizeBytes > 0L -> app.archiveSizeBytes
+                else -> HomebrewSizeResolver.getCachedSize(context, app.archiveUrl, app.version)
+            }
+        )
+    }
+    LaunchedEffect(sizeKey, app.archiveSizeBytes) {
+        if (app.archiveSizeBytes <= 0L && resolvedSizeBytes == null) {
+            resolvedSizeBytes = HomebrewSizeResolver.resolveSizeBytes(
+                context = context,
+                downloadUrl = app.archiveUrl,
+                version = app.version
+            )
+        }
+    }
+    val effectiveApp = remember(app, resolvedSizeBytes) {
+        val known = resolvedSizeBytes ?: 0L
+        if (app.archiveSizeBytes <= 0L && known > 0L) {
+            app.copy(archiveSizeBytes = known)
+        } else {
+            app
+        }
+    }
+
     val isActive = job != null && !job.status.isTerminal
     val isFailed = job?.status == JobStatus.FAILED
     val isCompleted = job?.status == JobStatus.COMPLETED
@@ -869,13 +902,15 @@ private fun HomebrewAppCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (app.archiveSizeBytes > 0L) {
-                            MonoTagChip(
-                                text = BinaryUtils.formatByteSize(app.archiveSizeBytes),
-                                containerColor = wii.tileSurfaceElevated,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        HomebrewSizeBadge(
+                            sizeBytes = resolvedSizeBytes,
+                            containerColor = wii.tileSurfaceElevated,
+                            contentColor = if ((resolvedSizeBytes ?: 0L) > 0L) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                     val displayDescription = remember(app.source, app.shortDescription) {
                         if (app.source == HomebrewSource.GITHUB) {
@@ -928,7 +963,7 @@ private fun HomebrewAppCard(
                 } else {
                     val installLabel = stringResource(R.string.homebrew_btn_install)
                     WiiChannelButton(
-                        onClick = onInstall,
+                        onClick = { onInstall(effectiveApp) },
                         accented = !isFailed && !isCompleted,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("install_homebrew_$cardTagKey")
@@ -947,7 +982,7 @@ private fun HomebrewAppCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     WiiChannelOutlinedButton(
-                        onClick = onLaunchOnWii,
+                        onClick = { onLaunchOnWii(effectiveApp) },
                         highlighted = true,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
@@ -968,7 +1003,7 @@ private fun HomebrewAppCard(
                         )
                     }
                     WiiChannelOutlinedButton(
-                        onClick = onInstall,
+                        onClick = { onInstall(effectiveApp) },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -1079,6 +1114,45 @@ private fun HomebrewAppCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomebrewSizeBadge(
+    sizeBytes: Long?,
+    containerColor: Color,
+    contentColor: Color
+) {
+    val label = when {
+        sizeBytes == null -> stringResource(R.string.homebrew_size_loading)
+        sizeBytes > 0L -> BinaryUtils.formatByteSize(sizeBytes)
+        else -> stringResource(R.string.homebrew_size_unknown)
+    }
+    val accessibilityText = when {
+        sizeBytes == null -> stringResource(R.string.homebrew_size_loading_desc)
+        sizeBytes > 0L -> label
+        else -> stringResource(R.string.homebrew_size_unknown_desc)
+    }
+    Surface(
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(7.dp),
+        modifier = Modifier
+            .widthIn(min = 52.dp)
+            .semantics { contentDescription = accessibilityText }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }

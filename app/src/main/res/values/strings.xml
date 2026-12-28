@@ -263,6 +263,10 @@
     <string name="homebrew_badge_osc">OSC</string>
     <string name="homebrew_badge_github">GitHub</string>
     <string name="homebrew_badge_custom">Custom</string>
+    <string name="homebrew_size_loading">…</string>
+    <string name="homebrew_size_loading_desc">Checking size</string>
+    <string name="homebrew_size_unknown">—</string>
+    <string name="homebrew_size_unknown_desc">Size unavailable</string>
     <string name="homebrew_btn_repo">+ Repo</string>
     <string name="homebrew_btn_install">Install</string>
     <string name="homebrew_btn_reconnect">Reconnect</string>

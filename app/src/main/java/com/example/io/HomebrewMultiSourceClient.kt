@@ -280,7 +280,7 @@ object HomebrewMultiSourceClient {
 
         val assetUrl = optClean(chosenAsset, "browser_download_url")
         val assetName = optClean(chosenAsset, "name").lowercase(Locale.US)
-        val assetSize = chosenAsset.optLong("size", 0L).coerceAtLeast(0L)
+        val assetSize = HomebrewClient.extractPositiveSizeBytes(chosenAsset)
         if (assetUrl.isBlank()) {
             return directDolUrl?.let { buildDirectDolFallbackApp(spec, it, versionOverride = version) }
         }
@@ -481,9 +481,10 @@ object HomebrewMultiSourceClient {
                 .takeIf { it.startsWith("https://", ignoreCase = true) }
 
             val sizeBytes = HomebrewClient.extractPositiveSizeBytes(
-                obj,
                 assets?.optJSONObject("archive"),
-                assets?.optJSONObject("binary")
+                obj,
+                assets?.optJSONObject("binary"),
+                assets
             )
 
             val isDol = archiveUrl.substringBefore('?').lowercase(Locale.US).let {

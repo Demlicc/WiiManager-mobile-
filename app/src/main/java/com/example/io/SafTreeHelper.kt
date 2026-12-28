@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import com.example.model.StorageSourceType
 import java.io.IOException
@@ -170,6 +171,37 @@ object SafTreeHelper {
         }
     }
 
+    /**
+     * Resolves a SAF document's byte size reliably even when DocumentFile.length() or COLUMN_SIZE
+     * returns 0. Falls back to ContentResolver.query(OpenableColumns.SIZE) and then statSize.
+     */
+    fun resolveDocumentSizeBytes(
+        context: Context,
+        uri: Uri,
+        knownLength: Long = 0L
+    ): Long {
+        if (knownLength > 0L) return knownLength
+        val queriedSize = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use 0L
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else 0L
+            } ?: 0L
+        }.getOrDefault(0L)
+        if (queriedSize > 0L) return queriedSize
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                if (pfd.statSize > 0L) pfd.statSize else 0L
+            } ?: 0L
+        }.getOrDefault(0L)
+    }
+
     fun scanTreeRecursively(
         context: Context,
         rootTreeUri: Uri,
@@ -226,12 +258,13 @@ object SafTreeHelper {
                             val nextRel = if (current.relPath.isEmpty()) name else "${current.relPath}/$name"
                             queue.add(DirQueueItem(childId, childUri, nextRel))
                         } else {
+                            val resolvedSize = if (size > 0L) size else resolveDocumentSizeBytes(context, childUri, size)
                             results.add(
                                 SafFileNode(
                                     uri = childUri,
                                     name = name,
                                     mimeType = mime,
-                                    sizeBytes = size,
+                                    sizeBytes = resolvedSize,
                                     lastModifiedMillis = mod,
                                     isDirectory = false,
                                     parentUri = current.docUri,
