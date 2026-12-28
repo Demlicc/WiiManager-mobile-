@@ -274,7 +274,7 @@
     <string name="homebrew_search_all_placeholder">Cerca in OSC, GitHub e repo personalizzati…</string>
     <string name="homebrew_catalog_loading">Caricamento fonti Homebrew…</string>
     <string name="homebrew_catalog_unreachable">Catalogo non raggiungibile</string>
-    <string name="homebrew_count_summary">%1$d app • Destino: %2$s/apps/&lt;slug&gt;/</string>
+    <string name="homebrew_count_summary">%1$d app • Destino: %2$s (/apps/&lt;slug&gt;/)</string>
     <string name="homebrew_select_on_download">scegli al download</string>
     <string name="homebrew_download_failed">Download fallito</string>
     <string name="homebrew_installed_in">Installato in /apps/%1$s/</string>

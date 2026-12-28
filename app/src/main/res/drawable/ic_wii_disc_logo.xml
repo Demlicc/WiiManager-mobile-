@@ -5,38 +5,38 @@
     android:viewportWidth="48"
     android:viewportHeight="48">
 
-    <!-- Subtle inner disc sheen body -->
+    <!-- Dark metallic optical disc body with hollow spindle center -->
     <path
-        android:fillColor="#182A42"
+        android:fillColor="#16263D"
         android:fillType="evenOdd"
-        android:pathData="M24,6.5A17.5,17.5 0,1 0,24,41.5A17.5,17.5 0,1 0,24,6.5Z M24,18.2A5.8,5.8 0,1 1,24,29.8A5.8,5.8 0,1 1,24,18.2Z" />
+        android:pathData="M24,3.5A20.5,20.5 0,1 0,24,44.5A20.5,20.5 0,1 0,24,3.5Z M24,17.2A6.8,6.8 0,1 1,24,30.8A6.8,6.8 0,1 1,24,17.2Z" />
 
-    <!-- Crisp glowing Wii-Cyan outer ring -->
+    <!-- Single crisp glowing Wii-Cyan outer ring -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,7.5A16.5,16.5 0,1 1,23.99,7.5Z"
-        android:strokeWidth="3.2"
+        android:pathData="M24,4.5A19.5,19.5 0,1 1,23.99,4.5Z"
+        android:strokeWidth="3.4"
         android:strokeColor="#00B4FF" />
 
-    <!-- Minimalist optical gloss arc -->
+    <!-- Clean upper-left optical gloss highlight arc -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M11.8,20.2A13,13 0,0 1,24,11.0"
-        android:strokeWidth="1.8"
-        android:strokeColor="#99FFFFFF"
+        android:pathData="M9.8,19.6A15.2,15.2 0,0 1,24,8.8"
+        android:strokeWidth="2.1"
+        android:strokeColor="#A6FFFFFF"
         android:strokeLineCap="round" />
 
     <!-- Crisp white inner hub ring -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,16.2A7.8,7.8 0,1 1,23.99,16.2Z"
-        android:strokeWidth="2.0"
+        android:pathData="M24,15.0A9.0,9.0 0,1 1,23.99,15.0Z"
+        android:strokeWidth="2.2"
         android:strokeColor="#F8FAFC" />
 
     <!-- Fine cyan inner rim -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,18.2A5.8,5.8 0,1 1,23.99,18.2Z"
-        android:strokeWidth="0.9"
+        android:pathData="M24,17.3A6.7,6.7 0,1 1,23.99,17.3Z"
+        android:strokeWidth="1.0"
         android:strokeColor="#CC00B4FF" />
 </vector>

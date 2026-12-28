@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -166,7 +168,7 @@ fun HomebrewScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 10.dp)
+                    .padding(start = 16.dp, end = 12.dp, top = 4.dp)
             ) {
                 val driveLabel = targetDriveName?.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.homebrew_drive_short)
@@ -180,7 +182,7 @@ fun HomebrewScreen(
                     fillWidth = true,
                     onClick = onPickTargetDrive,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.15f)
                         .testTag("homebrew_target_drive_button")
                 )
 
@@ -204,19 +206,25 @@ fun HomebrewScreen(
                     label = stringResource(R.string.homebrew_zip_short),
                     highlighted = false,
                     filled = true,
+                    fillWidth = true,
                     accentColor = wii.accentCyan,
                     onClick = { showCustomZipDialog = true },
-                    modifier = Modifier.testTag("homebrew_custom_zip_button")
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .testTag("homebrew_custom_zip_button")
                 )
 
                 IconButton(
                     onClick = onRefresh,
-                    modifier = Modifier.testTag("homebrew_refresh_button")
+                    modifier = Modifier
+                        .requiredSize(48.dp)
+                        .testTag("homebrew_refresh_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(40.dp)
+                            .aspectRatio(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(wii.tileSurface.copy(alpha = 0.85f))
                             .border(1.dp, wii.tileBorder, RoundedCornerShape(10.dp))
@@ -225,7 +233,7 @@ fun HomebrewScreen(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = stringResource(R.string.homebrew_refresh_desc),
                             tint = wii.accentCyan,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -253,7 +261,9 @@ fun HomebrewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
             ) {
                 items(HomebrewSourceFilter.entries) { filter ->
                     val chipAccent = when (filter) {
@@ -603,13 +613,13 @@ private fun CompactHeaderPill(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                .height(36.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(containerColor)
                 .border(1.dp, borderColor, RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 6.dp)
         ) {
             if (showStatusDot) {
                 Box(
@@ -631,6 +641,7 @@ private fun CompactHeaderPill(
                 fontWeight = if (highlighted || filled) FontWeight.SemiBold else FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1188,14 +1199,20 @@ private fun HomebrewAppIcon(app: HomebrewApp) {
         var urlIndex by remember { mutableIntStateOf(0) }
         val activeUrl = candidateUrls.getOrNull(urlIndex)
 
+        val isWideBannerSource = app.source == HomebrewSource.OSC
+        val iconShape = RoundedCornerShape(if (isWideBannerSource) 10.dp else 12.dp)
+        val containerModifier = if (isWideBannerSource) {
+            Modifier.size(width = 84.dp, height = 44.dp)
+        } else {
+            Modifier.size(60.dp)
+        }
+
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(width = 88.dp, height = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+            modifier = containerModifier
+                .clip(iconShape)
                 .background(wii.iconContainerBg)
-                .border(1.dp, wii.iconContainerBorder, RoundedCornerShape(10.dp))
-                .padding(4.dp)
+                .border(1.dp, wii.iconContainerBorder, iconShape)
         ) {
             if (activeUrl == null) {
                 HomebrewFallbackIconGlyph(source = app.source)
@@ -1212,7 +1229,7 @@ private fun HomebrewAppIcon(app: HomebrewApp) {
                     model = request,
                     imageLoader = imageLoader,
                     contentDescription = "${app.name} icon",
-                    contentScale = ContentScale.Fit,
+                    contentScale = if (isWideBannerSource) ContentScale.Fit else ContentScale.Crop,
                     loading = {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -1233,7 +1250,9 @@ private fun HomebrewAppIcon(app: HomebrewApp) {
                             urlIndex += 1
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isWideBannerSource) Modifier.padding(2.dp) else Modifier)
                 )
             }
         }

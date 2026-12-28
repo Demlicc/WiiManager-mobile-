@@ -370,7 +370,7 @@ fun TinyWiiApp(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                WiiDiscLogoMark(size = 30.dp, accentColor = wii.accentCyan)
+                                WiiDiscLogoMark(size = 32.dp, accentColor = wii.accentCyan)
                                 Text(
                                     text = stringResource(R.string.app_name),
                                     style = MaterialTheme.typography.titleMedium,

@@ -122,19 +122,13 @@ fun WiiDiscLogoMark(
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
-    val badgeBg = if (wii.isDark) Color(0xFF121A26) else Color(0xFF0F172A)
-    val borderColor = if (wii.isDark) {
-        accentColor.copy(alpha = 0.42f)
-    } else {
-        accentColor.copy(alpha = 0.72f)
-    }
+    val badgeBg = if (wii.isDark) Color(0xFF0B1220) else Color(0xFF0F172A)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
             .clip(CircleShape)
             .background(badgeBg)
-            .border(1.dp, borderColor, CircleShape)
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_wii_disc_logo),
@@ -142,7 +136,7 @@ fun WiiDiscLogoMark(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(if (size >= 48.dp) 4.dp else 2.dp)
+                .padding(if (size >= 48.dp) 3.dp else 1.dp)
         )
     }
 }
