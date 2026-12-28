@@ -92,4 +92,14 @@ class ExampleRobolectricTest {
         val records = CoverArtManager.readCachedIndex(context)
         assertTrue(records.any { it.gameId == "RMCE01" && it.title == "Mario Kart Wii" })
     }
+
+    @Test
+    fun `app update checker handles empty releases list cleanly`() {
+        val result = com.example.io.AppUpdateChecker.parseLatestReleaseFromListJson(
+            jsonText = "[]",
+            fallbackHtmlUrl = "https://github.com/Demlicc/WiiManager-mobile/releases/latest",
+            currentVersionName = "1.0"
+        )
+        org.junit.Assert.assertNull(result)
+    }
 }

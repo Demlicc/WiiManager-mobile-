@@ -227,11 +227,7 @@ object AppUpdateChecker {
                             jsonText = listFetch.body,
                             fallbackHtmlUrl = fallbackHtmlUrl,
                             currentVersionName = currentVersionName
-                        ) ?: return@withContext AppUpdateCheckResult.Error(
-                            message = "No non-draft APK release found • $listUrl",
-                            httpCode = 404,
-                            queriedUrl = listUrl
-                        )
+                        ) ?: return@withContext AppUpdateCheckResult.UpToDate
                     }
                     is ReleaseFetchOutcome.HttpError -> {
                         val detail = if (listFetch.isRateLimited) {
