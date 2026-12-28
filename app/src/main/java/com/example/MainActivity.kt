@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.BackgroundMusicManager
 import com.example.io.LocaleHelper
 import com.example.io.SafTreeHelper
 import com.example.model.AppLanguage
@@ -113,12 +114,15 @@ import com.example.viewmodel.AppTab
 import com.example.viewmodel.TinyWiiViewModel
 
 class MainActivity : ComponentActivity() {
+    private lateinit var backgroundMusicManager: BackgroundMusicManager
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        backgroundMusicManager = BackgroundMusicManager.getInstance(applicationContext)
         enableEdgeToEdge()
         setContent {
             val viewModel: TinyWiiViewModel = viewModel()
@@ -136,9 +140,40 @@ class MainActivity : ComponentActivity() {
             }
 
             TinyWiiTheme(themeMode = themeMode) {
-                TinyWiiApp(viewModel = viewModel)
+                TinyWiiApp(
+                    viewModel = viewModel,
+                    backgroundMusicManager = backgroundMusicManager
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::backgroundMusicManager.isInitialized) {
+            backgroundMusicManager.onAppResume()
+        }
+    }
+
+    override fun onPause() {
+        if (::backgroundMusicManager.isInitialized) {
+            backgroundMusicManager.onAppPause()
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        if (::backgroundMusicManager.isInitialized) {
+            backgroundMusicManager.onAppStop()
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (::backgroundMusicManager.isInitialized) {
+            backgroundMusicManager.onAppDestroy(isFinishing = isFinishing)
+        }
+        super.onDestroy()
     }
 }
 
@@ -158,9 +193,15 @@ private class OpenWritableDocumentTree : ActivityResultContracts.OpenDocumentTre
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TinyWiiApp(
-    viewModel: TinyWiiViewModel = viewModel()
+    viewModel: TinyWiiViewModel = viewModel(),
+    backgroundMusicManager: BackgroundMusicManager? = null
 ) {
     val context = LocalContext.current
+    val musicManager = remember(context, backgroundMusicManager) {
+        backgroundMusicManager ?: BackgroundMusicManager.getInstance(context.applicationContext)
+    }
+    val bgmEnabled by musicManager.isEnabled.collectAsStateWithLifecycle()
+    val bgmVolume by musicManager.volume.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val toolsState by viewModel.toolsUiState.collectAsStateWithLifecycle()
     val homebrewState by viewModel.homebrewUiState.collectAsStateWithLifecycle()
@@ -686,6 +727,11 @@ fun TinyWiiApp(
                             onUpdateHomebrewFeatureEnabled = { enabled ->
                                 viewModel.updateHomebrewFeatureEnabled(enabled)
                             },
+                            bgmEnabled = bgmEnabled,
+                            bgmVolume = bgmVolume,
+                            bgmTrackCount = musicManager.trackCount,
+                            onToggleBgm = { enabled -> musicManager.setEnabled(enabled) },
+                            onUpdateBgmVolume = { vol -> musicManager.setVolume(vol) },
                             onLogSelfTestSummary = { p, w, f, detail ->
                                 viewModel.logSelfTestSummary(p, w, f, detail)
                             }

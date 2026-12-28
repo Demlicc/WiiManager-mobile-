@@ -519,4 +519,10 @@
     <string name="cheats_tools_entry_summary">%1$d of %2$d active</string>
     <string name="convert_note_direct_streaming">Direct streaming to USB/SD — 0 MB temporary phone storage used.</string>
     <string name="convert_note_smart_temp">Smart temp extraction: only this disc file is staged briefly and deleted right after conversion.</string>
+    <string name="tools_section_audio_music">Audio &amp; Music</string>
+    <string name="tools_row_bgm_title">Background music</string>
+    <string name="tools_row_bgm_subtitle_on">Shuffle active • %1$d tracks</string>
+    <string name="tools_row_bgm_subtitle_off">Muted</string>
+    <string name="tools_row_bgm_subtitle_empty">No music tracks found</string>
+    <string name="tools_row_bgm_volume_title">Volume</string>
 </resources>

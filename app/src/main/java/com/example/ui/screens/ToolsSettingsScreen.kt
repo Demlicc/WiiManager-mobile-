@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Code
@@ -25,6 +29,8 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
@@ -34,7 +40,10 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,10 +53,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppLanguage
@@ -61,6 +72,7 @@ import com.example.model.MountedFolder
 import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
+import com.example.ui.components.MonoTagChip
 import com.example.ui.dialogs.DeveloperSelfTestDialog
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.screens.tools.AboutCreditsDialog
@@ -85,6 +97,7 @@ import com.example.viewmodel.WiiloadTestState
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun ToolsSettingsScreen(
@@ -139,6 +152,11 @@ fun ToolsSettingsScreen(
     onOpenWiiConnectionDialog: () -> Unit = {},
     onTestWiiConnection: () -> Unit = {},
     onUpdateHomebrewFeatureEnabled: (Boolean) -> Unit = {},
+    bgmEnabled: Boolean = true,
+    bgmVolume: Float = 0.15f,
+    bgmTrackCount: Int = 0,
+    onToggleBgm: (Boolean) -> Unit = {},
+    onUpdateBgmVolume: (Float) -> Unit = {},
     onLogSelfTestSummary: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -495,6 +513,101 @@ fun ToolsSettingsScreen(
                     showChevron = true,
                     modifier = Modifier.testTag("tools_row_language")
                 )
+            }
+
+            // 3b. Section: Audio & Music
+            SettingsSectionHeader(title = stringResource(R.string.tools_section_audio_music))
+            SettingsGroupCard {
+                val bgmSubtitle = when {
+                    bgmTrackCount == 0 -> stringResource(R.string.tools_row_bgm_subtitle_empty)
+                    bgmEnabled -> stringResource(R.string.tools_row_bgm_subtitle_on, bgmTrackCount)
+                    else -> stringResource(R.string.tools_row_bgm_subtitle_off)
+                }
+                SettingsRow(
+                    icon = if (bgmEnabled) Icons.Filled.MusicNote else Icons.Filled.MusicOff,
+                    title = stringResource(R.string.tools_row_bgm_title),
+                    subtitle = bgmSubtitle,
+                    iconTint = if (bgmEnabled) wii.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                    iconContainerColor = if (bgmEnabled) wii.cyanGlowSubtle else wii.tileSurfaceElevated,
+                    subtitleColor = if (bgmEnabled && bgmTrackCount > 0) {
+                        wii.accentCyan
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    onClick = { onToggleBgm(!bgmEnabled) },
+                    trailing = {
+                        Switch(
+                            checked = bgmEnabled,
+                            onCheckedChange = onToggleBgm,
+                            modifier = Modifier.testTag("bgm_enabled_switch")
+                        )
+                    },
+                    modifier = Modifier.testTag("tools_row_bgm")
+                )
+
+                AnimatedVisibility(visible = bgmEnabled) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsRowDivider()
+                        val volumePercent = (bgmVolume.coerceIn(0f, 1f) * 100f).roundToInt()
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(wii.cyanGlowSubtle)
+                                ) {
+                                    Icon(
+                                        imageVector = if (volumePercent == 0) {
+                                            Icons.AutoMirrored.Filled.VolumeOff
+                                        } else {
+                                            Icons.AutoMirrored.Filled.VolumeUp
+                                        },
+                                        contentDescription = null,
+                                        tint = wii.accentCyan,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.tools_row_bgm_volume_title),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MonoTagChip(
+                                    text = "$volumePercent%",
+                                    containerColor = wii.cyanGlowSubtle,
+                                    contentColor = wii.accentCyan
+                                )
+                            }
+                            Slider(
+                                value = bgmVolume.coerceIn(0f, 1f),
+                                onValueChange = onUpdateBgmVolume,
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = wii.accentCyan,
+                                    activeTrackColor = wii.accentCyan,
+                                    inactiveTrackColor = wii.tileBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 46.dp)
+                                    .testTag("bgm_volume_slider")
+                            )
+                        }
+                    }
+                }
             }
 
             // 4. Section 3: App & Updates

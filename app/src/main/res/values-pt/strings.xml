@@ -519,4 +519,10 @@
     <string name="cheats_tools_entry_summary">%1$d de %2$d ativos</string>
     <string name="convert_note_direct_streaming">Streaming direto para USB/SD: 0 MB de espaço temporário no telefone.</string>
     <string name="convert_note_smart_temp">Extração temporária inteligente: apenas este disco é extraído brevemente e removido logo após a conversão.</string>
+    <string name="tools_section_audio_music">Áudio e música</string>
+    <string name="tools_row_bgm_title">Música de fundo</string>
+    <string name="tools_row_bgm_subtitle_on">Ordem aleatória ativa • %1$d faixas</string>
+    <string name="tools_row_bgm_subtitle_off">Desativada</string>
+    <string name="tools_row_bgm_subtitle_empty">Nenhuma faixa de música encontrada</string>
+    <string name="tools_row_bgm_volume_title">Volume</string>
 </resources>

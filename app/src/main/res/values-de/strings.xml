@@ -519,4 +519,10 @@
     <string name="cheats_tools_entry_summary">%1$d von %2$d aktiv</string>
     <string name="convert_note_direct_streaming">Direkt-Streaming auf USB/SD – 0 MB zusätzlicher Handy-Speicher.</string>
     <string name="convert_note_smart_temp">Smart-Temp-Pfad: Nur diese eine Disc-Datei wird kurz zwischengespeichert und sofort nach dem Konvertieren gelöscht.</string>
+    <string name="tools_section_audio_music">Audio &amp; Musik</string>
+    <string name="tools_row_bgm_title">Hintergrundmusik</string>
+    <string name="tools_row_bgm_subtitle_on">Zufallswiedergabe aktiv • %1$d Tracks</string>
+    <string name="tools_row_bgm_subtitle_off">Ausgeschaltet</string>
+    <string name="tools_row_bgm_subtitle_empty">Keine Musik-Tracks gefunden</string>
+    <string name="tools_row_bgm_volume_title">Lautstärke</string>
 </resources>

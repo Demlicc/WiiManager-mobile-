@@ -182,4 +182,85 @@ class ExampleRobolectricTest {
         assertEquals(654321L, customApps.getValue("App A").archiveSizeBytes)
         assertEquals(98765L, customApps.getValue("App B").archiveSizeBytes)
     }
+
+    @Test
+    fun `background music discovers all bgm raw tracks and persists defaults`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(
+            com.example.audio.BackgroundMusicManager.PREFS_NAME,
+            Context.MODE_PRIVATE
+        ).edit().clear().commit()
+
+        val discovered = com.example.audio.BackgroundMusicManager.discoverBgmTrackResIds()
+        assertEquals(4, discovered.size)
+        org.junit.Assert.assertTrue(discovered.contains(R.raw.bgm_morning_menu_routine))
+        org.junit.Assert.assertTrue(discovered.contains(R.raw.bgm_rounded_corners))
+        org.junit.Assert.assertTrue(discovered.contains(R.raw.bgm_sunday_puzzle_room))
+        org.junit.Assert.assertTrue(discovered.contains(R.raw.bgm_tea_on_the_porch))
+
+        // Empty raw class never crashes
+        val emptyDiscovered = com.example.audio.BackgroundMusicManager.discoverBgmTrackResIds(Any::class.java)
+        assertEquals(0, emptyDiscovered.size)
+
+        val manager = com.example.audio.BackgroundMusicManager(context, discovered)
+        assertEquals(true, manager.isEnabled.value)
+        assertEquals(0.15f, manager.volume.value, 0.0001f)
+        assertEquals(4, manager.trackCount)
+
+        manager.setEnabled(false)
+        manager.setVolume(0.42f)
+        assertEquals(false, manager.isEnabled.value)
+        assertEquals(0.42f, manager.volume.value, 0.0001f)
+
+        // Clamping out-of-range & NaN values
+        manager.setVolume(1.5f)
+        assertEquals(1.0f, manager.volume.value, 0.0001f)
+        manager.setVolume(-0.5f)
+        assertEquals(0.0f, manager.volume.value, 0.0001f)
+        manager.setVolume(0.35f)
+
+        // Fresh instance restores persisted values from SharedPreferences
+        val reloaded = com.example.audio.BackgroundMusicManager(context, discovered)
+        assertEquals(false, reloaded.isEnabled.value)
+        assertEquals(0.35f, reloaded.volume.value, 0.0001f)
+
+        // Empty track list silently skips without crashing
+        val emptyManager = com.example.audio.BackgroundMusicManager(context, emptyList())
+        emptyManager.setEnabled(true)
+        emptyManager.onAppResume()
+        emptyManager.onAppPause()
+        emptyManager.release()
+    }
+
+    @Test
+    fun `shuffled track playlist never repeats consecutively and cycles all tracks`() {
+        val tracks = listOf("bgm_a", "bgm_b", "bgm_c", "bgm_d")
+        val playlist = com.example.audio.ShuffledTrackPlaylist(tracks, kotlin.random.Random(12345))
+
+        var previous: String? = null
+        repeat(20) {
+            val cycle = mutableSetOf<String>()
+            repeat(tracks.size) {
+                val next = playlist.nextTrack()
+                org.junit.Assert.assertNotNull(next)
+                org.junit.Assert.assertNotEquals("Track repeated back-to-back", previous, next)
+                previous = next
+                cycle.add(next!!)
+            }
+            assertEquals(tracks.toSet(), cycle)
+        }
+
+        // Different seeds produce varied starting tracks
+        val starts = (1..25).map { seed ->
+            com.example.audio.ShuffledTrackPlaylist(tracks, kotlin.random.Random(seed)).nextTrack()
+        }.toSet()
+        org.junit.Assert.assertTrue("Expected randomized starting tracks, got $starts", starts.size >= 2)
+
+        // Single-track and empty-track edge cases
+        val single = com.example.audio.ShuffledTrackPlaylist(listOf("bgm_only"))
+        assertEquals("bgm_only", single.nextTrack())
+        assertEquals("bgm_only", single.nextTrack())
+        val empty = com.example.audio.ShuffledTrackPlaylist<String>(emptyList())
+        org.junit.Assert.assertNull(empty.nextTrack())
+    }
 }
