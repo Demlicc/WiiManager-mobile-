@@ -97,7 +97,7 @@ class ExampleRobolectricTest {
     fun `app update checker handles empty releases list cleanly`() {
         val result = com.example.io.AppUpdateChecker.parseLatestReleaseFromListJson(
             jsonText = "[]",
-            fallbackHtmlUrl = "https://github.com/Demlicc/WiiManager-mobile/releases/latest",
+            fallbackHtmlUrl = "https://github.com/Demlicc/WiiManager-mobile-/releases/latest",
             currentVersionName = "1.0"
         )
         org.junit.Assert.assertNull(result)

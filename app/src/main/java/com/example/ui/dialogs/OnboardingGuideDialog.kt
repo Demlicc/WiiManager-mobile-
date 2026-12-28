@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -412,6 +413,71 @@ fun OnboardingGuideDialog(
                                                     leadingIcon = if (selected) Icons.Filled.Check else null,
                                                     modifier = Modifier.testTag("onboarding_system_chip_${sys.name.lowercase()}")
                                                 )
+                                            }
+                                        }
+                                    }
+
+                                    // Compact localized 3-step quick conversion guide on Step 3
+                                    if (safeStepIndex == 2) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = WiiCyanDark.copy(alpha = 0.12f),
+                                            border = BorderStroke(1.dp, WiiCyanDark.copy(alpha = 0.42f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("onboarding_convert_3step_box")
+                                        ) {
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(12.dp)
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.convert_tutorial_title),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = WiiCyanDark
+                                                )
+                                                listOf(
+                                                    Triple("1", R.string.convert_tutorial_step_1_title, R.string.convert_tutorial_step_1_desc),
+                                                    Triple("2", R.string.convert_tutorial_step_2_title, R.string.convert_tutorial_step_2_desc),
+                                                    Triple("3", R.string.convert_tutorial_step_3_title, R.string.convert_tutorial_step_3_desc)
+                                                ).forEach { (num, titleRes, descRes) ->
+                                                    Row(
+                                                        verticalAlignment = Alignment.Top,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .clip(CircleShape)
+                                                                .background(WiiCyanDark.copy(alpha = 0.24f))
+                                                        ) {
+                                                            Text(
+                                                                text = num,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = WiiCyanDark
+                                                            )
+                                                        }
+                                                        Column(
+                                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Text(
+                                                                text = stringResource(titleRes),
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = Color.White
+                                                            )
+                                                            Text(
+                                                                text = stringResource(descRes),
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = OnSurfaceDark.copy(alpha = 0.88f)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

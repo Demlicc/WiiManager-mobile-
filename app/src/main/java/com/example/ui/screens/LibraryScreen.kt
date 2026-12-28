@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -45,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,7 @@ fun LibraryScreen(
     onTransferSelected: () -> Unit,
     onVerifySelected: () -> Unit,
     onDeleteSelected: () -> Unit,
+    onOpenConversionTutorial: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectionMode = state.selectedIds.isNotEmpty()
@@ -251,6 +254,7 @@ fun LibraryScreen(
                     onSecondaryClick = onMountFolder,
                     primaryTestTag = "empty_import_button",
                     secondaryTestTag = "empty_mount_button",
+                    onOpenTutorial = onOpenConversionTutorial,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -289,7 +293,7 @@ fun LibraryScreen(
                             color = wii.searchBarFill,
                             border = BorderStroke(
                                 1.dp,
-                                if (wii.isDark) Color.White.copy(alpha = 0.06f) else wii.tileBorder.copy(alpha = 0.7f)
+                                if (wii.isDark) Color.White.copy(alpha = 0.06f) else wii.tileBorder
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -474,6 +478,7 @@ fun LibraryScreen(
                         },
                         primaryTestTag = "empty_import_button",
                         secondaryTestTag = "empty_mount_button",
+                        onOpenTutorial = onOpenConversionTutorial,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -537,6 +542,7 @@ private fun EmptyVaultState(
     onSecondaryClick: () -> Unit,
     primaryTestTag: String,
     secondaryTestTag: String,
+    onOpenTutorial: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
@@ -623,6 +629,27 @@ private fun EmptyVaultState(
                     Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (onOpenTutorial != null) {
+                    TextButton(
+                        onClick = onOpenTutorial,
+                        modifier = Modifier.testTag("empty_conversion_tutorial_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = null,
+                            tint = wii.accentCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_conversion_help),
+                            color = wii.accentCyan,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

@@ -73,7 +73,6 @@ import com.example.ui.screens.tools.SettingsRowDivider
 import com.example.ui.screens.tools.SettingsSectionHeader
 import com.example.ui.screens.tools.SplitOptionsDialog
 import com.example.ui.screens.tools.StorageMountsDialog
-import com.example.ui.screens.tools.ThemeSelectionDialog
 import com.example.ui.screens.tools.WadManagerDialog
 import com.example.ui.screens.tools.WiiloadToolDialog
 import com.example.ui.theme.StatusSuccess
@@ -147,7 +146,6 @@ fun ToolsSettingsScreen(
     var showEmulatorsDialog by remember { mutableStateOf(false) }
     var showWadDialog by remember { mutableStateOf(false) }
     var showCheatsDialog by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
@@ -430,13 +428,16 @@ fun ToolsSettingsScreen(
             // 3. Section 2: Appearance & Language
             SettingsSectionHeader(title = stringResource(R.string.tools_section_appearance_language))
             SettingsGroupCard {
+                val isWhite = settings.themeMode == AppThemeMode.WII_WHITE
+                val toggleTheme = {
+                    onUpdateThemeMode(if (isWhite) AppThemeMode.WII_BLACK else AppThemeMode.WII_WHITE)
+                }
                 SettingsRow(
                     icon = Icons.Filled.Palette,
                     title = stringResource(R.string.tools_row_theme_title),
                     subtitle = themeLabel,
-                    onClick = { showThemeDialog = true },
+                    onClick = toggleTheme,
                     trailing = {
-                        val isWhite = settings.themeMode == AppThemeMode.WII_WHITE
                         Switch(
                             checked = isWhite,
                             onCheckedChange = { checked ->
@@ -651,14 +652,6 @@ fun ToolsSettingsScreen(
             savedCheatSets = toolsState.savedCheatSets,
             onOpenCheatManager = onOpenCheatManager,
             onDismiss = { showCheatsDialog = false }
-        )
-    }
-
-    if (showThemeDialog) {
-        ThemeSelectionDialog(
-            selectedMode = settings.themeMode,
-            onSelectThemeMode = onUpdateThemeMode,
-            onDismiss = { showThemeDialog = false }
         )
     }
 

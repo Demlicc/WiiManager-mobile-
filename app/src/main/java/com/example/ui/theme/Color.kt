@@ -39,11 +39,11 @@ val OnErrorContainerDark = Color(0xFFFECACA)
 // ============================================================
 val WiiWhiteBackground = Color(0xFFEEF2F6)
 val WiiWhiteSurface = Color(0xFFFFFFFF)
-val WiiWhiteSurfaceVariant = Color(0xFFE3E9F0)
+val WiiWhiteSurfaceVariant = Color(0xFFF1F5F9)
 val WiiWhiteOutline = Color(0xFFCBD5E1)
 val WiiWhiteOutlineSubtle = Color(0xFFE2E8F0)
-val WiiWhiteIconContainer = Color(0xFFDCE4EE)
-val WiiWhiteIconContainerBorder = Color(0xFFBAC8D8)
+val WiiWhiteIconContainer = Color(0xFFE2E8F0)
+val WiiWhiteIconContainerBorder = Color(0xFFCBD5E1)
 
 val WiiWhitePrimary = Color(0xFF0095D9)          // Clear Classic Wii Blue
 val WiiWhiteOnPrimary = Color(0xFFFFFFFF)
@@ -53,7 +53,7 @@ val WiiWhiteOnPrimaryContainer = Color(0xFF004364)
 val WiiWhiteSecondary = Color(0xFF475569)        // Clean Console Slate (zero purple)
 val WiiWhiteOnSecondary = Color(0xFFFFFFFF)
 val WiiWhiteSecondaryContainer = Color(0xFFE2E8F0)
-val WiiWhiteOnSecondaryContainer = Color(0xFF1E293B)
+val WiiWhiteOnSecondaryContainer = Color(0xFF0F172A)
 
 val WiiWhiteTertiary = Color(0xFF0D9668)         // Emerald (Homebrew / WAD / Ready)
 val WiiWhiteOnTertiary = Color(0xFFFFFFFF)
@@ -61,7 +61,7 @@ val WiiWhiteTertiaryContainer = Color(0xFFD1FAE5)
 val WiiWhiteOnTertiaryContainer = Color(0xFF064E3B)
 
 val WiiWhiteOnSurface = Color(0xFF0F172A)
-val WiiWhiteOnSurfaceVariant = Color(0xFF526277)
+val WiiWhiteOnSurfaceVariant = Color(0xFF475569)
 
 val ErrorLight = Color(0xFFDC2626)
 val OnErrorLight = Color(0xFFFFFFFF)

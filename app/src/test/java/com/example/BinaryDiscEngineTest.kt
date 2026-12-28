@@ -3453,17 +3453,17 @@ class BinaryDiscEngineTest {
     fun appUpdateChecker_comparesSemVerAndRollingLatestTimestampWithBuffer() {
         val checker = com.example.io.AppUpdateChecker
         assertEquals(
-            "https://api.github.com/repos/Demlicc/WiiManager-mobile/releases/latest",
-            checker.releaseApiUrl("Demlicc", "WiiManager-mobile")
+            "https://api.github.com/repos/Demlicc/WiiManager-mobile-/releases/latest",
+            checker.releaseApiUrl("Demlicc", "WiiManager-mobile-")
         )
         assertEquals(
-            "https://api.github.com/repos/Demlicc/WiiManager-mobile/releases?per_page=5",
-            checker.releasesListApiUrl("Demlicc", "WiiManager-mobile")
+            "https://api.github.com/repos/Demlicc/WiiManager-mobile-/releases?per_page=5",
+            checker.releasesListApiUrl("Demlicc", "WiiManager-mobile-")
         )
         assertEquals(3_600_000L, checker.AUTO_CHECK_COOLDOWN_MS)
         assertEquals(300_000L, checker.ROLLING_BUILD_BUFFER_MS)
-        assertTrue(checker.isSafeHttpsUrl("https://github.com/Demlicc/WiiManager-mobile/releases/latest"))
-        assertFalse(checker.isSafeHttpsUrl("http://github.com/Demlicc/WiiManager-mobile/releases/latest"))
+        assertTrue(checker.isSafeHttpsUrl("https://github.com/Demlicc/WiiManager-mobile-/releases/latest"))
+        assertFalse(checker.isSafeHttpsUrl("http://github.com/Demlicc/WiiManager-mobile-/releases/latest"))
 
         assertEquals(listOf(1, 2, 3), checker.parseSemVer("v1.2.3"))
         assertEquals(listOf(2, 0), checker.parseSemVer("2.0-beta"))
@@ -3625,6 +3625,62 @@ class BinaryDiscEngineTest {
             "Fixed Wiimote sync",
             com.example.ui.screens.stripSimpleMarkdown("- *Fixed* **Wiimote** sync")
         )
+    }
+
+    @Test
+    fun multiSystemConverter_zipDiscDetectionAndPs1AutoCue() {
+        // 1. GameCube ISO inside ZIP detected via magic 0xC2339F3D at 0x1C
+        val gcHeader = ByteArray(64)
+        gcHeader[0x1C] = 0xC2.toByte()
+        gcHeader[0x1D] = 0x33.toByte()
+        gcHeader[0x1E] = 0x9F.toByte()
+        gcHeader[0x1F] = 0x3D.toByte()
+        val gcZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            entryNames = listOf("Melee.iso"),
+            relativeFolder = "/Downloads",
+            entryHeaderHints = mapOf("Melee.iso" to gcHeader)
+        )
+        assertTrue(gcZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.GAMECUBE, gcZip.system)
+        assertEquals("ZIP → .iso", gcZip.summaryLabel)
+
+        // 2. Wii ISO inside ZIP detected via magic 0x5D1C9EA3 at 0x18
+        val wiiHeader = ByteArray(64)
+        wiiHeader[0x18] = 0x5D.toByte()
+        wiiHeader[0x19] = 0x1C.toByte()
+        wiiHeader[0x1A] = 0x9E.toByte()
+        wiiHeader[0x1B] = 0xA3.toByte()
+        val wiiZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            entryNames = listOf("MarioKart.iso"),
+            relativeFolder = "/Downloads",
+            entryHeaderHints = mapOf("MarioKart.iso" to wiiHeader)
+        )
+        assertTrue(wiiZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.WII, wiiZip.system)
+
+        // 3. Wii WBFS inside ZIP
+        val wbfsZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            entryNames = listOf("RMCE01.wbfs"),
+            relativeFolder = "/Downloads"
+        )
+        assertTrue(wbfsZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.WII, wbfsZip.system)
+        assertEquals("ZIP → .wbfs", wbfsZip.summaryLabel)
+
+        // 4. Standalone PS1 .bin inside ZIP triggers Auto-CUE hint
+        val ps1BinZip = com.example.tools.EmulatorRomSupport.classifyZipEntryNames(
+            entryNames = listOf("Crash Bandicoot.bin"),
+            relativeFolder = "/Downloads"
+        )
+        assertTrue(ps1BinZip.isSupportedRomArchive)
+        assertEquals(ConsoleSystem.PS1, ps1BinZip.system)
+        assertEquals("ZIP → .bin (+ Auto-CUE)", ps1BinZip.summaryLabel)
+
+        // 5. PS1 Auto-CUE sheet content matches exact WiiSXRX / WiiStation spec
+        val cue = com.example.tools.EmulatorRomSupport.buildCueSheetContent("Crash Bandicoot.bin")
+        assertTrue(cue.contains("FILE \"Crash Bandicoot.bin\" BINARY"))
+        assertTrue(cue.contains("TRACK 01 MODE2/2352"))
+        assertTrue(cue.contains("INDEX 01 00:00:00"))
     }
 }
 

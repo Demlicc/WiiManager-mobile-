@@ -144,8 +144,8 @@ Das Projekt verwendet Gradle mit Kotlin DSL (`build.gradle.kts`):
 
 ```bash
 # Repository klonen
-git clone https://github.com/DeinBenutzer/WiiManager-mobile.git
-cd WiiManager-mobile
+git clone https://github.com/Demlicc/WiiManager-mobile-.git
+cd WiiManager-mobile-
 
 # JVM-Engine-Tests ausführen (RVZ/WIA, LFG, H0/H1/H2/H3, GC, Emulatoren, Path Checker)
 ./gradlew :app:testDebugUnitTest --tests "com.example.BinaryDiscEngineTest"

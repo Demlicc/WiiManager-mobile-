@@ -24,7 +24,7 @@ android {
     val buildTimeEpochMs = System.currentTimeMillis()
     buildConfigField("long", "BUILD_TIME_EPOCH_MS", "${buildTimeEpochMs}L")
     buildConfigField("String", "GITHUB_OWNER", "\"Demlicc\"")
-    buildConfigField("String", "GITHUB_REPO", "\"WiiManager-mobile\"")
+    buildConfigField("String", "GITHUB_REPO", "\"WiiManager-mobile-\"")
   }
 
   signingConfigs {

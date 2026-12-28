@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
@@ -83,6 +84,7 @@ import com.example.io.LocaleHelper
 import com.example.io.SafTreeHelper
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
+import com.example.model.GameBackup
 import com.example.ui.components.WiiBottomNavBar
 import com.example.ui.components.WiiDiscLogoMark
 import com.example.ui.components.WiiDriveStatusChip
@@ -90,12 +92,15 @@ import com.example.ui.components.WiiNavBarItem
 import com.example.ui.dialogs.BackupDetailBottomSheet
 import com.example.ui.dialogs.CheatManagerDialog
 import com.example.ui.dialogs.ConfirmDeleteDialog
+import com.example.ui.dialogs.ConversionTutorialDialog
 import com.example.ui.dialogs.ConvertBackupDialog
 import com.example.ui.dialogs.ImportTransferDialog
 import com.example.ui.dialogs.MergeBackupDialog
 import com.example.ui.dialogs.Mq1PathCheckDialog
 import com.example.ui.dialogs.OnboardingGuideDialog
+import com.example.ui.dialogs.QuickConvertDialog
 import com.example.ui.dialogs.SplitBackupDialog
+import com.example.ui.dialogs.isDirectConvertible
 import com.example.ui.screens.HomebrewScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LogsScreen
@@ -169,6 +174,8 @@ fun TinyWiiApp(
     val pendingWiiloadAction by viewModel.pendingWiiloadAction.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.LIBRARY) }
+    var quickConvertBackup by remember { mutableStateOf<GameBackup?>(null) }
+    var showConversionTutorial by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     if (currentTab != AppTab.LIBRARY) {
@@ -359,6 +366,16 @@ fun TinyWiiApp(
                                     }
                                 }
                                 IconButton(
+                                    onClick = { showConversionTutorial = true },
+                                    modifier = Modifier.testTag("library_help_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                        contentDescription = stringResource(R.string.action_conversion_help),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
                                     onClick = { viewModel.rescanLibrary() },
                                     enabled = !uiState.isScanning && uiState.settings.mountedFolders.isNotEmpty(),
                                     modifier = Modifier.testTag("rescan_library_button")
@@ -472,10 +489,11 @@ fun TinyWiiApp(
                             onSortChange = { viewModel.setSortOrder(it) },
                             onCardClick = { viewModel.openDetail(it) },
                             onTransferSingle = { backup ->
-                                if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
-                                    viewModel.simulateDemoTransfer(backup)
-                                } else {
-                                    viewModel.openTransferDialogForSingle(backup)
+                                when {
+                                    backup.isDirectConvertible() -> quickConvertBackup = backup
+                                    com.example.model.DemoLibraryFixtures.isDemoBackup(backup) ->
+                                        viewModel.simulateDemoTransfer(backup)
+                                    else -> viewModel.openTransferDialogForSingle(backup)
                                 }
                             },
                             onToggleSelect = { viewModel.toggleSelection(it) },
@@ -488,7 +506,8 @@ fun TinyWiiApp(
                                 if (selectedList.isNotEmpty()) {
                                     viewModel.openDialog(ActiveBackupDialog.ConfirmDelete(selectedList))
                                 }
-                            }
+                            },
+                            onOpenConversionTutorial = { showConversionTutorial = true }
                         )
 
                         AppTab.HOMEBREW -> HomebrewScreen(
@@ -689,6 +708,44 @@ fun TinyWiiApp(
             onSave = { ip, port -> viewModel.saveWiiConnection(ip, port) },
             onInputChanged = { viewModel.resetWiiloadTestState() },
             onDismiss = { viewModel.dismissWiiConnectionDialog() }
+        )
+    }
+
+    quickConvertBackup?.let { backup ->
+        QuickConvertDialog(
+            backup = backup,
+            settings = uiState.settings,
+            onPickTargetDrive = { targetDriveLauncher.launch(null) },
+            onStartConversion = { destUri, destName ->
+                if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
+                    viewModel.simulateDemoTransfer(backup)
+                } else {
+                    viewModel.confirmImportOrTransfer(
+                        backups = listOf(backup),
+                        destRootUri = destUri,
+                        destRootName = destName,
+                        convertWiiIsoToWbfs = true,
+                        scrubEmptyBlocks = uiState.settings.scrubEmptyBlocksOnWbfs,
+                        scrubUpdatePartitions = uiState.settings.scrubUpdatePartitions,
+                        wbfsSectorShift = uiState.settings.wbfsSectorShift,
+                        splitPreset = uiState.settings.defaultSplitPreset,
+                        customSplitMb = uiState.settings.customSplitSizeMb,
+                        extractRetroZip = if (backup.system.isRetroEmulator &&
+                            backup.format == com.example.model.DiscFormat.ZIP_ROM &&
+                            backup.system != com.example.model.ConsoleSystem.ARCADE
+                        ) true else null,
+                        autoConvertAndFormat = true
+                    )
+                }
+                quickConvertBackup = null
+            },
+            onDismiss = { quickConvertBackup = null }
+        )
+    }
+
+    if (showConversionTutorial) {
+        ConversionTutorialDialog(
+            onDismiss = { showConversionTutorial = false }
         )
     }
 

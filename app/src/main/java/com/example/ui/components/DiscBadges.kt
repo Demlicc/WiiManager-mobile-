@@ -56,6 +56,11 @@ import com.example.model.ConsoleSystem
 import com.example.model.GameBackup
 import com.example.model.StorageSourceType
 import com.example.model.VerificationState
+import com.example.ui.dialogs.CardConvertActionKind
+import com.example.ui.dialogs.cardFormatBadgeText
+import com.example.ui.dialogs.isDirectConvertible
+import com.example.ui.dialogs.plannedCardAction
+import androidx.compose.material.icons.filled.SwapHoriz
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
@@ -353,22 +358,23 @@ fun GameBackupCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Calm Metadata Pill Row: Format | Monospace Game-ID | Size | Split/DL
-                val formatTag = when {
-                    backup.system.isRetroEmulator && !backup.compressionLabel.isNullOrBlank() -> {
-                        backup.compressionLabel.substringBefore(" (").take(12)
-                    }
-                    else -> backup.format.name
-                }
+                // Calm Metadata Pill Row: System | Format | Monospace Game-ID | Size | Split/DL
+                val formatTag = backup.cardFormatBadgeText()
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     MonoTagChip(
-                        text = formatTag,
+                        text = backup.systemDisplayLabel,
                         containerColor = sysBg,
                         contentColor = sysFg,
-                        borderColor = sysAccent.copy(alpha = 0.28f)
+                        borderColor = sysAccent.copy(alpha = 0.30f)
+                    )
+                    MonoTagChip(
+                        text = formatTag,
+                        containerColor = wii.tileSurfaceElevated,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = wii.tileBorder
                     )
                     if (!backup.system.isRetroEmulator) {
                         MonoTagChip(
@@ -430,34 +436,57 @@ fun GameBackupCard(
                     }
 
                     if (onTransferClick != null && !selectionMode) {
+                        val isConvertible = backup.isDirectConvertible()
+                        val actionSpec = backup.plannedCardAction()
+                        val actionLabel = if (isConvertible) {
+                            when (actionSpec.kind) {
+                                CardConvertActionKind.CONVERT_TO_TARGET ->
+                                    stringResource(R.string.action_convert_to_target, actionSpec.targetLabel.orEmpty())
+                                CardConvertActionKind.PREPARE_FOR_SYSTEM ->
+                                    stringResource(R.string.action_prepare_for_target, actionSpec.targetLabel.orEmpty())
+                                CardConvertActionKind.EXTRACT_FOR_SYSTEM ->
+                                    stringResource(R.string.action_extract_for_target, actionSpec.targetLabel.orEmpty())
+                                CardConvertActionKind.CONVERT_GENERIC ->
+                                    stringResource(R.string.action_convert_short)
+                            }
+                        } else {
+                            stringResource(R.string.action_send)
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onTransferClick)
-                                .testTag("card_transfer_${backup.gameId}")
+                                .testTag(
+                                    if (isConvertible) "card_convert_${backup.gameId}"
+                                    else "card_transfer_${backup.gameId}"
+                                )
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(wii.cyanGlowSubtle)
-                                    .border(1.dp, wii.accentCyan.copy(alpha = 0.36f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .background(if (isConvertible) wii.accentCyan else wii.cyanGlowSubtle)
+                                    .border(
+                                        1.dp,
+                                        if (isConvertible) wii.accentCyan else wii.accentCyan.copy(alpha = 0.40f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DriveFileMove,
-                                    contentDescription = "${stringResource(R.string.action_transfer_selected)} ${backup.displayTitle}",
-                                    tint = wii.accentCyan,
+                                    imageVector = if (isConvertible) Icons.Filled.SwapHoriz else Icons.Filled.DriveFileMove,
+                                    contentDescription = "$actionLabel ${backup.displayTitle}",
+                                    tint = if (isConvertible) MaterialTheme.colorScheme.onPrimary else wii.accentCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = stringResource(R.string.action_send),
+                                    text = actionLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = wii.accentCyan,
+                                    color = if (isConvertible) MaterialTheme.colorScheme.onPrimary else wii.accentCyan,
                                     maxLines = 1
                                 )
                             }

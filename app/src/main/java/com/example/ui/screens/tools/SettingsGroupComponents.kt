@@ -56,7 +56,6 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.io.NativeDiscCodec
 import com.example.model.AppLanguage
-import com.example.model.AppThemeMode
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.WiiChannelOutlinedButton
 import com.example.ui.theme.MonoFontFamily
@@ -251,7 +250,7 @@ fun SettingsQuickTile(
         shape = WiiChannelShape,
         color = wii.tileSurface,
         border = BorderStroke(1.dp, wii.tileBorder),
-        shadowElevation = if (!wii.isDark && enabled) 1.dp else 0.dp,
+        shadowElevation = if (!wii.isDark && enabled) 2.dp else 0.dp,
         modifier = modifier
     ) {
         Column(
@@ -353,38 +352,6 @@ fun SettingsInlineActionPill(
             )
         }
     }
-}
-
-@Composable
-fun ThemeSelectionDialog(
-    selectedMode: AppThemeMode,
-    onSelectThemeMode: (AppThemeMode) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.settings_theme_title),
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ToolsThemePickerContent(
-                    selectedMode = selectedMode,
-                    onSelectThemeMode = { mode ->
-                        onSelectThemeMode(mode)
-                    }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
-            }
-        }
-    )
 }
 
 @Composable

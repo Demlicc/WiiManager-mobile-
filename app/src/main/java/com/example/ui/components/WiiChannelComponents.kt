@@ -406,7 +406,7 @@ fun WiiSearchField(
             .background(wii.searchBarFill)
             .border(
                 width = 1.dp,
-                color = if (wii.isDark) Color.White.copy(alpha = 0.06f) else wii.tileBorder.copy(alpha = 0.7f),
+                color = if (wii.isDark) Color.White.copy(alpha = 0.06f) else wii.tileBorder,
                 shape = RoundedCornerShape(14.dp)
             )
             .padding(start = 12.dp, end = if (query.isNotEmpty()) 2.dp else 12.dp)
@@ -473,7 +473,7 @@ fun WiiChannelButton(
     val containerColor = when {
         !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         accented -> wii.accentCyan
-        else -> wii.tileSurfaceElevated
+        else -> if (wii.isDark) wii.tileSurfaceElevated else Color(0xFFE2E8F0)
     }
     val contentColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
@@ -528,7 +528,7 @@ fun WiiChannelOutlinedButton(
             }
         ),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (highlighted) wii.cyanGlowSubtle else wii.tileSurface.copy(alpha = 0.85f),
+            containerColor = if (highlighted) wii.cyanGlowSubtle else wii.tileSurface,
             contentColor = if (highlighted) wii.accentCyan else MaterialTheme.colorScheme.onSurface
         ),
         contentPadding = contentPadding,
@@ -566,7 +566,7 @@ fun WiiChannelChip(
         } else if (wii.isDark) {
             Color.White.copy(alpha = 0.06f)
         } else {
-            wii.tileBorder.copy(alpha = 0.75f)
+            wii.tileBorder
         },
         animationSpec = tween(160),
         label = "chip_border"
