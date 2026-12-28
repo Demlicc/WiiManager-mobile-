@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,11 +61,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.ConsoleSystem
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.WiiChannelShape
@@ -108,77 +112,38 @@ fun homebrewBadgeColors(): Pair<Color, Color> {
 }
 
 /**
- * Glowing stylized optical disc emblem used in the TopAppBar and Empty State.
+ * Crisp circular optical disc emblem used in the TopAppBar and Empty State.
+ * Renders consistently with sharp contrast in both Wii Black and Wii White themes.
  */
 @Composable
 fun WiiDiscLogoMark(
-    size: Dp = 34.dp,
+    size: Dp = 32.dp,
     accentColor: Color = WiiTheme.colors.accentCyan,
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
+    val badgeBg = if (wii.isDark) Color(0xFF121A26) else Color(0xFF0F172A)
+    val borderColor = if (wii.isDark) {
+        accentColor.copy(alpha = 0.42f)
+    } else {
+        accentColor.copy(alpha = 0.72f)
+    }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(size)
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(badgeBg)
+            .border(1.dp, borderColor, CircleShape)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = this.size.minDimension / 2f
-            val center = Offset(this.size.width / 2f, this.size.height / 2f)
-
-            // Outer ambient glow halo
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = if (wii.isDark) 0.40f else 0.25f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius,
-                center = center
-            )
-
-            // Metallic disc body
-            val discRadius = radius * 0.84f
-            drawCircle(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.92f),
-                        if (wii.isDark) Color(0xFF1F364D) else Color(0xFFDCEBF7),
-                        accentColor.copy(alpha = 0.45f),
-                        if (wii.isDark) Color(0xFF132030) else Color(0xFFFFFFFF),
-                        accentColor.copy(alpha = 0.92f)
-                    ),
-                    center = center
-                ),
-                radius = discRadius,
-                center = center
-            )
-
-            // Fine reflective disc rim
-            drawCircle(
-                color = Color.White.copy(alpha = if (wii.isDark) 0.28f else 0.72f),
-                radius = discRadius,
-                center = center,
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-
-            // Inner ring
-            drawCircle(
-                color = Color.White.copy(alpha = 0.35f),
-                radius = discRadius * 0.46f,
-                center = center,
-                style = Stroke(width = 1.dp.toPx())
-            )
-
-            // Center spindle hole
-            drawCircle(
-                color = if (wii.isDark) Color(0xFF0B0E14) else Color(0xFFEEF2F6),
-                radius = discRadius * 0.26f,
-                center = center
-            )
-        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_wii_disc_logo),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(if (size >= 48.dp) 4.dp else 2.dp)
+        )
     }
 }
 

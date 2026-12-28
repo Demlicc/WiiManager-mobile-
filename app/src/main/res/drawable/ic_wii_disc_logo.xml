@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Subtle inner disc sheen body -->
+    <path
+        android:fillColor="#182A42"
+        android:fillType="evenOdd"
+        android:pathData="M24,6.5A17.5,17.5 0,1 0,24,41.5A17.5,17.5 0,1 0,24,6.5Z M24,18.2A5.8,5.8 0,1 1,24,29.8A5.8,5.8 0,1 1,24,18.2Z" />
+
+    <!-- Crisp glowing Wii-Cyan outer ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,7.5A16.5,16.5 0,1 1,23.99,7.5Z"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00B4FF" />
+
+    <!-- Minimalist optical gloss arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M11.8,20.2A13,13 0,0 1,24,11.0"
+        android:strokeWidth="1.8"
+        android:strokeColor="#99FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Crisp white inner hub ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,16.2A7.8,7.8 0,1 1,23.99,16.2Z"
+        android:strokeWidth="2.0"
+        android:strokeColor="#F8FAFC" />
+
+    <!-- Fine cyan inner rim -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,18.2A5.8,5.8 0,1 1,23.99,18.2Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#CC00B4FF" />
+</vector>
