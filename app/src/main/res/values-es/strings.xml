@@ -326,10 +326,6 @@
     <string name="update_btn_later">Más tarde</string>
     <string name="update_btn_skip">Omitir</string>
     <string name="update_btn_open_browser">Abrir en navegador</string>
-    <string name="update_btn_install_now">Instalar APK</string>
-    <string name="update_downloading_progress">Descargando APK… %1$d%% (%2$s / %3$s)</string>
-    <string name="update_download_failed">Descarga fallida: %1$s</string>
-    <string name="update_install_permission_needed">Permite «Instalar apps desconocidas» para Wii Manager Mobile y pulsa Instalar de nuevo.</string>
     <string name="update_skipped_notice">Actualización %1$s omitida.</string>
     <string name="update_repo_label">Repositorio: %1$s</string>
     <string name="update_status_available">Actualización disponible: %1$s</string>
@@ -338,21 +334,20 @@
     <!-- Wiiload (TCP Port 4299) -->
     <string name="wiiload_chip_connect">Conectar Wii</string>
     <string name="wiiload_chip_connected">Wii: %1$s</string>
-    <string name="wiiload_section_title">Conexión Wii (Wiiload)</string>
-    <string name="wiiload_section_subtitle">Envía apps .dol, .elf o .zip directamente por tu red local al Homebrew Channel (puerto TCP %1$d).</string>
-    <string name="wiiload_dialog_title">Conexión Wii (Wiiload)</string>
+    <string name="wiiload_section_title">Configurar conexión Wi-Fi</string>
+    <string name="wiiload_section_subtitle">Conéctate por Wi-Fi al Homebrew Channel de tu Wii (puerto TCP %1$d) para iniciar apps directamente desde la pestaña Homebrew.</string>
+    <string name="wiiload_dialog_title">Configurar conexión Wi-Fi</string>
     <string name="wiiload_dialog_hint">Abre el Homebrew Channel en tu Wii y pulsa el botón HOME para mostrar su dirección IP.</string>
     <string name="wiiload_ip_label">Dirección IP de la Wii</string>
     <string name="wiiload_ip_placeholder">192.168.178.42</string>
     <string name="wiiload_port_label">Puerto (predeterminado 4299)</string>
-    <string name="wiiload_btn_configure">Configurar IP</string>
+    <string name="wiiload_btn_configure">Configurar conexión Wi-Fi</string>
     <string name="wiiload_btn_test">Probar conexión</string>
     <string name="wiiload_btn_testing">Probando…</string>
     <string name="wiiload_btn_save">Guardar</string>
     <string name="wiiload_btn_save_and_launch">Guardar e iniciar</string>
     <string name="wiiload_btn_launch_on_wii">Iniciar en Wii</string>
     <string name="wiiload_btn_send_to_wii">Enviar a Wii (Wiiload)</string>
-    <string name="wiiload_btn_send_local">Enviar .dol / .elf / .zip local a Wii</string>
     <string name="wiiload_status_not_configured">Aún no hay IP de Wii guardada</string>
     <string name="wiiload_status_connected">Homebrew Channel accesible en %1$s:%2$d (%3$d ms)</string>
     <string name="wiiload_status_target">Destino guardado: %1$s:%2$d</string>
@@ -375,8 +370,8 @@
     <string name="wiiload_err_io">Error en la transferencia Wiiload (%1$s).</string>
 
     <!-- Diseño agrupado de Herramientas / Ajustes -->
-    <string name="tools_quick_wiiload_title">Conexión Wii</string>
-    <string name="tools_quick_wiiload_unconfigured">Wiiload • Definir IP</string>
+    <string name="tools_quick_wiiload_title">Configurar conexión Wi-Fi</string>
+    <string name="tools_quick_wiiload_unconfigured">Definir IP y puerto</string>
     <string name="tools_quick_path_checker_title">Comprobar rutas</string>
     <string name="tools_quick_path_checker_subtitle">Verificar carpetas USB/SD</string>
     <string name="tools_quick_repos_title">Repos propios</string>

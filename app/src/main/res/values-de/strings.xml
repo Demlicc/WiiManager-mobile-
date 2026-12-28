@@ -185,7 +185,7 @@
     <!-- Developer / Demo Mode -->
     <string name="settings_dev_section_title">Entwickler / Test</string>
     <string name="settings_demo_library_title">Demo-Bibliothek (alle Formate testen)</string>
-    <string name="settings_demo_library_subtitle">Zeigt Mock-Einträge im Arbeitsspeicher für Wii, GameCube, WAD/Homebrew und Retro-ROMs ohne Zugriff auf USB/SD.</string>
+    <string name="settings_demo_library_subtitle">Zeigt Beispieleinträge im Arbeitsspeicher für Wii, GameCube, WAD/Homebrew und Retro-ROMs ohne Zugriff auf USB/SD.</string>
     <string name="demo_mode_active_banner">Demo-Modus aktiv – tippe auf eine Karte für Format-Details oder Senden für eine sichere Simulation (kein USB/SD-Zugriff).</string>
     <string name="demo_mode_action_blocked">Demo-Modus aktiv – echte Schreibaktion blockiert.</string>
 
@@ -311,7 +311,7 @@
     <string name="update_section_title">App-Updates (GitHub)</string>
     <string name="update_current_version">Installierte Version: v%1$s</string>
     <string name="update_auto_check_title">Automatisch nach Updates suchen</string>
-    <string name="update_auto_check_subtitle">Prüft GitHub Releases beim Start lautlos (1h Cooldown nach Erfolg).</string>
+    <string name="update_auto_check_subtitle">Prüft GitHub Releases beim Start im Hintergrund (1 Std. Pause nach Erfolg).</string>
     <string name="update_btn_check_now">Nach Updates suchen</string>
     <string name="update_checking">Prüfe GitHub Releases…</string>
     <string name="update_up_to_date">Du nutzt bereits die neueste Version.</string>
@@ -326,10 +326,6 @@
     <string name="update_btn_later">Später</string>
     <string name="update_btn_skip">Überspringen</string>
     <string name="update_btn_open_browser">Im Browser öffnen</string>
-    <string name="update_btn_install_now">APK installieren</string>
-    <string name="update_downloading_progress">Lade APK herunter… %1$d%% (%2$s / %3$s)</string>
-    <string name="update_download_failed">Download fehlgeschlagen: %1$s</string>
-    <string name="update_install_permission_needed">Bitte erlaube „Unbekannte Apps installieren“ für Wii Manager Mobile und tippe erneut auf Installieren.</string>
     <string name="update_skipped_notice">Update %1$s übersprungen.</string>
     <string name="update_repo_label">Repository: %1$s</string>
     <string name="update_status_available">Update verfügbar: %1$s</string>
@@ -338,21 +334,20 @@
     <!-- Wiiload (TCP Port 4299) -->
     <string name="wiiload_chip_connect">Wii verbinden</string>
     <string name="wiiload_chip_connected">Wii: %1$s</string>
-    <string name="wiiload_section_title">Wii-Verbindung (Wiiload)</string>
-    <string name="wiiload_section_subtitle">Sende .dol-, .elf- oder .zip-Apps direkt im WLAN an den Homebrew Channel (TCP-Port %1$d).</string>
-    <string name="wiiload_dialog_title">Wii-Verbindung (Wiiload)</string>
-    <string name="wiiload_dialog_hint">Öffne den Homebrew Channel auf deiner Wii und drücke die HOME-Taste, um die IP anzuzeigen.</string>
+    <string name="wiiload_section_title">WLAN-Verbindung einstellen</string>
+    <string name="wiiload_section_subtitle">Verbinde dich im WLAN mit dem Homebrew Channel deiner Wii (TCP-Port %1$d), um Apps direkt aus dem Homebrew-Tab zu starten.</string>
+    <string name="wiiload_dialog_title">WLAN-Verbindung einstellen</string>
+    <string name="wiiload_dialog_hint">Öffne den Homebrew Channel auf deiner Wii und drücke die HOME-Taste, um die IP-Adresse anzuzeigen.</string>
     <string name="wiiload_ip_label">Wii-IP-Adresse</string>
     <string name="wiiload_ip_placeholder">192.168.178.42</string>
     <string name="wiiload_port_label">Port (Standard 4299)</string>
-    <string name="wiiload_btn_configure">Wii-IP einstellen</string>
+    <string name="wiiload_btn_configure">WLAN-Verbindung einstellen</string>
     <string name="wiiload_btn_test">Verbindung testen</string>
     <string name="wiiload_btn_testing">Teste…</string>
     <string name="wiiload_btn_save">Speichern</string>
     <string name="wiiload_btn_save_and_launch">Speichern &amp; starten</string>
     <string name="wiiload_btn_launch_on_wii">Auf Wii starten</string>
     <string name="wiiload_btn_send_to_wii">An Wii senden (Wiiload)</string>
-    <string name="wiiload_btn_send_local">Lokale .dol / .elf / .zip an Wii senden</string>
     <string name="wiiload_status_not_configured">Noch keine Wii-IP gespeichert</string>
     <string name="wiiload_status_connected">Homebrew Channel erreichbar unter %1$s:%2$d (%3$d ms)</string>
     <string name="wiiload_status_target">Gespeichertes Ziel: %1$s:%2$d</string>
@@ -366,7 +361,7 @@
     <string name="wiiload_result_sent_from_zip">%1$s (%2$s) entpackt &amp; auf %3$s:%4$d gestartet</string>
     <string name="wiiload_err_invalid_ip">Bitte gib eine gültige Wii-IP-Adresse ein (z. B. 192.168.178.42).</string>
     <string name="wiiload_err_invalid_port">Der Port muss zwischen 1 und 65535 liegen.</string>
-    <string name="wiiload_err_timeout">Zeitüberschreitung (%1$s:%2$d). Prüfe die IP und ob Wii und Handy im selben WLAN sind.</string>
+    <string name="wiiload_err_timeout">Zeitüberschreitung (%1$s:%2$d). Prüfe die IP-Adresse und ob Wii und Smartphone im selben WLAN sind.</string>
     <string name="wiiload_err_refused">Verbindung abgelehnt (%1$s:%2$d). Ist der Homebrew Channel geöffnet?</string>
     <string name="wiiload_err_unreachable">Wii nicht erreichbar (%1$s:%2$d). Prüfe die WLAN-Verbindung.</string>
     <string name="wiiload_err_unknown_host">Unbekannte Adresse oder Hostname: %1$s.</string>
@@ -375,8 +370,8 @@
     <string name="wiiload_err_io">Wiiload-Übertragung fehlgeschlagen (%1$s).</string>
 
     <!-- Tools / Einstellungen Gruppiertes Layout -->
-    <string name="tools_quick_wiiload_title">Wii-Verbindung</string>
-    <string name="tools_quick_wiiload_unconfigured">Wiiload • IP festlegen</string>
+    <string name="tools_quick_wiiload_title">WLAN-Verbindung einstellen</string>
+    <string name="tools_quick_wiiload_unconfigured">Wii-IP &amp; Port festlegen</string>
     <string name="tools_quick_path_checker_title">Pfad-Prüfer</string>
     <string name="tools_quick_path_checker_subtitle">USB/SD-Ordner prüfen</string>
     <string name="tools_quick_repos_title">Eigene Repos</string>
@@ -389,27 +384,27 @@
     <string name="tools_section_app_updates">App &amp; Updates</string>
     <string name="tools_section_developer_test">Entwickler &amp; Test</string>
 
-    <string name="tools_row_storage_title">Speicherorte &amp; Ziel-Laufwerk</string>
+    <string name="tools_row_storage_title">Speicherorte &amp; Ziellaufwerk</string>
     <string name="tools_row_storage_none">Kein Ziel gewählt • %1$d Ordner</string>
     <string name="tools_row_storage_value">%1$s • %2$d Ordner</string>
-    <string name="tools_row_transfer_mode_title">Standard-Modus</string>
+    <string name="tools_row_transfer_mode_title">Standardmodus</string>
     <string name="tools_row_transfer_mode_auto">Auto-Konvertierung (Wii→WBFS, GC→ISO, Unzip)</string>
-    <string name="tools_row_transfer_mode_copy">1:1 Kopie (Dateien unverändert kopieren)</string>
+    <string name="tools_row_transfer_mode_copy">1:1-Kopie (Dateien unverändert kopieren)</string>
     <string name="tools_row_split_title">FAT32-Split &amp; WBFS-Optionen</string>
-    <string name="tools_row_split_subtitle">%1$s • %2$d MiB Sektoren • %3$d MiB Puffer</string>
+    <string name="tools_row_split_subtitle">%1$s • %2$d-MiB-Sektoren • %3$d-MiB-Puffer</string>
     <string name="tools_row_emulators_title">Systeme &amp; Emulatoren</string>
     <string name="tools_row_emulators_subtitle">%1$d integriert aktiv • %2$d eigene</string>
     <string name="tools_row_wad_title">WAD-Manager &amp; Splitting</string>
-    <string name="tools_row_wad_subtitle">%1$d WAD(s) erkannt • Split / Merge / Entpacken</string>
-    <string name="tools_row_cheats_title">Ocarina / Gecko Cheats (.gct)</string>
+    <string name="tools_row_wad_subtitle">%1$d WAD(s) erkannt • Teilen / Entpacken</string>
+    <string name="tools_row_cheats_title">Ocarina-/Gecko-Cheats (.gct)</string>
     <string name="tools_row_cheats_subtitle">%1$d Cheat-Set(s) gespeichert</string>
-    <string name="tools_row_export_title">Spieleliste Export &amp; Duplikate</string>
+    <string name="tools_row_export_title">Spieleliste-Export &amp; Duplikate</string>
     <string name="tools_row_export_subtitle">%1$d Backup(s) • %2$d Duplikat(e)</string>
     <string name="tools_row_covers_title">GameTDB-Cover</string>
-    <string name="tools_row_covers_subtitle">%1$d lokal gecacht • Fehlende Cover laden</string>
+    <string name="tools_row_covers_subtitle">%1$d lokal gespeichert • Fehlende Cover laden</string>
     <string name="tools_row_covers_action">Laden</string>
 
-    <string name="tools_row_theme_title">Design / Theme</string>
+    <string name="tools_row_theme_title">Design</string>
     <string name="tools_row_language_title">Sprache</string>
     <string name="tools_row_updates_title">App-Updates (GitHub)</string>
     <string name="tools_row_updates_version">v%1$s • %2$s</string>

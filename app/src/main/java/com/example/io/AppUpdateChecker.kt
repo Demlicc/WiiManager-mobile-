@@ -3,13 +3,7 @@ package com.example.io
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.example.BuildConfig
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -19,8 +13,6 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,18 +44,11 @@ sealed interface AppUpdateCheckResult {
     ) : AppUpdateCheckResult
 }
 
-enum class ApkInstallLaunchResult {
-    LAUNCHED_INSTALLER,
-    NEEDS_INSTALL_PERMISSION,
-    FAILED
-}
-
 object AppUpdateChecker {
 
     const val USER_AGENT = "WiiManagerMobile"
     const val AUTO_CHECK_COOLDOWN_MS = 1L * 60L * 60L * 1000L // 1 hour
     const val ROLLING_BUILD_BUFFER_MS = 5L * 60L * 1000L // 5 minutes
-    private const val UPDATES_SUBDIR = "updates"
     private const val DEFAULT_APK_FILENAME = "WiiManagerMobile-latest.apk"
 
     private val httpClient: OkHttpClient by lazy {
@@ -413,112 +398,6 @@ object AppUpdateChecker {
             publishedAtEpochMs = assetUpdatedMs,
             updateKey = buildUpdateKey(tagName, assetUpdatedMs, currentVersionName)
         )
-    }
-
-    suspend fun downloadApkToCache(
-        context: Context,
-        downloadUrl: String,
-        fileName: String,
-        expectedBytes: Long,
-        onProgress: (fraction: Float, downloaded: Long, total: Long) -> Unit
-    ): File = withContext(Dispatchers.IO) {
-        if (!isSafeHttpsUrl(downloadUrl)) {
-            throw IOException("Only https:// APK URLs are allowed")
-        }
-        val updatesDir = File(context.cacheDir, UPDATES_SUBDIR).apply {
-            if (!exists()) mkdirs()
-            // Remove older cached APK files first
-            listFiles()?.forEach { runCatching { it.delete() } }
-        }
-        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .let { if (it.endsWith(".apk", ignoreCase = true)) it else DEFAULT_APK_FILENAME }
-        val destFile = File(updatesDir, safeName)
-        val tempFile = File(updatesDir, "$safeName.part")
-
-        val req = Request.Builder()
-            .url(downloadUrl.trim())
-            .header("User-Agent", USER_AGENT)
-            .build()
-
-        try {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IOException("APK download failed (HTTP ${resp.code})")
-                }
-                val body = resp.body ?: throw IOException("Empty APK response")
-                val totalBytes = body.contentLength().takeIf { it > 0L } ?: expectedBytes.coerceAtLeast(0L)
-                val buf = ByteArray(64 * 1024)
-                var downloaded = 0L
-                var lastReportMs = 0L
-
-                body.byteStream().use { input ->
-                    BufferedOutputStream(FileOutputStream(tempFile), 64 * 1024).use { out ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (n == 0) continue
-                            out.write(buf, 0, n)
-                            downloaded += n.toLong()
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 80L) {
-                                lastReportMs = now
-                                val frac = if (totalBytes > 0L) {
-                                    (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                                onProgress(frac, downloaded, totalBytes)
-                            }
-                        }
-                        out.flush()
-                    }
-                }
-                if (downloaded <= 0L || !tempFile.exists()) {
-                    throw IOException("Downloaded APK is empty")
-                }
-                if (destFile.exists()) destFile.delete()
-                if (!tempFile.renameTo(destFile)) {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
-                }
-                onProgress(1f, downloaded, maxOf(downloaded, totalBytes))
-                destFile
-            }
-        } catch (t: Throwable) {
-            runCatching { tempFile.delete() }
-            runCatching { destFile.delete() }
-            throw t
-        }
-    }
-
-    fun launchApkInstaller(context: Context, apkFile: File): ApkInstallLaunchResult {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(permIntent)
-                return ApkInstallLaunchResult.NEEDS_INSTALL_PERMISSION
-            }
-            val apkUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(installIntent)
-            ApkInstallLaunchResult.LAUNCHED_INSTALLER
-        } catch (_: Exception) {
-            ApkInstallLaunchResult.FAILED
-        }
     }
 
     fun openUrlInBrowser(context: Context, url: String) {

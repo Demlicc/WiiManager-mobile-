@@ -326,10 +326,6 @@
     <string name="update_btn_later">Later</string>
     <string name="update_btn_skip">Skip</string>
     <string name="update_btn_open_browser">Open in browser</string>
-    <string name="update_btn_install_now">Install APK</string>
-    <string name="update_downloading_progress">Downloading APK… %1$d%% (%2$s / %3$s)</string>
-    <string name="update_download_failed">Download failed: %1$s</string>
-    <string name="update_install_permission_needed">Please allow “Install unknown apps” for Wii Manager Mobile, then tap Install again.</string>
     <string name="update_skipped_notice">Skipped update %1$s.</string>
     <string name="update_repo_label">Repository: %1$s</string>
     <string name="update_status_available">Update available: %1$s</string>
@@ -338,21 +334,20 @@
     <!-- Wiiload (TCP Port 4299) -->
     <string name="wiiload_chip_connect">Connect Wii</string>
     <string name="wiiload_chip_connected">Wii: %1$s</string>
-    <string name="wiiload_section_title">Wii Connection (Wiiload)</string>
-    <string name="wiiload_section_subtitle">Send .dol, .elf, or .zip apps directly over your local network to the Homebrew Channel (TCP port %1$d).</string>
-    <string name="wiiload_dialog_title">Wii Connection (Wiiload)</string>
+    <string name="wiiload_section_title">Configure Wi-Fi Connection</string>
+    <string name="wiiload_section_subtitle">Connect over Wi-Fi to the Homebrew Channel on your Wii (TCP port %1$d) to launch apps directly from the Homebrew tab.</string>
+    <string name="wiiload_dialog_title">Configure Wi-Fi Connection</string>
     <string name="wiiload_dialog_hint">Open the Homebrew Channel on your Wii and press the HOME button to display its IP address.</string>
     <string name="wiiload_ip_label">Wii IP address</string>
     <string name="wiiload_ip_placeholder">192.168.178.42</string>
     <string name="wiiload_port_label">Port (default 4299)</string>
-    <string name="wiiload_btn_configure">Set Wii IP</string>
+    <string name="wiiload_btn_configure">Configure Wi-Fi Connection</string>
     <string name="wiiload_btn_test">Test connection</string>
     <string name="wiiload_btn_testing">Testing…</string>
     <string name="wiiload_btn_save">Save</string>
     <string name="wiiload_btn_save_and_launch">Save &amp; Launch</string>
     <string name="wiiload_btn_launch_on_wii">Launch on Wii</string>
     <string name="wiiload_btn_send_to_wii">Send to Wii (Wiiload)</string>
-    <string name="wiiload_btn_send_local">Send local .dol / .elf / .zip to Wii</string>
     <string name="wiiload_status_not_configured">No Wii IP saved yet</string>
     <string name="wiiload_status_connected">Homebrew Channel reachable at %1$s:%2$d (%3$d ms)</string>
     <string name="wiiload_status_target">Saved target: %1$s:%2$d</string>
@@ -375,8 +370,8 @@
     <string name="wiiload_err_io">Wiiload transfer failed (%1$s).</string>
 
     <!-- Tools / Settings Grouped Layout -->
-    <string name="tools_quick_wiiload_title">Wii Connection</string>
-    <string name="tools_quick_wiiload_unconfigured">Wiiload • Tap to set IP</string>
+    <string name="tools_quick_wiiload_title">Configure Wi-Fi Connection</string>
+    <string name="tools_quick_wiiload_unconfigured">Set Wii IP &amp; port</string>
     <string name="tools_quick_path_checker_title">Path Checker</string>
     <string name="tools_quick_path_checker_subtitle">Verify USB/SD folders</string>
     <string name="tools_quick_repos_title">Custom Repos</string>

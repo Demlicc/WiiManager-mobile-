@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,9 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.components.WiiChannelButton
 import com.example.ui.components.WiiChannelOutlinedButton
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusSuccess
@@ -46,16 +45,17 @@ fun ToolsWiiloadSection(
     wiiPort: Int,
     testState: WiiloadTestState,
     onOpenConfigDialog: () -> Unit,
-    onTestConnection: () -> Unit,
-    onSendLocalFile: () -> Unit
+    onTestConnection: () -> Unit
 ) {
     val wii = WiiTheme.colors
     val hasIp = wiiIpAddress.isNotBlank()
     val isTesting = testState is WiiloadTestState.Testing
 
-    ToolsSectionCard(
-        title = stringResource(R.string.wiiload_section_title),
-        modifier = Modifier.testTag("tools_wiiload_section")
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tools_wiiload_section_content")
     ) {
         Text(
             text = stringResource(R.string.wiiload_section_subtitle, wiiPort),
@@ -109,15 +109,15 @@ fun ToolsWiiloadSection(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             WiiChannelOutlinedButton(
                 onClick = onOpenConfigDialog,
                 highlighted = !hasIp,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .testTag("tools_wiiload_config_button")
             ) {
                 Icon(
@@ -126,7 +126,11 @@ fun ToolsWiiloadSection(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.wiiload_btn_configure))
+                Text(
+                    text = stringResource(R.string.wiiload_btn_configure),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             WiiChannelOutlinedButton(
@@ -136,7 +140,7 @@ fun ToolsWiiloadSection(
                 enabled = !isTesting,
                 highlighted = hasIp && !isTesting,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .testTag("tools_wiiload_test_button")
             ) {
                 if (isTesting) {
@@ -146,7 +150,11 @@ fun ToolsWiiloadSection(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.wiiload_btn_testing))
+                    Text(
+                        text = stringResource(R.string.wiiload_btn_testing),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 } else {
                     Icon(
                         imageVector = Icons.Filled.NetworkCheck,
@@ -154,7 +162,11 @@ fun ToolsWiiloadSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.wiiload_btn_test))
+                    Text(
+                        text = stringResource(R.string.wiiload_btn_test),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -208,22 +220,6 @@ fun ToolsWiiloadSection(
             }
             WiiloadTestState.Idle,
             WiiloadTestState.Testing -> Unit
-        }
-
-        WiiChannelButton(
-            onClick = onSendLocalFile,
-            accented = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("tools_wiiload_send_local_button")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.UploadFile,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.wiiload_btn_send_local))
         }
     }
 }

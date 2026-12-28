@@ -136,7 +136,6 @@ fun ToolsSettingsScreen(
     wiiloadTestState: WiiloadTestState = WiiloadTestState.Idle,
     onOpenWiiConnectionDialog: () -> Unit = {},
     onTestWiiConnection: () -> Unit = {},
-    onSendLocalFileToWii: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
@@ -579,7 +578,6 @@ fun ToolsSettingsScreen(
             testState = wiiloadTestState,
             onOpenConfigDialog = onOpenWiiConnectionDialog,
             onTestConnection = onTestWiiConnection,
-            onSendLocalFile = onSendLocalFileToWii,
             onDismiss = { showWiiloadDialog = false }
         )
     }

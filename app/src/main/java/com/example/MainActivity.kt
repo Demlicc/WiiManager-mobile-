@@ -245,13 +245,6 @@ fun TinyWiiApp(
         if (uri != null) viewModel.importCheatsFromUri(uri)
     }
 
-    // SAF Single File Picker for sending local .dol / .elf / .zip to Wii via Wiiload
-    val wiiloadLocalFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) viewModel.sendLocalFileToWii(uri)
-    }
-
     var pendingCustomDestCallback by remember { mutableStateOf<((Uri, String) -> Unit)?>(null) }
     val customDestLauncher = rememberLauncherForActivityResult(
         contract = OpenWritableDocumentTree()
@@ -643,8 +636,7 @@ fun TinyWiiApp(
                                     uiState.settings.wiiIpAddress,
                                     uiState.settings.wiiPort.toString()
                                 )
-                            },
-                            onSendLocalFileToWii = { wiiloadLocalFileLauncher.launch(arrayOf("*/*")) }
+                            }
                         )
                     }
                 }
@@ -681,9 +673,6 @@ fun TinyWiiApp(
     appUpdateState.availableUpdate?.let { updateInfo ->
         com.example.ui.dialogs.AppUpdateDialog(
             updateInfo = updateInfo,
-            updateState = appUpdateState,
-            onDownloadAndInstall = { viewModel.downloadAndInstallAvailableUpdate() },
-            onInstallDownloadedApk = { viewModel.installDownloadedUpdateApk() },
             onOpenInBrowser = { viewModel.openUpdateInBrowser() },
             onLater = { viewModel.dismissUpdateDialogLater() },
             onSkip = { viewModel.skipAvailableUpdate() }

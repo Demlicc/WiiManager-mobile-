@@ -138,13 +138,6 @@ data class HomebrewUiState(
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
     val availableUpdate: com.example.io.AppUpdateInfo? = null,
-    val isDownloading: Boolean = false,
-    val downloadProgress: Float = 0f,
-    val downloadedBytes: Long = 0L,
-    val totalBytes: Long = 0L,
-    val downloadedApkPath: String? = null,
-    val errorMessage: String? = null,
-    val needsInstallPermission: Boolean = false,
     val statusMessage: String? = null,
     val statusIsError: Boolean = false,
     val lastCheckedAtMs: Long = 0L
@@ -1474,19 +1467,6 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun sendLocalFileToWii(uri: Uri) {
-        val docName = DocumentFile.fromSingleUri(context, uri)?.name
-            ?: uri.lastPathSegment?.substringAfterLast('/')
-            ?: "boot.dol"
-        val ip = uiState.value.settings.wiiIpAddress.trim()
-        val port = uiState.value.settings.wiiPort.coerceIn(1, 65535)
-        if (ip.isEmpty() || !com.example.io.WiiloadClient.isValidHostOrIp(ip)) {
-            openWiiConnectionDialog(PendingWiiloadAction.SendLocalUri(uri, docName))
-            return
-        }
-        sendLocalUriToWiiNow(uri, docName, ip, port)
-    }
-
     fun sendLibraryBackupToWii(backup: GameBackup) {
         if (com.example.model.DemoLibraryFixtures.isDemoBackup(backup)) {
             _snackbarMessage.value = demoBlockedNotice()
@@ -2053,13 +2033,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkForAppUpdates(manual: Boolean) {
-        if (_appUpdateState.value.isChecking || _appUpdateState.value.isDownloading) return
+        if (_appUpdateState.value.isChecking) return
         viewModelScope.launch {
             val currentSettings = settingsRepo.settingsFlow.first()
             _appUpdateState.update {
                 it.copy(
                     isChecking = true,
-                    errorMessage = null,
                     statusMessage = context.getString(com.example.R.string.update_checking),
                     statusIsError = false
                 )
@@ -2170,19 +2149,13 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissUpdateDialogLater() {
-        if (_appUpdateState.value.isDownloading) return
         _appUpdateState.update {
-            it.copy(
-                availableUpdate = null,
-                errorMessage = null,
-                needsInstallPermission = false
-            )
+            it.copy(availableUpdate = null)
         }
     }
 
     fun skipAvailableUpdate() {
         val info = _appUpdateState.value.availableUpdate ?: return
-        if (_appUpdateState.value.isDownloading) return
         viewModelScope.launch {
             settingsRepo.setSkippedUpdateKey(info.updateKey)
             val notice = context.getString(
@@ -2200,98 +2173,12 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun downloadAndInstallAvailableUpdate() {
-        val info = _appUpdateState.value.availableUpdate ?: return
-        val downloadUrl = info.apkDownloadUrl
-        if (downloadUrl.isNullOrBlank()) {
-            com.example.io.AppUpdateChecker.openUrlInBrowser(context, info.htmlUrl)
-            return
-        }
-        viewModelScope.launch {
-            _appUpdateState.update {
-                it.copy(
-                    isDownloading = true,
-                    downloadProgress = 0f,
-                    downloadedBytes = 0L,
-                    totalBytes = info.apkSizeBytes,
-                    errorMessage = null,
-                    needsInstallPermission = false
-                )
-            }
-            try {
-                val apkFile = com.example.io.AppUpdateChecker.downloadApkToCache(
-                    context = context,
-                    downloadUrl = downloadUrl,
-                    fileName = info.apkFileName,
-                    expectedBytes = info.apkSizeBytes
-                ) { fraction, done, total ->
-                    _appUpdateState.update {
-                        it.copy(
-                            downloadProgress = fraction,
-                            downloadedBytes = done,
-                            totalBytes = total
-                        )
-                    }
-                }
-                _appUpdateState.update {
-                    it.copy(
-                        isDownloading = false,
-                        downloadProgress = 1f,
-                        downloadedApkPath = apkFile.absolutePath
-                    )
-                }
-                launchInstallerForFile(apkFile, info)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _appUpdateState.update {
-                    it.copy(
-                        isDownloading = false,
-                        errorMessage = e.message ?: "Download error"
-                    )
-                }
-                jobQueueManager.log(
-                    LogSeverity.ERROR,
-                    "UPDATE",
-                    "APK download failed: ${e.message}"
-                )
-            }
-        }
-    }
-
-    fun installDownloadedUpdateApk() {
-        val info = _appUpdateState.value.availableUpdate ?: return
-        val path = _appUpdateState.value.downloadedApkPath ?: return
-        val file = java.io.File(path)
-        if (!file.exists()) {
-            _appUpdateState.update { it.copy(downloadedApkPath = null) }
-            downloadAndInstallAvailableUpdate()
-            return
-        }
-        launchInstallerForFile(file, info)
-    }
-
-    private fun launchInstallerForFile(file: java.io.File, info: com.example.io.AppUpdateInfo) {
-        when (com.example.io.AppUpdateChecker.launchApkInstaller(context, file)) {
-            com.example.io.ApkInstallLaunchResult.LAUNCHED_INSTALLER -> {
-                _appUpdateState.update { it.copy(needsInstallPermission = false) }
-            }
-            com.example.io.ApkInstallLaunchResult.NEEDS_INSTALL_PERMISSION -> {
-                _appUpdateState.update { it.copy(needsInstallPermission = true) }
-            }
-            com.example.io.ApkInstallLaunchResult.FAILED -> {
-                val fallbackUrl = info.apkDownloadUrl ?: info.htmlUrl
-                com.example.io.AppUpdateChecker.openUrlInBrowser(context, fallbackUrl)
-            }
-        }
-    }
-
     fun openUpdateInBrowser() {
         val info = _appUpdateState.value.availableUpdate ?: return
-        com.example.io.AppUpdateChecker.openUrlInBrowser(
-            context,
-            info.apkDownloadUrl ?: info.htmlUrl
-        )
+        val targetUrl = info.apkDownloadUrl
+            ?.takeIf { com.example.io.AppUpdateChecker.isSafeHttpsUrl(it) }
+            ?: info.htmlUrl
+        com.example.io.AppUpdateChecker.openUrlInBrowser(context, targetUrl)
     }
 
     private fun applyVerificationToBackup(backupId: String, report: DiscVerificationReport) {

@@ -65,7 +65,6 @@ fun WiiloadToolDialog(
     testState: WiiloadTestState,
     onOpenConfigDialog: () -> Unit,
     onTestConnection: () -> Unit,
-    onSendLocalFile: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -89,11 +88,7 @@ fun WiiloadToolDialog(
                         onDismiss()
                         onOpenConfigDialog()
                     },
-                    onTestConnection = onTestConnection,
-                    onSendLocalFile = {
-                        onDismiss()
-                        onSendLocalFile()
-                    }
+                    onTestConnection = onTestConnection
                 )
             }
         },
