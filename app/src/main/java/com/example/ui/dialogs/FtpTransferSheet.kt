@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material.icons.filled.Visibility
@@ -82,6 +83,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.cloud.CloudNasClient
+import com.example.cloud.CloudStorageCheckResult
+import com.example.cloud.CloudSupportedExtensions
 import com.example.ftp.FtpConnectionStatus
 import com.example.ftp.FtpErrorKind
 import com.example.ftp.FtpPreferences
@@ -108,6 +112,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun FtpTransferSheet(
     fallbackWiiIp: String,
+    targetDriveName: String? = null,
+    onDownloadAndConvert: ((java.io.File, String, String) -> Unit)? = null,
     onLogFtpEvent: (LogSeverity, String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -726,11 +732,54 @@ fun FtpTransferSheet(
                                         items = state.entries,
                                         key = { "${it.isDirectory}_${it.fullPath}" }
                                     ) { entry ->
+                                        val canConvert = !entry.isDirectory &&
+                                            onDownloadAndConvert != null &&
+                                            CloudSupportedExtensions.isSupported(entry.name)
                                         FtpRemoteEntryRow(
                                             entry = entry,
                                             enabled = !state.isBusy,
+                                            showConvertAction = canConvert,
                                             onOpenFolder = {
                                                 scope.launch { ftpManager.openFolder(entry) }
+                                            },
+                                            onDownloadAndConvert = {
+                                                if (targetDriveName.isNullOrBlank()) {
+                                                    val msg = context.getString(R.string.cloud_error_no_target_drive)
+                                                    localFeedback = msg to true
+                                                    onLogFtpEvent(LogSeverity.WARNING, msg)
+                                                } else {
+                                                    when (val check = CloudNasClient.checkCacheSpace(context, entry.sizeBytes)) {
+                                                        is CloudStorageCheckResult.InsufficientSpace -> {
+                                                            val msg = context.getString(
+                                                                R.string.cloud_error_insufficient_space,
+                                                                BinaryUtils.formatByteSize(check.requiredBytes),
+                                                                BinaryUtils.formatByteSize(check.availableBytes)
+                                                            )
+                                                            localFeedback = msg to true
+                                                            onLogFtpEvent(LogSeverity.WARNING, "FTP cache check failed: $msg")
+                                                        }
+                                                        is CloudStorageCheckResult.EnoughSpace -> {
+                                                            scope.launch {
+                                                                localFeedback = null
+                                                                val res = ftpManager.downloadFileToTemp(context, entry)
+                                                                res.onSuccess { tempFile ->
+                                                                    onDownloadAndConvert?.invoke(tempFile, entry.name, "FTP")
+                                                                    localFeedback = context.getString(
+                                                                        R.string.cloud_convert_queued,
+                                                                        entry.name,
+                                                                        targetDriveName
+                                                                    ) to false
+                                                                }.onFailure { err ->
+                                                                    localFeedback = if (err is WiiFtpManager.TransferCancelledException) {
+                                                                        context.getString(R.string.ftp_transfer_cancelled) to false
+                                                                    } else {
+                                                                        context.getString(R.string.ftp_transfer_failed, err.message ?: "I/O") to true
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             },
                                             onDownloadFile = {
                                                 pendingDownloadEntry = entry
@@ -1092,7 +1141,9 @@ private fun FtpTransferProgressCard(
 private fun FtpRemoteEntryRow(
     entry: FtpRemoteEntry,
     enabled: Boolean,
+    showConvertAction: Boolean,
     onOpenFolder: () -> Unit,
+    onDownloadAndConvert: () -> Unit,
     onDownloadFile: () -> Unit,
     onDeleteFile: () -> Unit
 ) {
@@ -1136,6 +1187,20 @@ private fun FtpRemoteEntryRow(
             }
         }
         if (!entry.isDirectory) {
+            if (showConvertAction) {
+                IconButton(
+                    onClick = onDownloadAndConvert,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("ftp_convert_file_${entry.name}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = stringResource(R.string.cloud_btn_download_and_convert),
+                        tint = StatusSuccess,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = onDownloadFile,
                 enabled = enabled,

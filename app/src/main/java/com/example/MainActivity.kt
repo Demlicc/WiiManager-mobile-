@@ -629,7 +629,16 @@ fun TinyWiiApp(
                                 pendingCustomDestCallback = cb
                                 customDestLauncher.launch(null)
                             },
-                            onCancelJob = { viewModel.cancelJob(it) }
+                            onCancelJob = { viewModel.cancelJob(it) },
+                            onHandoffCloudFile = { file, name, source ->
+                                viewModel.handoffCloudTempFileToConverter(file, name, source)
+                            },
+                            onLogFtpEvent = { sev, msg ->
+                                viewModel.logFtpEvent(sev, msg)
+                            },
+                            onLogCloudEvent = { sev, msg ->
+                                viewModel.logCloudNasEvent(sev, msg)
+                            }
                         )
 
                         AppTab.QUEUE -> QueueScreen(
@@ -778,6 +787,12 @@ fun TinyWiiApp(
                             },
                             onLogFtpEvent = { sev, msg ->
                                 viewModel.logFtpEvent(sev, msg)
+                            },
+                            onLogCloudEvent = { sev, msg ->
+                                viewModel.logCloudNasEvent(sev, msg)
+                            },
+                            onHandoffCloudFile = { file, name, source ->
+                                viewModel.handoffCloudTempFileToConverter(file, name, source)
                             }
                         )
                     }

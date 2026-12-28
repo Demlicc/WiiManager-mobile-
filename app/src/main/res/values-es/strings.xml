@@ -714,4 +714,35 @@
     <string name="ftp_download_success">Guardado: %1$s (%2$s)</string>
     <string name="ftp_transfer_cancelled">Transferencia cancelada.</string>
     <string name="ftp_transfer_failed">Error en la transferencia: %1$s</string>
+
+    <!-- Homebrew Quick Chips & Cloud / NAS Integration -->
+    <string name="homebrew_chip_ftp">FTP</string>
+    <string name="homebrew_chip_cloud_nas">Cloud / NAS</string>
+    <string name="tools_row_cloud_nas_title">Cloud y NAS</string>
+    <string name="tools_row_cloud_nas_subtitle">Vincular Drive/OneDrive/Nextcloud (SAF), WebDAV (HTTPS) y FTP NAS — convertir directo a USB/SD</string>
+    <string name="cloud_nas_sheet_title">Cloud y NAS</string>
+    <string name="cloud_nas_sheet_subtitle">Explora carpetas Cloud (SAF), WebDAV (HTTPS) y FTP NAS y convierte directo a USB/SD</string>
+    <string name="cloud_target_usb_label">Destino USB / SD: %1$s</string>
+    <string name="cloud_target_usb_missing">Aún no se ha seleccionado unidad USB / SD</string>
+    <string name="cloud_section_saf_title">Carpetas en la nube (Android SAF)</string>
+    <string name="cloud_section_saf_desc">Vincula una carpeta de Google Drive, OneDrive, Dropbox o Nextcloud con el selector de Android — sin iniciar sesión.</string>
+    <string name="cloud_btn_link_saf_folder">Vincular carpeta</string>
+    <string name="cloud_saf_linked_success">Carpeta vinculada: %1$s</string>
+    <string name="cloud_badge_saf_tap_to_browse">Toca para explorar</string>
+    <string name="cloud_section_nas_title">NAS doméstico y servidores</string>
+    <string name="cloud_section_nas_desc">Conéctate directamente a tu NAS o servidor doméstico mediante WebDAV (HTTPS) o FTP.</string>
+    <string name="cloud_btn_add_server">Añadir servidor</string>
+    <string name="cloud_browser_empty">No se encontraron carpetas ni archivos de juegos/ROM compatibles aquí.</string>
+    <string name="cloud_btn_convert_short">Convertir</string>
+    <string name="cloud_btn_download_and_convert">Descargar y convertir a USB/SD</string>
+    <string name="cloud_btn_all_sources">Todas las fuentes</string>
+    <string name="cloud_add_server_title">Añadir NAS / servidor</string>
+    <string name="cloud_field_server_name">Nombre del servidor (ej. NAS Casa)</string>
+    <string name="cloud_field_webdav_url">URL WebDAV (https://…)</string>
+    <string name="cloud_field_start_folder">Carpeta inicial (ej. /WiiGames/)</string>
+    <string name="cloud_smb_hint">Recurso compartido Windows (SMB): activa WebDAV (HTTPS) o FTP en tu NAS/router, o conéctalo mediante un proveedor SAF de Android.</string>
+    <string name="cloud_error_no_target_drive">Selecciona primero una unidad USB o SD de destino antes de convertir.</string>
+    <string name="cloud_error_insufficient_space">Espacio temporal insuficiente: se necesitan %1$s y solo hay %2$s libres.</string>
+    <string name="cloud_error_unsupported_file">Formato de archivo no compatible para conversión directa: %1$s</string>
+    <string name="cloud_convert_queued">En cola para convertir a %2$s: %1$s</string>
 </resources>

@@ -695,6 +695,28 @@ class WiiFtpManager(
         }
     }
 
+    /**
+     * Streams a remote FTP file into `cacheDir/wmm_cloud_tmp/` using a 64 KiB buffer
+     * for direct handoff to the existing Wii/GC/Retro converter pipeline.
+     */
+    suspend fun downloadFileToTemp(
+        context: Context,
+        entry: FtpRemoteEntry
+    ): Result<java.io.File> = withContext(Dispatchers.IO) {
+        if (entry.isDirectory || !isValidRemoteName(entry.name)) {
+            return@withContext Result.failure(IOException("Invalid remote file"))
+        }
+        val tempFile = com.example.cloud.CloudNasClient.createSafeTempFile(context, entry.name)
+        val res = downloadFile(context, entry, Uri.fromFile(tempFile))
+        res.fold(
+            onSuccess = { Result.success(tempFile) },
+            onFailure = { err ->
+                com.example.cloud.CloudNasClient.deleteTempFileQuietly(tempFile)
+                Result.failure(err)
+            }
+        )
+    }
+
     private fun readDirectoryEntries(
         client: FTPClient,
         currentDir: String,

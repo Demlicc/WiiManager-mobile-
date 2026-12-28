@@ -601,6 +601,111 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertFalse(scrubbed.contains("secret-password"))
         assertTrue(scrubbed.contains("***"))
     }
+
+    @Test
+    fun `cloud and nas client validates HTTPS WebDAV, parses PROPFIND XML, checks cache space, and cleans up temp files`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(
+            com.example.cloud.CloudNasPreferences.PREFS_NAME,
+            Context.MODE_PRIVATE
+        ).edit().clear().commit()
+
+        // 1. Preferences persistence for NAS servers & SAF folders
+        val prefs = com.example.cloud.CloudNasPreferences(context)
+        val webdavServer = com.example.cloud.SavedCloudServer(
+            id = "srv_webdav",
+            name = "Home Nextcloud",
+            protocol = com.example.cloud.CloudServerProtocol.WEBDAV_HTTPS,
+            hostOrUrl = "https://nas.local/remote.php/dav/files/alex/",
+            port = 443,
+            username = "alex",
+            password = "top-secret-password",
+            startPath = "/WiiGames"
+        )
+        prefs.upsertServer(webdavServer)
+        prefs.upsertSafFolder(
+            com.example.cloud.LinkedCloudSafFolder(
+                id = "saf_1",
+                displayName = "Google Drive / Wii",
+                treeUriString = "content://com.google.android.apps.docs.storage/tree/test"
+            )
+        )
+        val reloaded = com.example.cloud.CloudNasPreferences(context)
+        assertEquals(1, reloaded.serversFlow.value.size)
+        assertEquals("Home Nextcloud", reloaded.serversFlow.value.first().name)
+        assertEquals("/WiiGames", reloaded.serversFlow.value.first().startPath)
+        assertEquals(1, reloaded.safFoldersFlow.value.size)
+
+        // 2. WebDAV strictly requires HTTPS (rejects plaintext HTTP)
+        org.junit.Assert.assertNotNull(
+            com.example.cloud.CloudNasClient.validateServerConfig(
+                webdavServer.copy(hostOrUrl = "http://nas.local/webdav")
+            )
+        )
+        org.junit.Assert.assertNull(
+            com.example.cloud.CloudNasClient.validateServerConfig(webdavServer)
+        )
+
+        // 3. Supported file extensions check
+        listOf("game.rvz", "game.wia", "game.iso", "game.wbfs", "game.wbf1", "gc.gcz", "gc.gcm", "pack.zip", "pack.7z", "mario.n64", "zelda.z64", "metroid.sfc").forEach {
+            assertTrue("Expected $it to be supported", com.example.cloud.CloudSupportedExtensions.isSupported(it))
+        }
+        org.junit.Assert.assertFalse(com.example.cloud.CloudSupportedExtensions.isSupported("notes.txt"))
+
+        // 4. WebDAV PROPFIND XML parsing skips self directory & unsupported files
+        val propfindXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response>
+                <d:href>/dav/WiiGames/</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/WiiGames/GameCube/</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/WiiGames/Mario%20Galaxy.rvz</d:href>
+                <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1450000000</d:getcontentlength></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/WiiGames/readme.txt</d:href>
+                <d:propstat><d:prop><d:resourcetype/><d:getcontentlength>128</d:getcontentlength></d:prop></d:propstat>
+              </d:response>
+            </d:multistatus>
+        """.trimIndent()
+        val entries = com.example.cloud.CloudNasClient.parseWebDavPropfindXml(
+            xmlText = propfindXml,
+            requestDirUrl = "https://nas.local/dav/WiiGames/"
+        )
+        assertEquals(2, entries.size)
+        assertTrue(entries[0].isDirectory)
+        assertEquals("GameCube", entries[0].name)
+        org.junit.Assert.assertFalse(entries[1].isDirectory)
+        assertEquals("Mario Galaxy.rvz", entries[1].name)
+        assertEquals(1450000000L, entries[1].sizeBytes)
+
+        // 5. StatFs storage evaluation with 32 MiB safety margin
+        val enough = com.example.cloud.CloudNasClient.evaluateStorageSpace(
+            availableBytes = 200L * 1024L * 1024L,
+            expectedFileBytes = 100L * 1024L * 1024L
+        )
+        assertTrue(enough is com.example.cloud.CloudStorageCheckResult.EnoughSpace)
+        val tooSmall = com.example.cloud.CloudNasClient.evaluateStorageSpace(
+            availableBytes = 110L * 1024L * 1024L,
+            expectedFileBytes = 100L * 1024L * 1024L
+        )
+        assertTrue(tooSmall is com.example.cloud.CloudStorageCheckResult.InsufficientSpace)
+
+        // 6. Confined temp file creation & cleanup
+        val tempFile = com.example.cloud.CloudNasClient.createSafeTempFile(context, "../../SuperMario.rvz")
+        tempFile.writeBytes(ByteArray(16))
+        assertTrue(tempFile.exists())
+        assertTrue(tempFile.name.endsWith(".rvz"))
+        assertTrue(tempFile.canonicalPath.startsWith(com.example.cloud.CloudNasClient.tempCacheDir(context).canonicalPath))
+        com.example.cloud.CloudNasClient.deleteTempFileQuietly(tempFile)
+        org.junit.Assert.assertFalse(tempFile.exists())
+    }
 }
 
 

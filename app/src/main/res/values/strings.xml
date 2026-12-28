@@ -714,4 +714,35 @@
     <string name="ftp_download_success">Saved: %1$s (%2$s)</string>
     <string name="ftp_transfer_cancelled">Transfer cancelled.</string>
     <string name="ftp_transfer_failed">Transfer failed: %1$s</string>
+
+    <!-- Homebrew Quick Chips & Cloud / NAS Integration -->
+    <string name="homebrew_chip_ftp">FTP</string>
+    <string name="homebrew_chip_cloud_nas">Cloud / NAS</string>
+    <string name="tools_row_cloud_nas_title">Cloud &amp; NAS</string>
+    <string name="tools_row_cloud_nas_subtitle">Link Drive/OneDrive/Nextcloud folders (SAF), WebDAV (HTTPS) &amp; NAS FTP — download &amp; convert directly to USB/SD</string>
+    <string name="cloud_nas_sheet_title">Cloud &amp; NAS</string>
+    <string name="cloud_nas_sheet_subtitle">Browse Cloud folders (SAF), WebDAV (HTTPS) &amp; NAS FTP and convert directly to USB/SD</string>
+    <string name="cloud_target_usb_label">USB / SD Target: %1$s</string>
+    <string name="cloud_target_usb_missing">No USB / SD target selected yet</string>
+    <string name="cloud_section_saf_title">Cloud Folders (Android SAF)</string>
+    <string name="cloud_section_saf_desc">Link a folder from Google Drive, OneDrive, Dropbox or Nextcloud via the Android system picker — no login credentials needed.</string>
+    <string name="cloud_btn_link_saf_folder">Link Cloud Folder</string>
+    <string name="cloud_saf_linked_success">Cloud folder linked: %1$s</string>
+    <string name="cloud_badge_saf_tap_to_browse">Tap to browse folder</string>
+    <string name="cloud_section_nas_title">Home NAS &amp; Direct Servers</string>
+    <string name="cloud_section_nas_desc">Connect directly to your NAS, Fritz!Box or home server using WebDAV (HTTPS) or FTP.</string>
+    <string name="cloud_btn_add_server">Add Server</string>
+    <string name="cloud_browser_empty">No supported folders or game/ROM files found here.</string>
+    <string name="cloud_btn_convert_short">Convert</string>
+    <string name="cloud_btn_download_and_convert">Download &amp; Convert to USB/SD</string>
+    <string name="cloud_btn_all_sources">All Sources</string>
+    <string name="cloud_add_server_title">Add NAS / Server</string>
+    <string name="cloud_field_server_name">Server Name (e.g. Home NAS)</string>
+    <string name="cloud_field_webdav_url">WebDAV URL (https://…)</string>
+    <string name="cloud_field_start_folder">Start Folder (e.g. /WiiGames/)</string>
+    <string name="cloud_smb_hint">Windows Share (SMB): Enable WebDAV (HTTPS) or FTP on your NAS/router, or mount it via an Android SAF provider.</string>
+    <string name="cloud_error_no_target_drive">Please select a USB or SD target drive first before converting.</string>
+    <string name="cloud_error_insufficient_space">Not enough free cache space: need %1$s, only %2$s free.</string>
+    <string name="cloud_error_unsupported_file">Unsupported file format for direct conversion: %1$s</string>
+    <string name="cloud_convert_queued">Queued for conversion to %2$s: %1$s</string>
 </resources>

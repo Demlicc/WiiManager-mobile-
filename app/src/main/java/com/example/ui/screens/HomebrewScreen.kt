@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -99,12 +101,15 @@ import com.example.model.HomebrewPresetId
 import com.example.model.HomebrewSource
 import com.example.model.HomebrewSourceFilter
 import com.example.model.JobStatus
+import com.example.model.LogSeverity
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.WiiChannelButton
 import com.example.ui.components.WiiChannelChip
 import com.example.ui.components.WiiChannelOutlinedButton
 import com.example.ui.components.WiiSearchField
 import com.example.ui.components.homebrewBadgeColors
+import com.example.ui.dialogs.CloudNasManagerSheet
+import com.example.ui.dialogs.FtpTransferSheet
 import com.example.ui.dialogs.HomebrewAppInfoSheet
 import com.example.ui.dialogs.ManageCustomReposDialog
 import com.example.ui.theme.MonoFontFamily
@@ -138,6 +143,9 @@ fun HomebrewScreen(
     onInstallCustomZip: (String, String, Uri, String) -> Unit,
     onPickCustomDestAndInstall: ((Uri, String) -> Unit) -> Unit,
     onCancelJob: (String) -> Unit = {},
+    onHandoffCloudFile: (java.io.File, String, String) -> Unit = { _, _, _ -> },
+    onLogFtpEvent: (LogSeverity, String) -> Unit = { _, _ -> },
+    onLogCloudEvent: (LogSeverity, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(Unit) {
@@ -148,6 +156,8 @@ fun HomebrewScreen(
     var prefillZipUrl by remember { mutableStateOf("") }
     var prefillZipSlug by remember { mutableStateOf("") }
     var showManageReposDialog by remember { mutableStateOf(false) }
+    var showFtpSheet by remember { mutableStateOf(false) }
+    var showCloudNasSheet by remember { mutableStateOf(false) }
     var inspectedApp by remember { mutableStateOf<HomebrewApp?>(null) }
 
     val activeOrFailedJobs = remember(uiState.homebrewJobsBySlug) {
@@ -297,6 +307,26 @@ fun HomebrewScreen(
                         onClick = { onSourceFilterChange(filter) },
                         accentColor = chipAccent,
                         modifier = Modifier.testTag("homebrew_source_${filter.name.lowercase()}")
+                    )
+                }
+                item(key = "homebrew_ftp_chip") {
+                    WiiChannelChip(
+                        label = stringResource(R.string.homebrew_chip_ftp),
+                        selected = showFtpSheet,
+                        onClick = { showFtpSheet = true },
+                        accentColor = wii.accentCyan,
+                        leadingIcon = Icons.Filled.Wifi,
+                        modifier = Modifier.testTag("homebrew_open_ftp_chip")
+                    )
+                }
+                item(key = "homebrew_cloud_nas_chip") {
+                    WiiChannelChip(
+                        label = stringResource(R.string.homebrew_chip_cloud_nas),
+                        selected = showCloudNasSheet,
+                        onClick = { showCloudNasSheet = true },
+                        accentColor = wii.accentCyan,
+                        leadingIcon = Icons.Filled.Cloud,
+                        modifier = Modifier.testTag("homebrew_open_cloud_nas_chip")
                     )
                 }
                 item(key = "manage_custom_repos") {
@@ -648,6 +678,26 @@ fun HomebrewScreen(
                 prefillZipSlug = ""
                 showCustomZipDialog = false
             }
+        )
+    }
+
+    if (showFtpSheet) {
+        FtpTransferSheet(
+            fallbackWiiIp = wiiIpAddress,
+            targetDriveName = targetDriveName,
+            onDownloadAndConvert = onHandoffCloudFile,
+            onLogFtpEvent = onLogFtpEvent,
+            onDismiss = { showFtpSheet = false }
+        )
+    }
+
+    if (showCloudNasSheet) {
+        CloudNasManagerSheet(
+            targetDriveName = targetDriveName,
+            onPickTargetDrive = onPickTargetDrive,
+            onHandoffDownloadedFile = onHandoffCloudFile,
+            onLogCloudEvent = onLogCloudEvent,
+            onDismiss = { showCloudNasSheet = false }
         )
     }
 }

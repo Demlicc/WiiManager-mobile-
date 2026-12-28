@@ -249,6 +249,7 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val updateCleanup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.example.tools.EmulatorRomSupport.cleanupStreamTempDir(context)
+                com.example.cloud.CloudNasClient.cleanupStaleTempFiles(context)
                 com.example.io.AppUpdateInstaller.cleanupCachedUpdateApks(context)
             }
             if (updateCleanup.deletedFiles > 0) {
@@ -2220,6 +2221,79 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
 
     fun logFtpEvent(severity: LogSeverity, message: String) {
         jobQueueManager.log(severity, "FTP", message)
+    }
+
+    fun logCloudNasEvent(severity: LogSeverity, message: String) {
+        jobQueueManager.log(severity, "CLOUD_NAS", message)
+    }
+
+    /**
+     * Hands a file downloaded into `cacheDir/wmm_cloud_tmp/` off to the existing
+     * conversion & USB/SD transfer pipeline, awaits job completion/cancellation,
+     * and guarantees temporary file deletion in `finally`.
+     */
+    fun handoffCloudTempFileToConverter(
+        tempFile: java.io.File,
+        originalName: String,
+        sourceLabel: String
+    ) {
+        viewModelScope.launch {
+            try {
+                val target = resolveValidDefaultTarget()
+                if (target == null) {
+                    val msg = context.getString(com.example.R.string.cloud_error_no_target_drive)
+                    jobQueueManager.log(LogSeverity.WARNING, "CLOUD_NAS", "$sourceLabel -> $originalName: $msg")
+                    _snackbarMessage.value = msg
+                    return@launch
+                }
+                val (destRootUri, destRootName) = target
+                val settings = settingsRepo.settingsFlow.first()
+                val parsedBackups = libraryRepo.parsePickedDocumentsForImport(
+                    uris = listOf(Uri.fromFile(tempFile)),
+                    settings = settings
+                )
+                if (parsedBackups.isEmpty()) {
+                    val msg = context.getString(com.example.R.string.cloud_error_unsupported_file, originalName)
+                    jobQueueManager.log(LogSeverity.WARNING, "CLOUD_NAS", "$sourceLabel -> $msg")
+                    _snackbarMessage.value = msg
+                    return@launch
+                }
+
+                val existingJobIds = jobQueueManager.jobs.value.map { it.id }.toSet()
+                jobQueueManager.log(
+                    LogSeverity.INFO,
+                    "CLOUD_NAS",
+                    "Converter handoff ($sourceLabel): '$originalName' -> $destRootName"
+                )
+                enqueueGamesWithDefaultSettings(
+                    backups = parsedBackups,
+                    destRootUri = destRootUri,
+                    destRootName = destRootName,
+                    isImport = true
+                )
+                val newJobIds = jobQueueManager.jobs.value.map { it.id }.toSet() - existingJobIds
+                if (newJobIds.isNotEmpty()) {
+                    // Wait until all enqueued conversion/transfer job(s) finish, fail, or are cancelled
+                    jobQueueManager.jobs.first { currentList ->
+                        newJobIds.all { id ->
+                            val job = currentList.firstOrNull { it.id == id }
+                            job == null || job.status.isTerminal
+                        }
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = e.message ?: "Conversion handoff failed"
+                jobQueueManager.log(LogSeverity.ERROR, "CLOUD_NAS", "Handoff failed ($originalName): $msg")
+                _snackbarMessage.value = msg
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.cloud.CloudNasClient.deleteTempFileQuietly(tempFile)
+                }
+                jobQueueManager.log(LogSeverity.INFO, "CLOUD_NAS", "Cleaned up temporary cache file: $originalName")
+            }
+        }
     }
 
     fun updateSplitPreset(preset: SplitPreset, customMb: Int? = null) {

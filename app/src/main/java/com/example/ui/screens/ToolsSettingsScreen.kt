@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderZip
@@ -79,6 +80,7 @@ import com.example.model.SplitPreset
 import com.example.model.StorageSpaceInfo
 import com.example.model.WadFileInfo
 import com.example.ui.components.MonoTagChip
+import com.example.ui.dialogs.CloudNasManagerSheet
 import com.example.ui.dialogs.DeveloperSelfTestDialog
 import com.example.ui.dialogs.FtpTransferSheet
 import com.example.ui.dialogs.HomebrewSourcesSettingsSheet
@@ -175,12 +177,15 @@ fun ToolsSettingsScreen(
     onLogSelfTestSummary: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
     onLogAppSelfTestReport: (com.example.tools.AppSelfTestReport) -> Unit = {},
     onLogFtpEvent: (LogSeverity, String) -> Unit = { _, _ -> },
+    onLogCloudEvent: (LogSeverity, String) -> Unit = { _, _ -> },
+    onHandoffCloudFile: (java.io.File, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val wii = WiiTheme.colors
 
     var showWiiloadDialog by remember { mutableStateOf(false) }
     var showFtpTransferSheet by remember { mutableStateOf(false) }
+    var showCloudNasSheet by remember { mutableStateOf(false) }
     var showManageCustomReposDialog by remember { mutableStateOf(false) }
     var showHomebrewSourcesSheet by remember { mutableStateOf(false) }
     var showStorageDialog by remember { mutableStateOf(false) }
@@ -381,6 +386,19 @@ fun ToolsSettingsScreen(
                     onClick = { showFtpTransferSheet = true },
                     showChevron = true,
                     modifier = Modifier.testTag("tools_row_ftp_transfer")
+                )
+
+                SettingsRowDivider()
+
+                SettingsRow(
+                    icon = Icons.Filled.Cloud,
+                    title = stringResource(R.string.tools_row_cloud_nas_title),
+                    subtitle = stringResource(R.string.tools_row_cloud_nas_subtitle),
+                    iconTint = wii.accentCyan,
+                    iconContainerColor = wii.cyanGlowSubtle,
+                    onClick = { showCloudNasSheet = true },
+                    showChevron = true,
+                    modifier = Modifier.testTag("tools_row_cloud_nas")
                 )
 
                 SettingsRowDivider()
@@ -839,8 +857,20 @@ fun ToolsSettingsScreen(
     if (showFtpTransferSheet) {
         FtpTransferSheet(
             fallbackWiiIp = settings.wiiIpAddress,
+            targetDriveName = settings.targetDriveName,
+            onDownloadAndConvert = onHandoffCloudFile,
             onLogFtpEvent = onLogFtpEvent,
             onDismiss = { showFtpTransferSheet = false }
+        )
+    }
+
+    if (showCloudNasSheet) {
+        CloudNasManagerSheet(
+            targetDriveName = settings.targetDriveName,
+            onPickTargetDrive = onPickTargetDrive,
+            onHandoffDownloadedFile = onHandoffCloudFile,
+            onLogCloudEvent = onLogCloudEvent,
+            onDismiss = { showCloudNasSheet = false }
         )
     }
 
