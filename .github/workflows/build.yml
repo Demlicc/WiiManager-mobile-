@@ -240,10 +240,17 @@ jobs:
           name: Wii Manager Mobile v1.0.${{ github.run_number }}
           body: |
             Automatischer Build aus `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
-            - Version: `v1.0.${{ github.run_number }}`
-            - ${{ steps.signing.outputs.signature_status }}
-            - SHA-256-Fingerprint: `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-            - Datei: `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
+
+            - **Version:** `v1.0.${{ github.run_number }}`
+            - **Datei:** `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
+            - **${{ steps.signing.outputs.signature_status }}**
+            - **SHA-256-Fingerprint:** `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
+
+            ### Highlights & Änderungen
+            Vollständige Übersicht aller Funktionen (RVZ/WIA/ISO → WBFS, Homebrew App-Info & Smart-Quellen, WLAN-FTP, Cloud & NAS inkl. Direkt-Konvertierung & Save-/Spiele-Upload, 7-Modul-Selbsttest, dynamischer In-App-Updater mit APK-Bereinigung) siehe [`CHANGELOG.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/CHANGELOG.md) und [`README.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/README.md).
+
+            ### Installationshinweis
+            APK herunterladen und auf Android (7.0+ / API 24+) installieren. Bei der ersten Installation außerhalb des Play Stores zeigt Android ggf. kurz den **Google Play Protect Scan** („Wird gescannt…“) an – kurz warten, bis die Prüfung abgeschlossen ist, und danach installieren.
           files: dist/WiiManagerMobile-v1.0.${{ github.run_number }}.apk
           draft: false
           prerelease: false
@@ -259,9 +266,12 @@ jobs:
           name: Wii Manager Mobile ${{ github.ref_name }}
           body: |
             Release `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
-            - ${{ steps.signing.outputs.signature_status }}
-            - SHA-256-Fingerprint: `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-            - Datei: `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
+
+            - **Datei:** `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
+            - **${{ steps.signing.outputs.signature_status }}**
+            - **SHA-256-Fingerprint:** `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
+
+            Alle Neuerungen stehen in [`CHANGELOG.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/CHANGELOG.md). Beim ersten Sideloading-Install zeigt Android ggf. kurz den **Google Play Protect Scan** – einfach kurz abwarten und anschließend installieren.
           draft: false
           prerelease: false
           make_latest: true
