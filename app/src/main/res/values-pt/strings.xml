@@ -745,4 +745,26 @@
     <string name="cloud_error_insufficient_space">Espaço temporário insuficiente: necessários %1$s, apenas %2$s livres.</string>
     <string name="cloud_error_unsupported_file">Formato de arquivo não suportado para conversão direta: %1$s</string>
     <string name="cloud_convert_queued">Na fila para conversão em %2$s: %1$s</string>
+
+    <!-- Cloud / NAS / FTP Upload (Game Saves & Games) -->
+    <string name="cloud_btn_upload_save_or_game">Enviar (Save / Jogo)</string>
+    <string name="cloud_upload_chooser_title">Enviar (Save / Jogo)</string>
+    <string name="cloud_upload_target_summary">Destino: %1$s</string>
+    <string name="cloud_upload_opt_save_file_title">Enviar Save de jogo (Arquivo)</string>
+    <string name="cloud_upload_opt_save_file_desc">Escolha um arquivo save (data.bin, .gci, .raw, .sav, .zip) — padrão /WiiSaves/</string>
+    <string name="cloud_upload_opt_save_folder_title">Backup de pasta Save (ZIP)</string>
+    <string name="cloud_upload_opt_save_folder_desc">Compacte a pasta de saves em ZIP e envie para /WiiSaves/</string>
+    <string name="cloud_upload_opt_game_title">Enviar jogo (Backup)</string>
+    <string name="cloud_upload_opt_game_desc">Escolha um jogo (.wbfs, .wbf1, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc) — padrão /WiiGames/</string>
+    <string name="cloud_upload_confirm_title">Confirmar envio</string>
+    <string name="cloud_upload_large_title">Arquivo grande</string>
+    <string name="cloud_upload_large_warning">Arquivo grande (%1$s). O envio pode demorar bastante dependendo da velocidade do Wi-Fi ou da internet. Enviar mesmo assim?</string>
+    <string name="cloud_upload_folder_label">Pasta de destino</string>
+    <string name="cloud_upload_folder_hint">Criada automaticamente se o servidor ou provedor Cloud permitir</string>
+    <string name="cloud_upload_btn_start">Enviar</string>
+    <string name="cloud_upload_btn_anyway">Enviar mesmo assim</string>
+    <string name="cloud_upload_zip_files_count">%1$d arquivos</string>
+    <string name="cloud_upload_packaging_save_folder">Compactando pasta de saves em ZIP…</string>
+    <string name="cloud_upload_unsupported_game">Formato de jogo não suportado: %1$s</string>
+    <string name="cloud_upload_success">Enviado: %1$s (%2$s) → %3$s</string>
 </resources>

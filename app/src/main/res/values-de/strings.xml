@@ -745,4 +745,26 @@
     <string name="cloud_error_insufficient_space">Nicht genug freier Zwischenspeicher: benötigt %1$s, nur %2$s frei.</string>
     <string name="cloud_error_unsupported_file">Nicht unterstütztes Dateiformat für direkte Konvertierung: %1$s</string>
     <string name="cloud_convert_queued">Zur Konvertierung auf %2$s eingereiht: %1$s</string>
+
+    <!-- Cloud / NAS / FTP Upload (Game Saves & Games) -->
+    <string name="cloud_btn_upload_save_or_game">Hochladen (Save / Spiel)</string>
+    <string name="cloud_upload_chooser_title">Hochladen (Save / Spiel)</string>
+    <string name="cloud_upload_target_summary">Ziel: %1$s</string>
+    <string name="cloud_upload_opt_save_file_title">Game Save sichern (Datei)</string>
+    <string name="cloud_upload_opt_save_file_desc">Einzelne Save-Datei wählen (data.bin, .gci, .raw, .sav, .zip) — Standard /WiiSaves/</string>
+    <string name="cloud_upload_opt_save_folder_title">Save-Ordner sichern (als ZIP)</string>
+    <string name="cloud_upload_opt_save_folder_desc">Save-Ordner wählen, automatisch als ZIP packen &amp; nach /WiiSaves/ hochladen</string>
+    <string name="cloud_upload_opt_game_title">Spiel hochladen (Backup)</string>
+    <string name="cloud_upload_opt_game_desc">Spieldatei wählen (.wbfs, .wbf1, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc) — Standard /WiiGames/</string>
+    <string name="cloud_upload_confirm_title">Upload bestätigen</string>
+    <string name="cloud_upload_large_title">Große Datei hochladen</string>
+    <string name="cloud_upload_large_warning">Große Datei (%1$s). Der Upload kann je nach WLAN-/Internet-Upload-Geschwindigkeit längere Zeit dauern. Trotzdem hochladen?</string>
+    <string name="cloud_upload_folder_label">Zielordner</string>
+    <string name="cloud_upload_folder_hint">Wird automatisch angelegt, sofern der Server oder Cloud-Anbieter es erlaubt</string>
+    <string name="cloud_upload_btn_start">Hochladen</string>
+    <string name="cloud_upload_btn_anyway">Trotzdem hochladen</string>
+    <string name="cloud_upload_zip_files_count">%1$d Dateien</string>
+    <string name="cloud_upload_packaging_save_folder">Save-Ordner wird als ZIP gepackt…</string>
+    <string name="cloud_upload_unsupported_game">Nicht unterstütztes Spielformat: %1$s (.wbfs, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc)</string>
+    <string name="cloud_upload_success">Hochgeladen: %1$s (%2$s) → %3$s</string>
 </resources>

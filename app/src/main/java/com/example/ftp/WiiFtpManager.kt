@@ -382,7 +382,34 @@ class WiiFtpManager(
         context: Context,
         sourceUri: Uri,
         fileName: String,
-        totalBytes: Long
+        totalBytes: Long,
+        targetRemoteDir: String? = null
+    ): Result<Long> = uploadStreamInternal(
+        openInput = {
+            context.contentResolver.openInputStream(sourceUri)
+                ?: throw IOException("Could not open selected file")
+        },
+        fileName = fileName,
+        totalBytes = totalBytes,
+        targetRemoteDir = targetRemoteDir
+    )
+
+    suspend fun uploadLocalFile(
+        localFile: java.io.File,
+        fileName: String,
+        targetRemoteDir: String? = null
+    ): Result<Long> = uploadStreamInternal(
+        openInput = { java.io.FileInputStream(localFile) },
+        fileName = fileName,
+        totalBytes = localFile.length().coerceAtLeast(0L),
+        targetRemoteDir = targetRemoteDir
+    )
+
+    private suspend fun uploadStreamInternal(
+        openInput: () -> java.io.InputStream,
+        fileName: String,
+        totalBytes: Long,
+        targetRemoteDir: String?
     ): Result<Long> = withContext(Dispatchers.IO) {
         val safeName = sanitizeRemoteFileName(fileName)
         sessionMutex.withLock {
@@ -394,8 +421,11 @@ class WiiFtpManager(
 
             cancelRequested.set(false)
             val passive = _state.value.config.passiveMode
-            val currentPath = _state.value.currentPath
-            val remoteFullPath = joinRemotePath(currentPath, safeName)
+            val originalPath = _state.value.currentPath
+            val desiredDir = targetRemoteDir?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { normalizeDirPath(it) }
+                ?: originalPath
+            val remoteFullPath = joinRemotePath(desiredDir, safeName)
             val startMs = System.currentTimeMillis()
             var transferred = 0L
 
@@ -421,11 +451,13 @@ class WiiFtpManager(
             var remoteOut: java.io.OutputStream? = null
             var connectionBroken = false
             try {
+                if (desiredDir != originalPath) {
+                    ensureDirectoryOnClient(client, desiredDir)
+                }
                 client.setFileType(FTP.BINARY_FILE_TYPE)
                 applyTransferMode(client, passive)
 
-                inputStream = context.contentResolver.openInputStream(sourceUri)
-                    ?: throw IOException("Could not open selected file")
+                inputStream = openInput()
 
                 remoteOut = client.storeFileStream(safeName)
                     ?: throw IOException("Server refused upload (FTP ${client.replyCode})")
@@ -480,10 +512,11 @@ class WiiFtpManager(
                     LogSeverity.SUCCESS,
                     "FTP upload finished: $remoteFullPath (${BinaryUtils.formatByteSize(transferred)}, ${formatSpeed(avgBps)})"
                 )
-                val updatedEntries = runCatching { readDirectoryEntries(client, currentPath, passive) }
+                val updatedEntries = runCatching { readDirectoryEntries(client, desiredDir, passive) }
                     .getOrElse { _state.value.entries }
                 _state.update {
                     it.copy(
+                        currentPath = desiredDir,
                         entries = updatedEntries,
                         transfer = null
                     )
@@ -506,8 +539,12 @@ class WiiFtpManager(
                 }
                 _state.update { it.copy(transfer = null) }
                 if (!connectionBroken) {
-                    runCatching { readDirectoryEntries(client, currentPath, passive) }
-                        .onSuccess { list -> _state.update { it.copy(entries = list) } }
+                    runCatching {
+                        client.changeWorkingDirectory(originalPath)
+                        readDirectoryEntries(client, originalPath, passive)
+                    }.onSuccess { list ->
+                        _state.update { it.copy(currentPath = originalPath, entries = list) }
+                    }
                 }
                 Result.failure(cancelled)
             } catch (ce: CancellationException) {
@@ -536,6 +573,26 @@ class WiiFtpManager(
                 runCatching { remoteOut?.close() }
                 if (connectionBroken) {
                     handleConnectionLost("Transfer interrupted")
+                }
+            }
+        }
+    }
+
+    private fun ensureDirectoryOnClient(client: FTPClient, targetDir: String) {
+        val normalized = normalizeDirPath(targetDir)
+        if (client.changeWorkingDirectory(normalized)) return
+        if (!client.changeWorkingDirectory("/")) {
+            throw IOException("Cannot access FTP root (FTP ${client.replyCode})")
+        }
+        val segments = normalized.split('/').filter { it.isNotEmpty() }
+        for (segment in segments) {
+            if (!isValidRemoteName(segment)) {
+                throw IOException("Invalid folder name: $segment")
+            }
+            if (!client.changeWorkingDirectory(segment)) {
+                client.makeDirectory(segment)
+                if (!client.changeWorkingDirectory(segment)) {
+                    throw IOException("Could not create or open folder '$segment' (FTP ${client.replyCode})")
                 }
             }
         }

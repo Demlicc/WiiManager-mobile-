@@ -84,8 +84,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.cloud.CloudNasClient
+import com.example.cloud.CloudNasUploadClient
 import com.example.cloud.CloudStorageCheckResult
 import com.example.cloud.CloudSupportedExtensions
+import com.example.cloud.CloudUploadKind
+import com.example.cloud.CloudUploadSource
 import com.example.ftp.FtpConnectionStatus
 import com.example.ftp.FtpErrorKind
 import com.example.ftp.FtpPreferences
@@ -153,6 +156,20 @@ fun FtpTransferSheet(
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var localFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showUploadChooser by remember { mutableStateOf(false) }
+    var pendingStructuredUpload by remember { mutableStateOf<PendingCloudUploadRequest?>(null) }
+    var isPackagingSaveFolder by remember { mutableStateOf(false) }
+
+    fun cleanupStructuredTemp(req: PendingCloudUploadRequest?) {
+        val local = req?.source as? CloudUploadSource.LocalTempFile ?: return
+        CloudNasClient.deleteTempFileQuietly(local.file)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cleanupStructuredTemp(pendingStructuredUpload)
+        }
+    }
 
     // Automatically collapse connection inputs when connected so the remote browser has space
     LaunchedEffect(state.isConnected) {
@@ -188,16 +205,116 @@ fun FtpTransferSheet(
         }
     }
 
-    val uploadPickerLauncher = rememberLauncherForActivityResult(
+    fun startStructuredUpload(request: PendingCloudUploadRequest, targetFolder: String) {
+        scope.launch {
+            localFeedback = null
+            try {
+                val res = when (val src = request.source) {
+                    is CloudUploadSource.SafDocument -> {
+                        ftpManager.uploadFile(
+                            context = context,
+                            sourceUri = Uri.parse(src.uriString),
+                            fileName = src.fileName,
+                            totalBytes = src.sizeBytes,
+                            targetRemoteDir = targetFolder
+                        )
+                    }
+                    is CloudUploadSource.LocalTempFile -> {
+                        ftpManager.uploadLocalFile(
+                            localFile = src.file,
+                            fileName = src.fileName,
+                            targetRemoteDir = targetFolder
+                        )
+                    }
+                }
+                res.onSuccess { bytes ->
+                    localFeedback = context.getString(
+                        R.string.cloud_upload_success,
+                        request.source.fileName,
+                        BinaryUtils.formatByteSize(bytes),
+                        targetFolder
+                    ) to false
+                }.onFailure { err ->
+                    localFeedback = if (err is WiiFtpManager.TransferCancelledException) {
+                        context.getString(R.string.ftp_transfer_cancelled) to false
+                    } else {
+                        context.getString(R.string.ftp_transfer_failed, err.message ?: "I/O") to true
+                    }
+                }
+            } finally {
+                cleanupStructuredTemp(request)
+            }
+        }
+    }
+
+    val ftpSaveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         val meta = WiiFtpManager.querySafFileMeta(context, uri)
-        if (WiiFtpManager.isLargeFileWarningRequired(meta.sizeBytes)) {
-            pendingLargeUpload = meta
-        } else {
-            startUpload(meta)
+        pendingStructuredUpload = PendingCloudUploadRequest(
+            source = CloudUploadSource.SafDocument(
+                uriString = uri.toString(),
+                fileName = meta.fileName,
+                sizeBytes = meta.sizeBytes
+            ),
+            kind = CloudUploadKind.GAME_SAVE,
+            suggestedTargetFolder = CloudUploadKind.GAME_SAVE.defaultFolderPath
+        )
+    }
+
+    val ftpSaveFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        isPackagingSaveFolder = true
+        localFeedback = null
+        scope.launch {
+            val handle = CloudNasClient.DownloadHandle()
+            val packaged = CloudNasUploadClient.packageSafFolderToTempZip(
+                context = context,
+                folderTreeUri = treeUri,
+                handle = handle,
+                onLog = onLogFtpEvent
+            )
+            isPackagingSaveFolder = false
+            packaged.onSuccess { tempZip ->
+                pendingStructuredUpload = PendingCloudUploadRequest(
+                    source = tempZip,
+                    kind = CloudUploadKind.GAME_SAVE,
+                    suggestedTargetFolder = CloudUploadKind.GAME_SAVE.defaultFolderPath
+                )
+            }.onFailure { err ->
+                localFeedback = context.getString(R.string.ftp_transfer_failed, err.message ?: "I/O") to true
+            }
         }
+    }
+
+    val ftpGameFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val meta = WiiFtpManager.querySafFileMeta(context, uri)
+        if (!CloudSupportedExtensions.isSupported(meta.fileName)) {
+            val msg = context.getString(R.string.cloud_upload_unsupported_game, meta.fileName)
+            localFeedback = msg to true
+            onLogFtpEvent(LogSeverity.WARNING, msg)
+            return@rememberLauncherForActivityResult
+        }
+        val suggestedDir = if (state.currentPath != "/") {
+            state.currentPath
+        } else {
+            CloudUploadKind.GAME_BACKUP.defaultFolderPath
+        }
+        pendingStructuredUpload = PendingCloudUploadRequest(
+            source = CloudUploadSource.SafDocument(
+                uriString = uri.toString(),
+                fileName = meta.fileName,
+                sizeBytes = meta.sizeBytes
+            ),
+            kind = CloudUploadKind.GAME_BACKUP,
+            suggestedTargetFolder = suggestedDir
+        )
     }
 
     val downloadSaverLauncher = rememberLauncherForActivityResult(
@@ -808,12 +925,12 @@ fun FtpTransferSheet(
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     WiiChannelButton(
-                        onClick = { uploadPickerLauncher.launch(arrayOf("*/*")) },
+                        onClick = { showUploadChooser = true },
                         accented = true,
-                        enabled = !state.isBusy,
+                        enabled = !state.isBusy && !isPackagingSaveFolder,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.15f)
                             .testTag("ftp_upload_file_button")
                     ) {
                         Icon(
@@ -823,18 +940,18 @@ fun FtpTransferSheet(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.ftp_btn_send_file),
+                            text = stringResource(R.string.cloud_btn_upload_save_or_game),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     WiiChannelOutlinedButton(
-                        onClick = { uploadPickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = !state.isBusy,
+                        onClick = { ftpGameFileLauncher.launch(arrayOf("*/*")) },
+                        enabled = !state.isBusy && !isPackagingSaveFolder,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.85f)
                             .testTag("ftp_upload_game_button")
                     ) {
                         Icon(
@@ -922,6 +1039,41 @@ fun FtpTransferSheet(
                 ) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            }
+        )
+    }
+
+    if (showUploadChooser) {
+        val conn = state.status as? FtpConnectionStatus.Connected
+        val targetLabel = if (conn != null) "FTP (${conn.host}:${conn.port})" else "FTP"
+        UploadKindChooserDialog(
+            targetLabel = targetLabel,
+            onPickSaveFile = {
+                showUploadChooser = false
+                ftpSaveFileLauncher.launch(arrayOf("*/*"))
+            },
+            onPickSaveFolder = {
+                showUploadChooser = false
+                ftpSaveFolderLauncher.launch(null)
+            },
+            onPickGameFile = {
+                showUploadChooser = false
+                ftpGameFileLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showUploadChooser = false }
+        )
+    }
+
+    pendingStructuredUpload?.let { req ->
+        ConfirmCloudUploadDialog(
+            request = req,
+            onConfirm = { targetFolder ->
+                pendingStructuredUpload = null
+                startStructuredUpload(req, targetFolder)
+            },
+            onDismiss = {
+                cleanupStructuredTemp(req)
+                pendingStructuredUpload = null
             }
         )
     }

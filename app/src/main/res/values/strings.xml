@@ -745,4 +745,26 @@
     <string name="cloud_error_insufficient_space">Not enough free cache space: need %1$s, only %2$s free.</string>
     <string name="cloud_error_unsupported_file">Unsupported file format for direct conversion: %1$s</string>
     <string name="cloud_convert_queued">Queued for conversion to %2$s: %1$s</string>
+
+    <!-- Cloud / NAS / FTP Upload (Game Saves & Games) -->
+    <string name="cloud_btn_upload_save_or_game">Upload (Save / Game)</string>
+    <string name="cloud_upload_chooser_title">Upload (Save / Game)</string>
+    <string name="cloud_upload_target_summary">Target: %1$s</string>
+    <string name="cloud_upload_opt_save_file_title">Upload Game Save (File)</string>
+    <string name="cloud_upload_opt_save_file_desc">Pick a save file (data.bin, .gci, .raw, .sav, .zip) — default folder /WiiSaves/</string>
+    <string name="cloud_upload_opt_save_folder_title">Backup Save Folder (as ZIP)</string>
+    <string name="cloud_upload_opt_save_folder_desc">Pick a save folder, zip it automatically &amp; upload to /WiiSaves/</string>
+    <string name="cloud_upload_opt_game_title">Upload Game Backup</string>
+    <string name="cloud_upload_opt_game_desc">Pick a game (.wbfs, .wbf1, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc) — default /WiiGames/</string>
+    <string name="cloud_upload_confirm_title">Confirm Upload</string>
+    <string name="cloud_upload_large_title">Large File Upload</string>
+    <string name="cloud_upload_large_warning">Large file (%1$s). Depending on your Wi-Fi or internet upload speed, this transfer may take a long time. Upload anyway?</string>
+    <string name="cloud_upload_folder_label">Target Folder</string>
+    <string name="cloud_upload_folder_hint">Created automatically if supported by the server or Cloud app</string>
+    <string name="cloud_upload_btn_start">Upload</string>
+    <string name="cloud_upload_btn_anyway">Upload Anyway</string>
+    <string name="cloud_upload_zip_files_count">%1$d files</string>
+    <string name="cloud_upload_packaging_save_folder">Packaging save folder as ZIP…</string>
+    <string name="cloud_upload_unsupported_game">Unsupported game format: %1$s (use .wbfs, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc)</string>
+    <string name="cloud_upload_success">Uploaded: %1$s (%2$s) → %3$s</string>
 </resources>

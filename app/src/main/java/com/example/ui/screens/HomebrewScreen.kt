@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -309,26 +310,6 @@ fun HomebrewScreen(
                         modifier = Modifier.testTag("homebrew_source_${filter.name.lowercase()}")
                     )
                 }
-                item(key = "homebrew_ftp_chip") {
-                    WiiChannelChip(
-                        label = stringResource(R.string.homebrew_chip_ftp),
-                        selected = showFtpSheet,
-                        onClick = { showFtpSheet = true },
-                        accentColor = wii.accentCyan,
-                        leadingIcon = Icons.Filled.Wifi,
-                        modifier = Modifier.testTag("homebrew_open_ftp_chip")
-                    )
-                }
-                item(key = "homebrew_cloud_nas_chip") {
-                    WiiChannelChip(
-                        label = stringResource(R.string.homebrew_chip_cloud_nas),
-                        selected = showCloudNasSheet,
-                        onClick = { showCloudNasSheet = true },
-                        accentColor = wii.accentCyan,
-                        leadingIcon = Icons.Filled.Cloud,
-                        modifier = Modifier.testTag("homebrew_open_cloud_nas_chip")
-                    )
-                }
                 item(key = "manage_custom_repos") {
                     WiiChannelChip(
                         label = stringResource(R.string.homebrew_btn_repo).removePrefix("+ ").trim(),
@@ -339,6 +320,35 @@ fun HomebrewScreen(
                         modifier = Modifier.testTag("homebrew_manage_repos_button")
                     )
                 }
+            }
+
+            // Dedicated symmetric 2-column quick-action row for FTP and Cloud / NAS (above search bar)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 8.dp, bottom = 4.dp)
+            ) {
+                HomebrewRemoteActionCard(
+                    label = stringResource(R.string.homebrew_chip_ftp),
+                    icon = Icons.Filled.Wifi,
+                    selected = showFtpSheet,
+                    onClick = { showFtpSheet = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("homebrew_open_ftp_chip")
+                )
+                HomebrewRemoteActionCard(
+                    label = stringResource(R.string.homebrew_chip_cloud_nas),
+                    icon = Icons.Filled.Cloud,
+                    selected = showCloudNasSheet,
+                    onClick = { showCloudNasSheet = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("homebrew_open_cloud_nas_chip")
+                )
             }
 
             // Row 3: Compact flat console search bar (42.dp height)
@@ -1585,3 +1595,50 @@ internal fun stripSimpleMarkdown(raw: String): String {
         .replace(MULTI_SPACE_REGEX, " ")
         .trim()
 }
+
+@Composable
+private fun HomebrewRemoteActionCard(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val wii = WiiTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) wii.cyanGlowSubtle else wii.tileSurfaceElevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) wii.accentCyan.copy(alpha = 0.8f) else wii.tileBorder
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = wii.accentCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

@@ -56,11 +56,11 @@ object CloudNasClient {
 <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>"""
         .toRequestBody("application/xml; charset=utf-8".toMediaType())
 
-    private val webDavClient: OkHttpClient by lazy {
+    internal val webDavClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .followRedirects(true)
             .followSslRedirects(false) // Never silently downgrade HTTPS -> HTTP
@@ -207,6 +207,22 @@ object CloudNasClient {
         return if (result.endsWith("/")) result else "$result/"
     }
 
+    internal fun buildWebDavFileUrl(
+        server: SavedCloudServer,
+        folderPath: String,
+        fileName: String
+    ): String? {
+        val safeName = WiiFtpManager.sanitizeRemoteFileName(fileName)
+        if (!WiiFtpManager.isValidRemoteName(safeName)) return null
+        val dirUrl = buildWebDavUrl(server, folderPath) ?: return null
+        val parsed = dirUrl.toHttpUrlOrNull() ?: return null
+        if (!parsed.isHttps) return null
+        return parsed.newBuilder()
+            .addPathSegment(safeName)
+            .build()
+            .toString()
+    }
+
     // --- A) Android SAF Cloud Folder Browser & Streaming Copy ---
 
     suspend fun listSafFolder(
@@ -226,7 +242,7 @@ object CloudNasClient {
                 val name = doc.name?.trim().orEmpty()
                 if (name.isBlank()) return@mapNotNull null
                 val isDir = doc.isDirectory
-                if (!isDir && !CloudSupportedExtensions.isSupported(name)) return@mapNotNull null
+                if (!isDir && !CloudSupportedExtensions.isBrowsableFile(name)) return@mapNotNull null
                 RemoteBrowserFile(
                     id = doc.uri.toString(),
                     name = name,
@@ -463,7 +479,7 @@ object CloudNasClient {
                                         URLDecoder.decode(rawLastSeg, "UTF-8")
                                     }.getOrDefault(rawLastSeg)
                                     if (WiiFtpManager.isValidRemoteName(decodedName) &&
-                                        (isDir || CloudSupportedExtensions.isSupported(decodedName))
+                                        (isDir || CloudSupportedExtensions.isBrowsableFile(decodedName))
                                     ) {
                                         val decodedPath = runCatching {
                                             URLDecoder.decode(entryPathNorm, "UTF-8")
@@ -605,7 +621,7 @@ object CloudNasClient {
                 val name = f?.name?.trim().orEmpty()
                 if (!WiiFtpManager.isValidRemoteName(name)) return@mapNotNull null
                 val isDir = f.isDirectory
-                if (!isDir && !CloudSupportedExtensions.isSupported(name)) return@mapNotNull null
+                if (!isDir && !CloudSupportedExtensions.isBrowsableFile(name)) return@mapNotNull null
                 val full = WiiFtpManager.joinRemotePath(normalizedPath, name)
                 RemoteBrowserFile(
                     id = "ftp_${server.id}_$full",
@@ -725,7 +741,7 @@ object CloudNasClient {
         }
     }
 
-    private fun openConnectedFtp(server: SavedCloudServer): FTPClient {
+    internal fun openConnectedFtp(server: SavedCloudServer): FTPClient {
         val client = FTPClient().apply {
             controlEncoding = "UTF-8"
             connectTimeout = WiiFtpManager.CONNECT_TIMEOUT_MS
@@ -753,7 +769,7 @@ object CloudNasClient {
         return client
     }
 
-    private fun closeFtpSafely(client: FTPClient?) {
+    internal fun closeFtpSafely(client: FTPClient?) {
         if (client == null) return
         try {
             if (client.isConnected) runCatching { client.logout() }

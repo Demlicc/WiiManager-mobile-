@@ -706,6 +706,82 @@ class ExampleRobolectricTest {
         com.example.cloud.CloudNasClient.deleteTempFileQuietly(tempFile)
         org.junit.Assert.assertFalse(tempFile.exists())
     }
+
+    @Test
+    fun `cloud upload client sanitizes target folders, builds HTTPS WebDAV PUT URLs, and streams with cancellation`() {
+        // 1. Target folder sanitization & default folder suggestions
+        assertEquals(
+            "/WiiSaves",
+            com.example.cloud.CloudNasUploadClient.sanitizeTargetFolderPath("/WiiSaves/", "/WiiSaves/")
+        )
+        assertEquals(
+            "/WiiGames/Sub",
+            com.example.cloud.CloudNasUploadClient.sanitizeTargetFolderPath("../../WiiGames\\Sub//", "/WiiGames/")
+        )
+        assertEquals(
+            listOf("WiiSaves", "Mario"),
+            com.example.cloud.CloudNasUploadClient.folderSegments("/WiiSaves/Mario/")
+        )
+
+        // 2. Save files are browsable but not flagged as convertible game ROMs
+        listOf("data.bin", "zelda.gci", "memcard.raw", "pokemon.sav").forEach {
+            assertTrue("Expected $it to be recognized as save file", com.example.cloud.CloudSupportedExtensions.isSaveFile(it))
+            assertTrue("Expected $it to be browsable", com.example.cloud.CloudSupportedExtensions.isBrowsableFile(it))
+            org.junit.Assert.assertFalse("Save $it should not be marked convertible game", com.example.cloud.CloudSupportedExtensions.isSupported(it))
+        }
+
+        // 3. WebDAV PUT URL builder enforces HTTPS and encodes spaces safely
+        val httpsServer = com.example.cloud.SavedCloudServer(
+            id = "srv_dav",
+            name = "Nextcloud",
+            protocol = com.example.cloud.CloudServerProtocol.WEBDAV_HTTPS,
+            hostOrUrl = "https://nas.local/remote.php/dav/files/alex/",
+            port = 443
+        )
+        val putUrl = com.example.cloud.CloudNasClient.buildWebDavFileUrl(httpsServer, "/WiiSaves/", "Mario Save.gci")
+        assertEquals("https://nas.local/remote.php/dav/files/alex/WiiSaves/Mario%20Save.gci", putUrl)
+        org.junit.Assert.assertNull(
+            com.example.cloud.CloudNasClient.buildWebDavFileUrl(
+                httpsServer.copy(hostOrUrl = "http://nas.local/dav"),
+                "/WiiSaves/",
+                "data.bin"
+            )
+        )
+
+        // 4. Streaming RequestBody transfers exact payload without buffering whole file and respects cancel()
+        val payload = ByteArray(150_000) { idx -> (idx % 251).toByte() }
+        val handle = com.example.cloud.CloudNasClient.DownloadHandle()
+        var lastReportedBytes = 0L
+        val body = com.example.cloud.CloudNasUploadClient.createStreamingUploadBody(
+            openInput = { java.io.ByteArrayInputStream(payload) },
+            fileName = "data.bin",
+            totalBytes = payload.size.toLong(),
+            handle = handle,
+            onBytesWritten = { written, _ -> lastReportedBytes = written }
+        )
+        assertEquals(payload.size.toLong(), body.contentLength())
+        val sink = okio.Buffer()
+        body.writeTo(sink)
+        assertEquals(payload.size.toLong(), lastReportedBytes)
+        org.junit.Assert.assertArrayEquals(payload, sink.readByteArray())
+
+        // Cancelled handle aborts immediately with DownloadCancelledException
+        val cancelledHandle = com.example.cloud.CloudNasClient.DownloadHandle().apply { cancel() }
+        val cancelledBody = com.example.cloud.CloudNasUploadClient.createStreamingUploadBody(
+            openInput = { java.io.ByteArrayInputStream(payload) },
+            fileName = "data.bin",
+            totalBytes = payload.size.toLong(),
+            handle = cancelledHandle,
+            onBytesWritten = { _, _ -> }
+        )
+        var caughtCancel = false
+        try {
+            cancelledBody.writeTo(okio.Buffer())
+        } catch (_: com.example.cloud.CloudNasClient.DownloadCancelledException) {
+            caughtCancel = true
+        }
+        assertTrue("Expected cancelled upload stream to abort cleanly", caughtCancel)
+    }
 }
 
 

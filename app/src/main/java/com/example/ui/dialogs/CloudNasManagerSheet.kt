@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
@@ -82,8 +83,13 @@ import com.example.R
 import com.example.cloud.CloudDownloadProgress
 import com.example.cloud.CloudNasClient
 import com.example.cloud.CloudNasPreferences
+import com.example.cloud.CloudNasUploadClient
 import com.example.cloud.CloudServerProtocol
 import com.example.cloud.CloudStorageCheckResult
+import com.example.cloud.CloudSupportedExtensions
+import com.example.cloud.CloudTransferDirection
+import com.example.cloud.CloudUploadKind
+import com.example.cloud.CloudUploadSource
 import com.example.cloud.LinkedCloudSafFolder
 import com.example.cloud.RemoteBrowserFile
 import com.example.cloud.SavedCloudServer
@@ -140,10 +146,19 @@ fun CloudNasManagerSheet(
     var downloadProgress by remember { mutableStateOf<CloudDownloadProgress?>(null) }
     var activeDownloadHandle by remember { mutableStateOf<CloudNasClient.DownloadHandle?>(null) }
     var showAddServerDialog by remember { mutableStateOf(false) }
+    var showUploadChooser by remember { mutableStateOf(false) }
+    var pendingUploadRequest by remember { mutableStateOf<PendingCloudUploadRequest?>(null) }
+    var isPackagingSaveFolder by remember { mutableStateOf(false) }
+
+    fun cleanupPendingUploadTemp(req: PendingCloudUploadRequest?) {
+        val local = req?.source as? CloudUploadSource.LocalTempFile ?: return
+        CloudNasClient.deleteTempFileQuietly(local.file)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             activeDownloadHandle?.cancel()
+            cleanupPendingUploadTemp(pendingUploadRequest)
         }
     }
 
@@ -265,15 +280,191 @@ fun CloudNasManagerSheet(
         }
     }
 
+    fun suggestedUploadFolder(kind: CloudUploadKind): String {
+        val browser = activeBrowser
+        return when (kind) {
+            CloudUploadKind.GAME_SAVE -> CloudUploadKind.GAME_SAVE.defaultFolderPath
+            CloudUploadKind.GAME_BACKUP -> when (browser) {
+                is ActiveCloudBrowserTarget.NasServer -> {
+                    if (browser.currentPath != "/") browser.currentPath else CloudUploadKind.GAME_BACKUP.defaultFolderPath
+                }
+                is ActiveCloudBrowserTarget.SafFolder -> {
+                    if (browser.uriStack.size > 1) "/" else CloudUploadKind.GAME_BACKUP.defaultFolderPath
+                }
+                null -> CloudUploadKind.GAME_BACKUP.defaultFolderPath
+            }
+        }
+    }
+
+    fun startUpload(request: PendingCloudUploadRequest, targetFolderPath: String) {
+        val browser = activeBrowser ?: run {
+            cleanupPendingUploadTemp(request)
+            return
+        }
+        val handle = CloudNasClient.DownloadHandle()
+        activeDownloadHandle = handle
+        feedbackBanner = null
+        downloadProgress = CloudDownloadProgress(
+            fileName = request.source.fileName,
+            bytesDownloaded = 0L,
+            totalBytes = request.source.sizeBytes,
+            bytesPerSecond = 0L,
+            direction = CloudTransferDirection.UPLOAD
+        )
+
+        scope.launch {
+            try {
+                val result = when (browser) {
+                    is ActiveCloudBrowserTarget.SafFolder -> {
+                        val baseUri = if (targetFolderPath == "/" || targetFolderPath.isBlank()) {
+                            browser.uriStack.last().first
+                        } else {
+                            Uri.parse(browser.folder.treeUriString)
+                        }
+                        val relativeTarget = if (targetFolderPath == "/" || targetFolderPath.isBlank()) {
+                            "/"
+                        } else {
+                            targetFolderPath
+                        }
+                        CloudNasUploadClient.uploadToSafFolder(
+                            context = context,
+                            baseFolderUri = baseUri,
+                            targetFolderPath = relativeTarget,
+                            source = request.source,
+                            handle = handle,
+                            onProgress = { p -> downloadProgress = p },
+                            onLog = onLogCloudEvent
+                        )
+                    }
+                    is ActiveCloudBrowserTarget.NasServer -> {
+                        CloudNasUploadClient.uploadToServer(
+                            context = context,
+                            server = browser.server,
+                            targetFolderPath = targetFolderPath,
+                            source = request.source,
+                            handle = handle,
+                            onProgress = { p -> downloadProgress = p },
+                            onLog = onLogCloudEvent
+                        )
+                    }
+                }
+                activeDownloadHandle = null
+                downloadProgress = null
+
+                result.onSuccess { uploadedBytes ->
+                    feedbackBanner = context.getString(
+                        R.string.cloud_upload_success,
+                        request.source.fileName,
+                        BinaryUtils.formatByteSize(uploadedBytes),
+                        targetFolderPath
+                    ) to false
+                    // Refresh directory view so newly uploaded file / folder is visible right away
+                    when (browser) {
+                        is ActiveCloudBrowserTarget.SafFolder -> openSafTarget(browser.folder, browser.uriStack)
+                        is ActiveCloudBrowserTarget.NasServer -> openNasServer(browser.server, targetFolderPath)
+                    }
+                }.onFailure { err ->
+                    feedbackBanner = if (err is CloudNasClient.DownloadCancelledException) {
+                        context.getString(R.string.ftp_transfer_cancelled) to false
+                    } else {
+                        context.getString(R.string.ftp_transfer_failed, err.message ?: "I/O") to true
+                    }
+                }
+            } finally {
+                cleanupPendingUploadTemp(request)
+            }
+        }
+    }
+
+    val uploadSaveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val meta = WiiFtpManager.querySafFileMeta(context, uri)
+        pendingUploadRequest = PendingCloudUploadRequest(
+            source = CloudUploadSource.SafDocument(
+                uriString = uri.toString(),
+                fileName = meta.fileName,
+                sizeBytes = meta.sizeBytes
+            ),
+            kind = CloudUploadKind.GAME_SAVE,
+            suggestedTargetFolder = suggestedUploadFolder(CloudUploadKind.GAME_SAVE)
+        )
+    }
+
+    val uploadSaveFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        val handle = CloudNasClient.DownloadHandle()
+        activeDownloadHandle = handle
+        isPackagingSaveFolder = true
+        feedbackBanner = null
+        scope.launch {
+            val packaged = CloudNasUploadClient.packageSafFolderToTempZip(
+                context = context,
+                folderTreeUri = treeUri,
+                handle = handle,
+                onLog = onLogCloudEvent
+            )
+            activeDownloadHandle = null
+            isPackagingSaveFolder = false
+            packaged.onSuccess { tempZipSource ->
+                pendingUploadRequest = PendingCloudUploadRequest(
+                    source = tempZipSource,
+                    kind = CloudUploadKind.GAME_SAVE,
+                    suggestedTargetFolder = suggestedUploadFolder(CloudUploadKind.GAME_SAVE)
+                )
+            }.onFailure { err ->
+                feedbackBanner = if (err is CloudNasClient.DownloadCancelledException) {
+                    context.getString(R.string.ftp_transfer_cancelled) to false
+                } else {
+                    context.getString(R.string.ftp_transfer_failed, err.message ?: "I/O") to true
+                }
+            }
+        }
+    }
+
+    val uploadGameFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val meta = WiiFtpManager.querySafFileMeta(context, uri)
+        if (!CloudSupportedExtensions.isSupported(meta.fileName)) {
+            val msg = context.getString(R.string.cloud_upload_unsupported_game, meta.fileName)
+            feedbackBanner = msg to true
+            onLogCloudEvent(LogSeverity.WARNING, msg)
+            return@rememberLauncherForActivityResult
+        }
+        pendingUploadRequest = PendingCloudUploadRequest(
+            source = CloudUploadSource.SafDocument(
+                uriString = uri.toString(),
+                fileName = meta.fileName,
+                sizeBytes = meta.sizeBytes
+            ),
+            kind = CloudUploadKind.GAME_BACKUP,
+            suggestedTargetFolder = suggestedUploadFolder(CloudUploadKind.GAME_BACKUP)
+        )
+    }
+
     val linkCloudFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri: Uri? ->
         if (treeUri == null) return@rememberLauncherForActivityResult
-        runCatching {
+        val rwGranted = runCatching {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            true
+        }.getOrDefault(false)
+        if (!rwGranted) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
         }
         val docName = DocumentFile.fromTreeUri(context, treeUri)?.name?.takeIf { it.isNotBlank() }
             ?: treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
@@ -284,7 +475,7 @@ fun CloudNasManagerSheet(
             treeUriString = treeUri.toString()
         )
         preferences.upsertSafFolder(linked)
-        onLogCloudEvent(LogSeverity.SUCCESS, "Linked Cloud SAF folder: $docName")
+        onLogCloudEvent(LogSeverity.SUCCESS, "Linked Cloud SAF folder: $docName (write=$rwGranted)")
         feedbackBanner = context.getString(R.string.cloud_saf_linked_success, docName) to false
     }
 
@@ -399,12 +590,11 @@ fun CloudNasManagerSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.cloud_target_usb_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = targetDriveName ?: stringResource(R.string.cloud_target_usb_missing),
+                                text = if (targetDriveName != null) {
+                                    stringResource(R.string.cloud_target_usb_label, targetDriveName)
+                                } else {
+                                    stringResource(R.string.cloud_target_usb_missing)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -425,7 +615,33 @@ fun CloudNasManagerSheet(
                     }
                 }
 
-                // Active Download Progress Card
+                if (isPackagingSaveFolder) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = wii.cyanGlowSubtle,
+                        border = BorderStroke(1.dp, wii.accentCyan.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = wii.accentCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.cloud_upload_packaging_save_folder),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // Active Download / Upload Progress Card
                 downloadProgress?.let { progress ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -444,7 +660,11 @@ fun CloudNasManagerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 MonoTagChip(
-                                    text = stringResource(R.string.ftp_transfer_downloading),
+                                    text = if (progress.direction == CloudTransferDirection.UPLOAD) {
+                                        stringResource(R.string.ftp_transfer_uploading)
+                                    } else {
+                                        stringResource(R.string.ftp_transfer_downloading)
+                                    },
                                     containerColor = wii.accentCyan.copy(alpha = 0.2f),
                                     contentColor = wii.accentCyan
                                 )
@@ -855,6 +1075,38 @@ fun CloudNasManagerSheet(
 
                             HorizontalDivider(color = wii.tileBorder)
 
+                            // Prominent Upload Action Bar inside Remote Browser (Game Saves & Games)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                WiiChannelButton(
+                                    onClick = { showUploadChooser = true },
+                                    accented = true,
+                                    enabled = downloadProgress == null && !isPackagingSaveFolder,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_upload_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudUpload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.cloud_btn_upload_save_or_game),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = wii.tileBorder)
+
                             if (isLoadingBrowser) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -1018,6 +1270,44 @@ fun CloudNasManagerSheet(
                 showAddServerDialog = false
             },
             onDismiss = { showAddServerDialog = false }
+        )
+    }
+
+    if (showUploadChooser) {
+        val targetLabel = when (val b = activeBrowser) {
+            is ActiveCloudBrowserTarget.SafFolder -> b.folder.displayName
+            is ActiveCloudBrowserTarget.NasServer -> "${b.server.name} (${b.server.protocol.label})"
+            null -> ""
+        }
+        UploadKindChooserDialog(
+            targetLabel = targetLabel,
+            onPickSaveFile = {
+                showUploadChooser = false
+                uploadSaveFileLauncher.launch(arrayOf("*/*"))
+            },
+            onPickSaveFolder = {
+                showUploadChooser = false
+                uploadSaveFolderLauncher.launch(null)
+            },
+            onPickGameFile = {
+                showUploadChooser = false
+                uploadGameFileLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showUploadChooser = false }
+        )
+    }
+
+    pendingUploadRequest?.let { req ->
+        ConfirmCloudUploadDialog(
+            request = req,
+            onConfirm = { targetFolder ->
+                pendingUploadRequest = null
+                startUpload(req, targetFolder)
+            },
+            onDismiss = {
+                cleanupPendingUploadTemp(req)
+                pendingUploadRequest = null
+            }
         )
     }
 }

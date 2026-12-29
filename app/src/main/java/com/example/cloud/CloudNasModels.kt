@@ -56,12 +56,41 @@ data class RemoteBrowserFile(
         get() = !isDirectory && CloudSupportedExtensions.isSupported(name)
 }
 
+enum class CloudTransferDirection {
+    DOWNLOAD,
+    UPLOAD
+}
+
+enum class CloudUploadKind(val defaultFolderPath: String) {
+    GAME_SAVE("/WiiSaves/"),
+    GAME_BACKUP("/WiiGames/")
+}
+
+sealed interface CloudUploadSource {
+    val fileName: String
+    val sizeBytes: Long
+
+    data class SafDocument(
+        val uriString: String,
+        override val fileName: String,
+        override val sizeBytes: Long
+    ) : CloudUploadSource
+
+    data class LocalTempFile(
+        val file: java.io.File,
+        override val fileName: String,
+        override val sizeBytes: Long,
+        val bundledFileCount: Int = 1
+    ) : CloudUploadSource
+}
+
 data class CloudDownloadProgress(
     val fileName: String,
     val bytesDownloaded: Long,
     val totalBytes: Long,
     val bytesPerSecond: Long,
-    val isCancelling: Boolean = false
+    val isCancelling: Boolean = false,
+    val direction: CloudTransferDirection = CloudTransferDirection.DOWNLOAD
 ) {
     val fraction: Float?
         get() = if (totalBytes > 0L) {
@@ -83,8 +112,22 @@ object CloudSupportedExtensions {
         ".n64", ".z64", ".sfc"
     )
 
+    val SAVE_EXTENSIONS: Set<String> = setOf(
+        ".bin", ".gci", ".raw", ".sav", ".dat",
+        ".srm", ".eep", ".fla", ".mpk"
+    )
+
     fun isSupported(fileName: String): Boolean {
         val lower = fileName.trim().lowercase(Locale.US)
         return SUPPORTED_EXTENSIONS.any { lower.endsWith(it) }
     }
+
+    fun isSaveFile(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.US)
+        return SAVE_EXTENSIONS.any { lower.endsWith(it) }
+    }
+
+    fun isBrowsableFile(fileName: String): Boolean =
+        isSupported(fileName) || isSaveFile(fileName)
 }
+
