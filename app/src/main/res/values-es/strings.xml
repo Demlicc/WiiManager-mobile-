@@ -791,4 +791,9 @@
     <string name="action_set_target_usb_sd">Elegir unidad destino USB / SD</string>
     <string name="action_change_target_usb_sd">Cambiar destino USB / SD (%1$s)</string>
     <string name="drive_select_usb_sd_short">Elegir USB / SD</string>
+
+    <!-- Actualizador en la app: Novedades -->
+    <string name="update_dialog_whats_new_title">¿Qué hay de nuevo en %1$s?</string>
+    <string name="update_dialog_no_notes_hint">No se incluyeron detalles de cambios para esta versión.</string>
+    <string name="update_dialog_downloading_title">Descargando actualización %1$s</string>
 </resources>

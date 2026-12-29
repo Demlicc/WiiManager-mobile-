@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -232,25 +234,88 @@ jobs:
           git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/$RELEASE_TAG"
 
+      - name: Generate Release Notes ("Was ist neu?")
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          APK_FILENAME: WiiManagerMobile-v1.0.${{ github.run_number }}.apk
+          SIGNATURE_STATUS: ${{ steps.signing.outputs.signature_status }}
+          SHA256_FP: ${{ steps.verify_apk.outputs.sha256_fingerprint }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' --exclude "$RELEASE_VERSION" HEAD^ 2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ]; then
+            RAW_COMMITS="$(git log --no-merges --pretty=format:%s "${PREV_TAG}..HEAD" -n 8 2>/dev/null || true)"
+          else
+            RAW_COMMITS="$(git log --no-merges --pretty=format:%s -n 5 2>/dev/null || true)"
+          fi
+
+          WHATS_NEW=""
+          COUNT=0
+          while IFS= read -r line; do
+            clean="$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+            [ -z "$clean" ] && continue
+            lower="$(printf '%s' "$clean" | tr '[:upper:]' '[:lower:]')"
+            # Skip uninformative generic commit messages
+            case "$lower" in
+              merge\ *|wip|wip:*|update|updates|fix|fixes|tmp|temp|test|cleanup|minor|initial\ commit|update\ readme*|bump\ version*)
+                continue
+                ;;
+            esac
+            if [ "${#clean}" -lt 8 ]; then
+              continue
+            fi
+            WHATS_NEW="${WHATS_NEW}- ${clean}"$'\n'
+            COUNT=$((COUNT + 1))
+            [ "$COUNT" -ge 5 ] && break
+          done <<< "$RAW_COMMITS"
+
+          # Fallback to top highlights from CHANGELOG.md if commit messages were generic/unavailable
+          if [ -z "$WHATS_NEW" ] && [ -f CHANGELOG.md ]; then
+            WHATS_NEW="$(awk '
+              /^## / { if (in_top) exit; in_top=1; next }
+              in_top && /^- / && count < 4 { print $0; count++ }
+            ' CHANGELOG.md || true)"
+            if [ -n "$WHATS_NEW" ]; then
+              WHATS_NEW="${WHATS_NEW}"$'\n'
+            fi
+          fi
+
+          # Final clean default block if neither commits nor CHANGELOG entries were extracted
+          if [ -z "$WHATS_NEW" ]; then
+            WHATS_NEW="- Aktuelle Verbesserungen, Fehlerbehebungen und Stabilitäts-Updates für Wii Manager Mobile."$'\n'"- Alle Details findest du in CHANGELOG.md und in den automatischen GitHub-Release-Notes unten."$'\n'
+          fi
+
+          {
+            echo "## Was ist neu?"
+            printf '%s' "$WHATS_NEW"
+            echo ""
+            echo "### Build & Download"
+            echo "- **Version:** \`${RELEASE_VERSION}\` (Branch/Ref: \`${REF_NAME}\`, Commit \`${COMMIT_SHA}\`)"
+            echo "- **Datei:** \`${APK_FILENAME}\` (v1 + v2 signiert & verifiziert)"
+            echo "- **${SIGNATURE_STATUS}**"
+            echo "- **SHA-256-Fingerprint:** \`${SHA256_FP}\`"
+            echo ""
+            echo "Vollständige Übersicht aller Änderungen siehe [\`CHANGELOG.md\`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/CHANGELOG.md) und [\`README.md\`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/README.md)."
+            echo ""
+            echo "### Installationshinweis"
+            echo "APK herunterladen und auf Android (7.0+ / API 24+) installieren. Bei der ersten Installation außerhalb des Play Stores zeigt Android ggf. kurz den **Google Play Protect Scan** („Wird gescannt…“) an – kurz warten, bis die Prüfung abgeschlossen ist, und danach installieren."
+          } > dist/release-notes.md
+
+          cat dist/release-notes.md
+
       - name: Publish Versioned APK to GitHub Release
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Wii Manager Mobile v1.0.${{ github.run_number }}
-          body: |
-            Automatischer Build aus `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
-
-            - **Version:** `v1.0.${{ github.run_number }}`
-            - **Datei:** `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
-            - **${{ steps.signing.outputs.signature_status }}**
-            - **SHA-256-Fingerprint:** `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-
-            ### Highlights & Änderungen
-            Vollständige Übersicht aller Funktionen (RVZ/WIA/ISO → WBFS, Homebrew App-Info & Smart-Quellen, WLAN-FTP, Cloud & NAS inkl. Direkt-Konvertierung & Save-/Spiele-Upload, 7-Modul-Selbsttest, dynamischer In-App-Updater mit APK-Bereinigung) siehe [`CHANGELOG.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/CHANGELOG.md) und [`README.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/README.md).
-
-            ### Installationshinweis
-            APK herunterladen und auf Android (7.0+ / API 24+) installieren. Bei der ersten Installation außerhalb des Play Stores zeigt Android ggf. kurz den **Google Play Protect Scan** („Wird gescannt…“) an – kurz warten, bis die Prüfung abgeschlossen ist, und danach installieren.
+          body_path: dist/release-notes.md
+          generate_release_notes: true
           files: dist/WiiManagerMobile-v1.0.${{ github.run_number }}.apk
           draft: false
           prerelease: false
@@ -264,14 +329,8 @@ jobs:
         with:
           files: dist/WiiManagerMobile-v1.0.${{ github.run_number }}.apk
           name: Wii Manager Mobile ${{ github.ref_name }}
-          body: |
-            Release `${{ github.ref_name }}` (Commit `${{ github.sha }}`).
-
-            - **Datei:** `WiiManagerMobile-v1.0.${{ github.run_number }}.apk` (v1 + v2 signiert & verifiziert)
-            - **${{ steps.signing.outputs.signature_status }}**
-            - **SHA-256-Fingerprint:** `${{ steps.verify_apk.outputs.sha256_fingerprint }}`
-
-            Alle Neuerungen stehen in [`CHANGELOG.md`](https://github.com/Demlicc/WiiManager-mobile-/blob/main/CHANGELOG.md). Beim ersten Sideloading-Install zeigt Android ggf. kurz den **Google Play Protect Scan** – einfach kurz abwarten und anschließend installieren.
+          body_path: dist/release-notes.md
+          generate_release_notes: true
           draft: false
           prerelease: false
           make_latest: true

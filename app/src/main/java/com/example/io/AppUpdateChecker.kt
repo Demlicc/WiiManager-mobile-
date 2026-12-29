@@ -32,6 +32,17 @@ data class AppUpdateInfo(
     val updateKey: String
 )
 
+enum class ReleaseNoteLineKind {
+    HEADING,
+    BULLET,
+    PARAGRAPH
+}
+
+data class FormattedReleaseNoteLine(
+    val kind: ReleaseNoteLineKind,
+    val text: String
+)
+
 sealed interface AppUpdateCheckResult {
     data class UpdateAvailable(val info: AppUpdateInfo) : AppUpdateCheckResult
     data object UpToDate : AppUpdateCheckResult
@@ -152,6 +163,93 @@ object AppUpdateChecker {
     fun formatReleaseDateShort(epochMs: Long): String {
         if (epochMs <= 0L) return ""
         return DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()).format(Date(epochMs))
+    }
+
+    /**
+     * Converts raw GitHub Release Markdown (`body`) into compact, readable lines
+     * for the in-app "What's new?" changelog box. Strips `#`, `**`, backticks,
+     * link URLs, HTML comments, and redundant top "What's new?" headers.
+     */
+    fun formatReleaseNotes(rawBody: String, maxLines: Int = 40): List<FormattedReleaseNoteLine> {
+        if (rawBody.isBlank()) return emptyList()
+        val withoutHtmlComments = rawBody
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL)), "")
+
+        val headingRegex = Regex("^#{1,6}\\s+(.+)$")
+        val bulletRegex = Regex("^\\s*(?:[-*+•]|\\d+[.)])\\s+(.+)$")
+        val quoteRegex = Regex("^\\s*>+\\s*(.*)$")
+        val hrRegex = Regex("^\\s*([-*_])(?:\\s*\\1){2,}\\s*$")
+
+        val result = mutableListOf<FormattedReleaseNoteLine>()
+        for (rawLine in withoutHtmlComments.lineSequence()) {
+            if (result.size >= maxLines) break
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || hrRegex.matches(trimmed)) continue
+
+            val headingMatch = headingRegex.matchEntire(trimmed)
+            if (headingMatch != null) {
+                val cleaned = cleanInlineMarkdown(headingMatch.groupValues[1])
+                if (cleaned.isEmpty()) continue
+                // Avoid duplicating the dialog's own "What's new in vX.X.X?" header as the first line
+                if (result.isEmpty() && isRedundantWhatsNewHeading(cleaned)) continue
+                if (result.lastOrNull()?.let { it.kind == ReleaseNoteLineKind.HEADING && it.text.equals(cleaned, ignoreCase = true) } == true) {
+                    continue
+                }
+                result += FormattedReleaseNoteLine(ReleaseNoteLineKind.HEADING, cleaned)
+                continue
+            }
+
+            val bulletMatch = bulletRegex.matchEntire(rawLine)
+            if (bulletMatch != null) {
+                val cleaned = cleanInlineMarkdown(bulletMatch.groupValues[1])
+                if (cleaned.isNotEmpty()) {
+                    result += FormattedReleaseNoteLine(ReleaseNoteLineKind.BULLET, cleaned)
+                }
+                continue
+            }
+
+            val quoteMatch = quoteRegex.matchEntire(rawLine)
+            val contentSource = quoteMatch?.groupValues?.get(1) ?: trimmed
+            val cleaned = cleanInlineMarkdown(contentSource)
+            if (cleaned.isNotEmpty()) {
+                result += FormattedReleaseNoteLine(ReleaseNoteLineKind.PARAGRAPH, cleaned)
+            }
+        }
+        return result
+    }
+
+    private fun isRedundantWhatsNewHeading(heading: String): Boolean {
+        val normalized = heading.lowercase(Locale.ROOT).trim().trimEnd('?', ':', '!')
+        return normalized == "was ist neu" ||
+            normalized == "what's new" ||
+            normalized == "whats new" ||
+            normalized == "what's changed" ||
+            normalized == "whats changed" ||
+            normalized == "neuerungen" ||
+            normalized == "changelog"
+    }
+
+    internal fun cleanInlineMarkdown(raw: String): String {
+        var text = raw.trim()
+        if (text.isEmpty()) return ""
+        // Images ![alt](url) -> alt
+        text = text.replace(Regex("!\\[([^\\]]*)\\]\\([^)]+\\)"), "$1")
+        // Links [label](url) -> label
+        text = text.replace(Regex("\\[([^\\]]+)\\]\\([^)]+\\)"), "$1")
+        // Inline code `code` -> code
+        text = text.replace(Regex("`([^`]+)`"), "$1")
+        // Bold **text** or __text__ -> text
+        text = text.replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
+        text = text.replace(Regex("__(.+?)__"), "$1")
+        // Strikethrough ~~text~~ -> text
+        text = text.replace(Regex("~~(.+?)~~"), "$1")
+        // Italic *text* -> text (avoid breaking standalone math/wildcards)
+        text = text.replace(Regex("(?<!\\*)\\*([^*\\s][^*]*?[^*\\s]|[^*\\s])\\*(?!\\*)"), "$1")
+        // Strip leftover leading/trailing markdown markers & normalize spaces
+        text = text.replace(Regex("\\s{2,}"), " ").trim()
+        return text
     }
 
     fun isNewerRelease(

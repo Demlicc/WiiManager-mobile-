@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +44,8 @@ import com.example.R
 import com.example.io.AppUpdateChecker
 import com.example.io.AppUpdateInfo
 import com.example.io.BinaryUtils
+import com.example.io.FormattedReleaseNoteLine
+import com.example.io.ReleaseNoteLineKind
 import com.example.ui.components.MonoTagChip
 import com.example.ui.components.WiiChannelButton
 import com.example.ui.components.WiiChannelOutlinedButton
@@ -62,6 +66,9 @@ fun AppUpdateDialog(
 ) {
     val wii = WiiTheme.colors
     val releaseDate = AppUpdateChecker.formatReleaseDateShort(updateInfo.publishedAtEpochMs)
+    val formattedNotes = remember(updateInfo.releaseNotes) {
+        AppUpdateChecker.formatReleaseNotes(updateInfo.releaseNotes)
+    }
     val canDirectDownload = !updateInfo.apkDownloadUrl.isNullOrBlank() && updateInfo.apkFileName.isNotBlank()
     val hasDownloadedApk = !updateState.downloadedApkPath.isNullOrBlank()
 
@@ -84,7 +91,11 @@ fun AppUpdateDialog(
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
-                    text = stringResource(R.string.update_dialog_title),
+                    text = if (updateState.isDownloading) {
+                        stringResource(R.string.update_dialog_downloading_title, updateInfo.displayVersion)
+                    } else {
+                        stringResource(R.string.update_dialog_title)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -157,34 +168,13 @@ fun AppUpdateDialog(
                     )
                 }
 
-                if (updateInfo.releaseNotes.isNotBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(R.string.update_dialog_notes_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = wii.tileSurfaceElevated,
-                            border = BorderStroke(1.dp, wii.tileBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 132.dp)
-                        ) {
-                            Text(
-                                text = updateInfo.releaseNotes.trim(),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = MonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(10.dp)
-                            )
-                        }
-                    }
-                }
+                // Compact, scrollable "What's new in vX.X.X?" changelog panel
+                // Always shown before and during download so users immediately see what changed.
+                WhatsNewNotesPanel(
+                    displayVersion = updateInfo.displayVersion,
+                    lines = formattedNotes,
+                    isCompactForDownload = updateState.isDownloading
+                )
 
                 // Live download progress bar
                 if (updateState.isDownloading) {
@@ -469,4 +459,119 @@ fun AppUpdateDialog(
             }
         }
     )
+}
+
+@Composable
+private fun WhatsNewNotesPanel(
+    displayVersion: String,
+    lines: List<FormattedReleaseNoteLine>,
+    isCompactForDownload: Boolean
+) {
+    val wii = WiiTheme.colors
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("update_whats_new_section")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.NewReleases,
+                contentDescription = null,
+                tint = wii.accentCyan,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = stringResource(R.string.update_dialog_whats_new_title, displayVersion),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = wii.accentCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("update_whats_new_title")
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = wii.tileSurfaceElevated,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (lines.isNotEmpty()) {
+                    wii.accentCyan.copy(alpha = if (wii.isDark) 0.28f else 0.35f)
+                } else {
+                    wii.tileBorder
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = if (isCompactForDownload) 116.dp else 156.dp)
+                .testTag("update_whats_new_box")
+        ) {
+            if (lines.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.update_dialog_no_notes_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("update_whats_new_empty_text")
+                )
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    lines.forEachIndexed { index, line ->
+                        when (line.kind) {
+                            ReleaseNoteLineKind.HEADING -> {
+                                if (index > 0) {
+                                    Spacer(Modifier.height(2.dp))
+                                }
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = wii.accentCyan
+                                )
+                            }
+                            ReleaseNoteLineKind.BULLET -> {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = wii.accentCyan
+                                    )
+                                    Text(
+                                        text = line.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            ReleaseNoteLineKind.PARAGRAPH -> {
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

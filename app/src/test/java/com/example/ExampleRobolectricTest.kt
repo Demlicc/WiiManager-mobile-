@@ -953,6 +953,66 @@ class ExampleRobolectricTest {
             assertTrue("USB/SD header ($locale) should clearly indicate USB / SD", usbHeader.contains("USB", ignoreCase = true))
         }
     }
+
+    @Test
+    fun `app update release notes parser cleans markdown and handles empty body honestly`() {
+        val rawMarkdown = """
+            <!-- auto-generated -->
+            ## Was ist neu?
+            - **Interner Speicher:** Klare Beschriftung ohne `USB / SD`-Verwechslung
+            * Verbesserter [In-App-Updater](https://github.com/Demlicc/WiiManager-mobile-/releases)
+            ---
+            ### Hinweise
+            APK herunterladen und *direkt* installieren.
+        """.trimIndent()
+
+        val formatted = com.example.io.AppUpdateChecker.formatReleaseNotes(rawMarkdown)
+        assertEquals(4, formatted.size)
+        // Top redundant "Was ist neu?" heading is skipped because the dialog header already displays it
+        assertEquals(com.example.io.ReleaseNoteLineKind.BULLET, formatted[0].kind)
+        assertEquals("Interner Speicher: Klare Beschriftung ohne USB / SD-Verwechslung", formatted[0].text)
+        assertEquals(com.example.io.ReleaseNoteLineKind.BULLET, formatted[1].kind)
+        assertEquals("Verbesserter In-App-Updater", formatted[1].text)
+        assertEquals(com.example.io.ReleaseNoteLineKind.HEADING, formatted[2].kind)
+        assertEquals("Hinweise", formatted[2].text)
+        assertEquals(com.example.io.ReleaseNoteLineKind.PARAGRAPH, formatted[3].kind)
+        assertEquals("APK herunterladen und direkt installieren.", formatted[3].text)
+
+        // Empty or comment-only body returns an empty list so UI renders the honest fallback string
+        assertTrue(com.example.io.AppUpdateChecker.formatReleaseNotes("").isEmpty())
+        assertTrue(com.example.io.AppUpdateChecker.formatReleaseNotes("   \n<!-- empty -->\n---").isEmpty())
+
+        // Verify JSON body extraction on release object with null/empty body vs populated body
+        val jsonWithBody = """
+            {
+              "tag_name": "v1.0.42",
+              "name": "Wii Manager Mobile v1.0.42",
+              "body": "## Was ist neu?\n- Schnellerer Start",
+              "html_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/tag/v1.0.42",
+              "published_at": "2026-12-29T12:00:00Z",
+              "assets": [
+                {
+                  "name": "WiiManagerMobile-v1.0.42.apk",
+                  "browser_download_url": "https://github.com/Demlicc/WiiManager-mobile-/releases/download/v1.0.42/WiiManagerMobile-v1.0.42.apk",
+                  "size": 12345678,
+                  "updated_at": "2026-12-29T12:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.io.AppUpdateChecker.parseLatestReleaseJson(
+            jsonText = jsonWithBody,
+            fallbackHtmlUrl = "https://github.com/Demlicc/WiiManager-mobile-/releases/latest"
+        )
+        assertEquals("v1.0.42", parsed.displayVersion)
+        val parsedNotes = com.example.io.AppUpdateChecker.formatReleaseNotes(parsed.releaseNotes)
+        assertEquals(1, parsedNotes.size)
+        assertEquals("Schnellerer Start", parsedNotes.first().text)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(context.getString(R.string.update_dialog_whats_new_title, "v1.0.42").contains("v1.0.42"))
+        assertTrue(context.getString(R.string.update_dialog_no_notes_hint).isNotBlank())
+    }
 }
 
 

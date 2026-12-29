@@ -791,4 +791,9 @@
     <string name="action_set_target_usb_sd">USB / SD-Ziellaufwerk wählen</string>
     <string name="action_change_target_usb_sd">USB / SD-Ziellaufwerk ändern (%1$s)</string>
     <string name="drive_select_usb_sd_short">USB / SD wählen</string>
+
+    <!-- In-App-Updater: Was ist neu? -->
+    <string name="update_dialog_whats_new_title">Was ist neu in %1$s?</string>
+    <string name="update_dialog_no_notes_hint">Keine Änderungsdetails hinterlegt.</string>
+    <string name="update_dialog_downloading_title">Update %1$s wird geladen</string>
 </resources>

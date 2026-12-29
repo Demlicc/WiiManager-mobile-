@@ -791,4 +791,9 @@
     <string name="action_set_target_usb_sd">Choisir lecteur cible USB / SD</string>
     <string name="action_change_target_usb_sd">Changer cible USB / SD (%1$s)</string>
     <string name="drive_select_usb_sd_short">Choisir USB / SD</string>
+
+    <!-- Mise à jour intégrée : Nouveautés -->
+    <string name="update_dialog_whats_new_title">Nouveautés dans %1$s</string>
+    <string name="update_dialog_no_notes_hint">Aucun détail de modification renseigné pour cette version.</string>
+    <string name="update_dialog_downloading_title">Téléchargement de la mise à jour %1$s</string>
 </resources>
