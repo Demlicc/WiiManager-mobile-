@@ -186,7 +186,6 @@ object AppUpdateInstaller {
                 }
 
                 if (totalRead <= 4L || !hasZipMagicHeader(tempFile)) {
-                    tempFile.delete()
                     return@withContext Result.failure(IOException("Downloaded file is not a valid APK archive"))
                 }
                 if (targetFile.exists()) {
@@ -194,17 +193,18 @@ object AppUpdateInstaller {
                 }
                 if (!tempFile.renameTo(targetFile)) {
                     tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
                 }
                 onProgress(totalRead, if (totalBytes > 0L) totalBytes else totalRead)
                 Result.success(targetFile)
             }
         } catch (ce: CancellationException) {
-            runCatching { tempFile.delete() }
             throw ce
         } catch (e: Exception) {
-            runCatching { tempFile.delete() }
             Result.failure(e)
+        } finally {
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
         }
     }
 

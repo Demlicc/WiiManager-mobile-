@@ -156,6 +156,22 @@ object CloudNasClient {
         return removed
     }
 
+    /**
+     * Deletes all orphaned files inside `cacheDir/wmm_cloud_tmp/` during cold app launch,
+     * when no Cloud/NAS/FTP download or upload session can be active yet.
+     */
+    fun cleanupAllTempFilesOnStartup(context: Context): Int {
+        val dir = File(context.cacheDir, TEMP_CACHE_SUBDIR)
+        if (!dir.exists() || !dir.isDirectory) return 0
+        var removed = 0
+        dir.listFiles()?.forEach { child ->
+            if (runCatching { child.deleteRecursively() }.getOrDefault(false)) {
+                removed++
+            }
+        }
+        return removed
+    }
+
     fun validateServerConfig(server: SavedCloudServer): String? {
         val host = server.hostOrUrl.trim()
         if (host.isBlank() || host.any { it.isWhitespace() || it.isISOControl() }) {

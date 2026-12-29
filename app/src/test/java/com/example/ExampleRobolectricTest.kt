@@ -847,6 +847,52 @@ class ExampleRobolectricTest {
         assertTrue(prefs.getBoolean(com.example.audio.BackgroundMusicManager.KEY_BGM_ENABLED, false))
         manager.release()
     }
+
+    @Test
+    fun `coil image cache is capped at 25 MiB globally and startup cleanup removes orphaned cache files`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Verify bounded Coil disk cache limit (25 MiB, <= 30 MiB) and global installation
+        assertEquals(25L * 1024L * 1024L, com.example.io.HomebrewImageLoader.DISK_CACHE_BYTES)
+        com.example.io.HomebrewImageLoader.installAsGlobalImageLoader(context)
+        val globalLoader = coil.Coil.imageLoader(context)
+        val diskCache = globalLoader.diskCache
+        org.junit.Assert.assertNotNull(diskCache)
+        assertEquals(com.example.io.HomebrewImageLoader.DISK_CACHE_BYTES, diskCache!!.maxSize)
+
+        // 2. Verify legacy Coil default image_cache cleanup
+        val legacyCoilDir = File(context.cacheDir, com.example.io.HomebrewImageLoader.LEGACY_COIL_DEFAULT_CACHE_DIR).apply { mkdirs() }
+        File(legacyCoilDir, "old_tile.0").writeBytes(ByteArray(2048) { 0x42 })
+        val freedLegacy = com.example.io.HomebrewImageLoader.cleanupLegacyDefaultCoilCache(context)
+        assertTrue("Expected legacy Coil cache bytes to be freed", freedLegacy >= 2048L)
+        org.junit.Assert.assertFalse(legacyCoilDir.exists())
+
+        // 3. Verify cold-start cleanup removes even fresh (<24h) orphaned files in wmm_cloud_tmp
+        val cloudTmp = com.example.cloud.CloudNasClient.createSafeTempFile(context, "interrupted_game.wbfs")
+        cloudTmp.writeBytes(ByteArray(1024) { 0x11 })
+        assertTrue(cloudTmp.exists())
+        val removedCloud = com.example.cloud.CloudNasClient.cleanupAllTempFilesOnStartup(context)
+        assertTrue("Expected orphaned cloud temp entry to be removed", removedCloud >= 1)
+        org.junit.Assert.assertFalse(cloudTmp.exists())
+
+        // 4. Verify orphaned root cacheDir temp files are deleted while legitimate cache files survive
+        val oscPart = File(context.cacheDir, "osc_test_123.part").apply { writeText("partial") }
+        val wiiloadPart = File(context.cacheDir, "wiiload_local_999.part").apply { writeText("partial") }
+        val selfTestDir = File(context.cacheDir, "wmm_selftest_leftover").apply {
+            mkdirs()
+            File(this, "probe.bin").writeText("probe")
+        }
+        val githubCatalog = File(context.cacheDir, "github_homebrew_catalog_v1.json").apply { writeText("{}") }
+
+        val removedRoot = com.example.viewmodel.TinyWiiViewModel.cleanupOrphanedRootCacheTempFiles(context)
+        assertTrue(removedRoot >= 3)
+        org.junit.Assert.assertFalse(oscPart.exists())
+        org.junit.Assert.assertFalse(wiiloadPart.exists())
+        org.junit.Assert.assertFalse(selfTestDir.exists())
+        assertTrue("Legitimate small catalog cache must be preserved", githubCatalog.exists())
+        githubCatalog.delete()
+    }
 }
+
 
 

@@ -1038,10 +1038,14 @@ object EmulatorRomSupport {
         )
     }
 
+    private const val MAX_SEVEN_Z_INSPECT_TEMP_STAGING_BYTES = 16L * 1024L * 1024L // 16 MiB cap for scan-only fallback
+
     /**
      * Inspects a .7z archive header using Apache Commons Compress SevenZFile and peeks up to 64 KiB
      * of the first disc image entry header in RAM so Wii (0x5D1C9EA3) vs GameCube (0xC2339F3D)
      * vs PS1 discs inside .7z are accurately classified without full extraction.
+     *
+     * Never stages large (>16 MiB) non-seekable .7z files into cacheDir during read-only library scans.
      */
     fun inspectSevenZipForRetroRom(
         context: Context,
@@ -1050,7 +1054,11 @@ object EmulatorRomSupport {
         customEmulators: List<CustomEmulatorConfig> = emptyList()
     ): ZipRomInspection {
         return runCatching {
-            withSevenZFile(context, uri) { sevenZ ->
+            withSevenZFile(
+                context = context,
+                uri = uri,
+                maxTempStagingBytes = MAX_SEVEN_Z_INSPECT_TEMP_STAGING_BYTES
+            ) { sevenZ ->
                 val names = mutableListOf<String>()
                 val headerHints = HashMap<String, ByteArray>()
                 var uncompressed = 0L
@@ -1117,7 +1125,8 @@ object EmulatorRomSupport {
 
     private fun openSevenZFileWithOptionalTemp(
         context: Context,
-        uri: Uri
+        uri: Uri,
+        maxTempStagingBytes: Long = Long.MAX_VALUE
     ): Triple<SevenZFile, AutoCloseable?, File?> {
         val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
         if (pfd != null) {
@@ -1136,10 +1145,13 @@ object EmulatorRomSupport {
         }
 
         // Fallback for non-seekable SAF document providers: stage into wmm_stream_tmp and always clean up
-        val tmpDir = getStreamTempDir(context)
         val srcSize = runCatching {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
         }.getOrDefault(0L)
+        if (srcSize > maxTempStagingBytes) {
+            throw IOException("Skipping .7z temp staging above cap ($srcSize > $maxTempStagingBytes bytes)")
+        }
+        val tmpDir = getStreamTempDir(context)
         if (srcSize > 0L) {
             ensureTempSpaceAvailable(context, srcSize, ".7z-Archiv")
         }
@@ -1147,14 +1159,25 @@ object EmulatorRomSupport {
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 BufferedOutputStream(FileOutputStream(tmp), ARCHIVE_STREAM_BUFFER_BYTES).use { out ->
-                    input.copyTo(out, ARCHIVE_STREAM_BUFFER_BYTES)
+                    val buf = ByteArray(ARCHIVE_STREAM_BUFFER_BYTES)
+                    var copied = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        copied += n
+                        if (copied > maxTempStagingBytes) {
+                            throw IOException("Aborted .7z temp staging above cap ($copied > $maxTempStagingBytes bytes)")
+                        }
+                        out.write(buf, 0, n)
+                    }
                     out.flush()
                 }
             } ?: throw IOException("Konnte .7z-Archiv nicht öffnen")
             val sevenZ = SevenZFile.builder().setFile(tmp).get()
             return Triple(sevenZ, null, tmp)
         } catch (t: Throwable) {
-            tmp.delete()
+            runCatching { tmp.delete() }
             throw t
         }
     }
@@ -1162,14 +1185,19 @@ object EmulatorRomSupport {
     private inline fun <T> withSevenZFile(
         context: Context,
         uri: Uri,
+        maxTempStagingBytes: Long = Long.MAX_VALUE,
         block: (SevenZFile) -> T
     ): T {
-        val (sevenZ, extraCloseable, tempFile) = openSevenZFileWithOptionalTemp(context, uri)
+        val (sevenZ, extraCloseable, tempFile) = openSevenZFileWithOptionalTemp(
+            context = context,
+            uri = uri,
+            maxTempStagingBytes = maxTempStagingBytes
+        )
         try {
             return sevenZ.use(block)
         } finally {
             runCatching { extraCloseable?.close() }
-            tempFile?.delete()
+            runCatching { tempFile?.delete() }
         }
     }
 

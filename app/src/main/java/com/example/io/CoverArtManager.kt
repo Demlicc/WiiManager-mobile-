@@ -143,6 +143,7 @@ object CoverArtManager {
         artType: CoverArtType,
         url: String
     ): File? {
+        var tmpFile: File? = null
         return try {
             val req = Request.Builder()
                 .url(url)
@@ -157,6 +158,7 @@ object CoverArtManager {
                 val dir = getCoversDir(context)
                 val target = File(dir, "${gameId}_${artType.apiDir}.png")
                 val tmp = File(dir, "${gameId}_${artType.apiDir}.tmp")
+                tmpFile = tmp
 
                 body.byteStream().use { input ->
                     FileOutputStream(tmp).use { out ->
@@ -166,18 +168,22 @@ object CoverArtManager {
                 }
 
                 if (tmp.length() <= 256L) {
-                    tmp.delete()
                     return null
                 }
                 if (target.exists()) target.delete()
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true)
-                    tmp.delete()
+                } else {
+                    tmpFile = null
                 }
                 target
             }
         } catch (_: Exception) {
             null
+        } finally {
+            tmpFile?.let { f ->
+                if (f.exists()) runCatching { f.delete() }
+            }
         }
     }
 

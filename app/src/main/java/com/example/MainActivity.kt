@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.io.HomebrewImageLoader.installAsGlobalImageLoader(applicationContext)
         backgroundMusicManager = BackgroundMusicManager.getInstance(applicationContext)
         lifecycle.addObserver(bgmLifecycleObserver)
         enableEdgeToEdge()

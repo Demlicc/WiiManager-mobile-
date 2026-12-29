@@ -248,8 +248,10 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         )
         viewModelScope.launch {
             val updateCleanup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.example.io.HomebrewImageLoader.cleanupLegacyDefaultCoilCache(context)
                 com.example.tools.EmulatorRomSupport.cleanupStreamTempDir(context)
-                com.example.cloud.CloudNasClient.cleanupStaleTempFiles(context)
+                com.example.cloud.CloudNasClient.cleanupAllTempFilesOnStartup(context)
+                cleanupOrphanedRootCacheTempFiles(context)
                 com.example.io.AppUpdateInstaller.cleanupCachedUpdateApks(context)
             }
             if (updateCleanup.deletedFiles > 0) {
@@ -2832,6 +2834,28 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
             LibrarySortOrder.SIZE_DESC -> filtered.sortedByDescending { it.totalSizeBytes }
             LibrarySortOrder.SIZE_ASC -> filtered.sortedBy { it.totalSizeBytes }
             LibrarySortOrder.FORMAT -> filtered.sortedBy { it.format.name }
+        }
+    }
+
+    companion object {
+        internal fun cleanupOrphanedRootCacheTempFiles(context: android.content.Context): Int {
+            val cacheDir = context.cacheDir ?: return 0
+            if (!cacheDir.exists() || !cacheDir.isDirectory) return 0
+            var removed = 0
+            cacheDir.listFiles()?.forEach { entry ->
+                val name = entry.name
+                val isOrphanedTemp = when {
+                    entry.isDirectory -> name.startsWith("wmm_selftest")
+                    entry.isFile -> name.startsWith("wmm_selftest") ||
+                        (name.endsWith(".part", ignoreCase = true) &&
+                            (name.startsWith("osc_") || name.startsWith("wiiload_")))
+                    else -> false
+                }
+                if (isOrphanedTemp && runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+                    removed++
+                }
+            }
+            return removed
         }
     }
 }

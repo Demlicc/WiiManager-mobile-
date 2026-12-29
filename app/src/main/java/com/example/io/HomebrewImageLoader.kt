@@ -20,11 +20,15 @@ import okhttp3.OkHttpClient
 object HomebrewImageLoader {
 
     const val USER_AGENT = "WiiManagerMobile"
-    private const val DISK_CACHE_DIR = "homebrew_images"
-    private const val DISK_CACHE_BYTES = 64L * 1024L * 1024L // 64 MiB
+    const val DISK_CACHE_DIR = "homebrew_images"
+    const val LEGACY_COIL_DEFAULT_CACHE_DIR = "image_cache"
+    const val DISK_CACHE_BYTES = 25L * 1024L * 1024L // 25 MiB strict disk cache cap
 
     @Volatile
     private var cachedLoader: ImageLoader? = null
+
+    @Volatile
+    private var globalLoaderInstalled: Boolean = false
 
     private val okHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
@@ -47,6 +51,42 @@ object HomebrewImageLoader {
                 chain.proceed(req)
             }
             .build()
+    }
+
+    /**
+     * Registers this bounded 25 MiB ImageLoader as Coil's global singleton so every
+     * AsyncImage (cover art, detail dialogs, Homebrew cards) shares one capped disk cache
+     * and never spawns Coil's unconfigured default cache (up to 250 MB in cacheDir/image_cache/).
+     */
+    fun installAsGlobalImageLoader(context: Context) {
+        if (globalLoaderInstalled) return
+        val appContext = context.applicationContext
+        synchronized(this) {
+            if (globalLoaderInstalled) return
+            coil.Coil.setImageLoader { get(appContext) }
+            globalLoaderInstalled = true
+        }
+    }
+
+    /**
+     * Removes any leftover legacy Coil default cacheDir/image_cache directory created before
+     * the global bounded ImageLoader was installed.
+     */
+    fun cleanupLegacyDefaultCoilCache(context: Context): Long {
+        val legacyDir = File(context.cacheDir, LEGACY_COIL_DEFAULT_CACHE_DIR)
+        if (!legacyDir.exists()) return 0L
+        var freedBytes = 0L
+        runCatching {
+            legacyDir.walkBottomUp().forEach { entry ->
+                if (entry.isFile) {
+                    val len = entry.length().coerceAtLeast(0L)
+                    if (entry.delete()) freedBytes += len
+                } else {
+                    entry.delete()
+                }
+            }
+        }
+        return freedBytes
     }
 
     fun get(context: Context): ImageLoader {
