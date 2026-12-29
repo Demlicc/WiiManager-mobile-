@@ -2227,6 +2227,10 @@ class TinyWiiViewModel(application: Application) : AndroidViewModel(application)
         jobQueueManager.log(severity, "CLOUD_NAS", message)
     }
 
+    fun logBgmEvent(severity: LogSeverity, message: String) {
+        jobQueueManager.log(severity, "BGM", message)
+    }
+
     /**
      * Hands a file downloaded into `cacheDir/wmm_cloud_tmp/` off to the existing
      * conversion & USB/SD transfer pipeline, awaits job completion/cancellation,

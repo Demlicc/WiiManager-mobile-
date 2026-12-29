@@ -782,6 +782,71 @@ class ExampleRobolectricTest {
         }
         assertTrue("Expected cancelled upload stream to abort cleanly", caughtCancel)
     }
+
+    @Test
+    fun `background music manager loads prefs synchronously, retries transient focus denial, and never disables prefs on error`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences(
+            com.example.audio.BackgroundMusicManager.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        prefs.edit()
+            .clear()
+            .putBoolean(com.example.audio.BackgroundMusicManager.KEY_BGM_ENABLED, true)
+            .putFloat(com.example.audio.BackgroundMusicManager.KEY_BGM_VOLUME, 0.2f)
+            .commit()
+
+        val focusCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val playerCreations = java.util.concurrent.atomic.AtomicInteger(0)
+        val loggedEvents = mutableListOf<Pair<com.example.model.LogSeverity, String>>()
+
+        // Use an invalid raw resource id on purpose to also verify prepare errors never turn off KEY_BGM_ENABLED
+        val manager = com.example.audio.BackgroundMusicManager(
+            context = context,
+            trackResIds = listOf(123456),
+            retryDelayMs = 10L,
+            externalMusicCheck = { false },
+            audioFocusRequester = {
+                if (focusCalls.incrementAndGet() == 1) {
+                    android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED
+                } else {
+                    android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                }
+            },
+            playerFactory = {
+                playerCreations.incrementAndGet()
+                android.media.MediaPlayer()
+            }
+        )
+
+        // 1. Synchronous preference read before first start
+        assertTrue(manager.isEnabled.value)
+        assertEquals(0.2f, manager.volume.value, 0.001f)
+
+        // 2. First ON_RESUME gets transient focus denial -> schedules delayed retry & buffers startup log
+        manager.onAppResume()
+        assertEquals(1, focusCalls.get())
+        assertEquals(0, playerCreations.get())
+
+        // Attaching log callback flushes buffered early startup log
+        manager.setLogCallback { sev, msg -> loggedEvents.add(sev to msg) }
+        assertTrue("Expected deferred start log to be flushed", loggedEvents.any { it.second.contains("deferred") })
+
+        // 3. Advance main looper so delayed retry runs, obtains audio focus, and attempts MediaPlayer init
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+        assertEquals(2, focusCalls.get())
+        assertEquals(1, playerCreations.get())
+
+        // 4. Even when raw resource loading fails in unit test, KEY_BGM_ENABLED must stay true in SharedPreferences
+        assertTrue(manager.isEnabled.value)
+        assertTrue(prefs.getBoolean(com.example.audio.BackgroundMusicManager.KEY_BGM_ENABLED, false))
+        assertTrue("Expected prepare failure log", loggedEvents.any { it.second.contains("prepareAsync failed") })
+
+        // 5. ON_PAUSE cleanly pauses/abandons without disabling preference
+        manager.onAppPause()
+        assertTrue(prefs.getBoolean(com.example.audio.BackgroundMusicManager.KEY_BGM_ENABLED, false))
+        manager.release()
+    }
 }
 
 

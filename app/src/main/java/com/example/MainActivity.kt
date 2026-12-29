@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +79,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.audio.BackgroundMusicManager
@@ -115,6 +118,16 @@ import com.example.viewmodel.TinyWiiViewModel
 
 class MainActivity : ComponentActivity() {
     private lateinit var backgroundMusicManager: BackgroundMusicManager
+    private val bgmLifecycleObserver = LifecycleEventObserver { _, event ->
+        if (!::backgroundMusicManager.isInitialized) return@LifecycleEventObserver
+        when (event) {
+            Lifecycle.Event.ON_RESUME -> backgroundMusicManager.onAppResume()
+            Lifecycle.Event.ON_PAUSE -> backgroundMusicManager.onAppPause()
+            Lifecycle.Event.ON_STOP -> backgroundMusicManager.onAppStop()
+            Lifecycle.Event.ON_DESTROY -> backgroundMusicManager.onAppDestroy(isFinishing = isFinishing)
+            else -> Unit
+        }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
@@ -123,6 +136,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         backgroundMusicManager = BackgroundMusicManager.getInstance(applicationContext)
+        lifecycle.addObserver(bgmLifecycleObserver)
         enableEdgeToEdge()
         setContent {
             val viewModel: TinyWiiViewModel = viewModel()
@@ -146,34 +160,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::backgroundMusicManager.isInitialized) {
-            backgroundMusicManager.onAppResume()
-        }
-    }
-
-    override fun onPause() {
-        if (::backgroundMusicManager.isInitialized) {
-            backgroundMusicManager.onAppPause()
-        }
-        super.onPause()
-    }
-
-    override fun onStop() {
-        if (::backgroundMusicManager.isInitialized) {
-            backgroundMusicManager.onAppStop()
-        }
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        if (::backgroundMusicManager.isInitialized) {
-            backgroundMusicManager.onAppDestroy(isFinishing = isFinishing)
-        }
-        super.onDestroy()
     }
 }
 
@@ -199,6 +185,14 @@ fun TinyWiiApp(
     val context = LocalContext.current
     val musicManager = remember(context, backgroundMusicManager) {
         backgroundMusicManager ?: BackgroundMusicManager.getInstance(context.applicationContext)
+    }
+    DisposableEffect(musicManager, viewModel) {
+        musicManager.setLogCallback { severity, message ->
+            viewModel.logBgmEvent(severity, message)
+        }
+        onDispose {
+            musicManager.setLogCallback(null)
+        }
     }
     val bgmEnabled by musicManager.isEnabled.collectAsStateWithLifecycle()
     val bgmVolume by musicManager.volume.collectAsStateWithLifecycle()
