@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Compression du dossier en ZIP…</string>
     <string name="cloud_upload_unsupported_game">Format de jeu non pris en charge : %1$s</string>
     <string name="cloud_upload_success">Envoyé : %1$s (%2$s) → %3$s</string>
+
+    <!-- Bibliothèque : Séparation claire Stockage interne vs USB / SD -->
+    <string name="library_header_internal_subtitle">Interne (Stockage du téléphone)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (Lecteur externe)</string>
+    <string name="library_internal_empty_title">Ajouter un dossier du stockage interne</string>
+    <string name="library_internal_helper">Choisis le dossier de ton téléphone où se trouvent tes jeux (p. ex. Downloads ou WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Choisir un dossier de jeux</string>
+    <string name="library_internal_pick_folder_short">Choisir dossier</string>
+    <string name="library_internal_no_folder_short">Aucun dossier de jeux lié</string>
+    <string name="library_usb_empty_title">Connecter USB / Carte SD</string>
+    <string name="library_usb_empty_body">Sélectionne ta clé USB ou carte SD pour lier des dossiers externes Wii, GameCube et émulateurs.</string>
+    <string name="library_usb_pick_drive_btn">Choisir USB / SD</string>
+    <string name="library_usb_no_folder_short">Aucun lecteur externe connecté</string>
+    <string name="library_folders_change_or_add_btn">Modifier / +</string>
+    <string name="library_folders_more_count">+%1$d autres</string>
+    <string name="library_internal_dialog_title">Dossiers du stockage interne</string>
+    <string name="library_usb_dialog_title">Dossiers USB / SD (externes)</string>
+    <string name="library_dialog_add_another_internal_btn">Ajouter un autre dossier de jeux</string>
+    <string name="library_dialog_add_another_usb_btn">Ajouter un dossier USB / SD</string>
+    <string name="library_dialog_remove_folder_cd">Retirer le dossier</string>
+    <string name="action_add_internal_folder">Dossier de jeux (Stockage interne)</string>
+    <string name="action_set_target_usb_sd">Choisir lecteur cible USB / SD</string>
+    <string name="action_change_target_usb_sd">Changer cible USB / SD (%1$s)</string>
+    <string name="drive_select_usb_sd_short">Choisir USB / SD</string>
 </resources>

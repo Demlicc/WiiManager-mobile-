@@ -113,6 +113,42 @@ object SafTreeHelper {
         return docId?.substringAfterLast(':')?.ifBlank { docId } ?: treeUri.lastPathSegment ?: "Storage"
     }
 
+    /**
+     * Formats a persisted SAF tree URI string into a clean, readable folder path
+     * (e.g. "content://.../tree/primary%3ADownload%2FWiiGames" -> "/Download/WiiGames").
+     */
+    fun formatReadableFolderPath(uriString: String, fallbackDisplayName: String): String {
+        val trimmed = uriString.trim()
+        if (trimmed.isEmpty()) return fallbackDisplayName
+        val decodedDocId = runCatching {
+            val parsed = Uri.parse(trimmed)
+            runCatching { DocumentsContract.getTreeDocumentId(parsed) }.getOrNull()
+                ?: runCatching { DocumentsContract.getDocumentId(parsed) }.getOrNull()
+                ?: parsed.lastPathSegment
+        }.getOrNull()
+            ?: runCatching {
+                val afterTree = trimmed.substringAfter("/tree/", "")
+                if (afterTree.isNotEmpty()) Uri.decode(afterTree.substringBefore("/document/")) else null
+            }.getOrNull()
+
+        if (decodedDocId.isNullOrBlank()) return fallbackDisplayName
+
+        return if (decodedDocId.contains(':')) {
+            val volume = decodedDocId.substringBefore(':').trim()
+            val relPath = decodedDocId.substringAfter(':').trim().trim('/')
+            when {
+                volume.equals("primary", ignoreCase = true) || volume.equals("home", ignoreCase = true) -> {
+                    if (relPath.isEmpty()) "/" else "/$relPath"
+                }
+                relPath.isEmpty() -> "$volume:/"
+                else -> "$volume:/$relPath"
+            }
+        } else {
+            val clean = decodedDocId.trim('/')
+            if (clean.isEmpty()) fallbackDisplayName else "/$clean"
+        }
+    }
+
     fun detectStorageSourceType(context: Context, uri: Uri): StorageSourceType {
         val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
             ?: runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()

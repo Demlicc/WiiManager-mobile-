@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Packaging save folder as ZIP…</string>
     <string name="cloud_upload_unsupported_game">Unsupported game format: %1$s (use .wbfs, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc)</string>
     <string name="cloud_upload_success">Uploaded: %1$s (%2$s) → %3$s</string>
+
+    <!-- Library Internal Storage vs USB / SD Clear Labeling -->
+    <string name="library_header_internal_subtitle">Internal (Phone Storage)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (External Drive)</string>
+    <string name="library_internal_empty_title">Add Folder from Internal Storage</string>
+    <string name="library_internal_helper">Choose the folder on your phone where your games are stored (e.g. Downloads or WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Choose Game Folder</string>
+    <string name="library_internal_pick_folder_short">Choose Folder</string>
+    <string name="library_internal_no_folder_short">No game folder linked yet</string>
+    <string name="library_usb_empty_title">Connect USB / SD Drive</string>
+    <string name="library_usb_empty_body">Select your USB drive or SD card to link external Wii, GameCube, and emulator folders.</string>
+    <string name="library_usb_pick_drive_btn">Choose USB / SD Drive</string>
+    <string name="library_usb_no_folder_short">No external drive connected</string>
+    <string name="library_folders_change_or_add_btn">Add / Change</string>
+    <string name="library_folders_more_count">+%1$d more</string>
+    <string name="library_internal_dialog_title">Internal Storage Folders</string>
+    <string name="library_usb_dialog_title">USB / SD Folders (External)</string>
+    <string name="library_dialog_add_another_internal_btn">Add Another Game Folder</string>
+    <string name="library_dialog_add_another_usb_btn">Add USB / SD Folder</string>
+    <string name="library_dialog_remove_folder_cd">Remove folder</string>
+    <string name="action_add_internal_folder">Game Folder (Internal Storage)</string>
+    <string name="action_set_target_usb_sd">Select USB / SD Target Drive</string>
+    <string name="action_change_target_usb_sd">Change USB / SD Target Drive (%1$s)</string>
+    <string name="drive_select_usb_sd_short">Select USB / SD</string>
 </resources>

@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Empaquetando carpeta de partidas en ZIP…</string>
     <string name="cloud_upload_unsupported_game">Formato de juego no compatible: %1$s</string>
     <string name="cloud_upload_success">Subido: %1$s (%2$s) → %3$s</string>
+
+    <!-- Biblioteca: Separación clara Almacenamiento interno vs USB / SD -->
+    <string name="library_header_internal_subtitle">Interno (Memoria del teléfono)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (Unidad externa)</string>
+    <string name="library_internal_empty_title">Añadir carpeta del almacenamiento interno</string>
+    <string name="library_internal_helper">Elige la carpeta de tu teléfono donde están tus juegos (p. ej. Downloads o WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Elegir carpeta de juegos</string>
+    <string name="library_internal_pick_folder_short">Elegir carpeta</string>
+    <string name="library_internal_no_folder_short">Ninguna carpeta de juegos vinculada</string>
+    <string name="library_usb_empty_title">Conectar USB / Tarjeta SD</string>
+    <string name="library_usb_empty_body">Selecciona tu memoria USB o tarjeta SD para vincular carpetas externas de Wii, GameCube y emuladores.</string>
+    <string name="library_usb_pick_drive_btn">Elegir USB / SD</string>
+    <string name="library_usb_no_folder_short">Ninguna unidad externa conectada</string>
+    <string name="library_folders_change_or_add_btn">Cambiar / +</string>
+    <string name="library_folders_more_count">+%1$d más</string>
+    <string name="library_internal_dialog_title">Carpetas del almacenamiento interno</string>
+    <string name="library_usb_dialog_title">Carpetas USB / SD (externas)</string>
+    <string name="library_dialog_add_another_internal_btn">Añadir otra carpeta de juegos</string>
+    <string name="library_dialog_add_another_usb_btn">Añadir carpeta USB / SD</string>
+    <string name="library_dialog_remove_folder_cd">Quitar carpeta</string>
+    <string name="action_add_internal_folder">Carpeta de juegos (Interno)</string>
+    <string name="action_set_target_usb_sd">Elegir unidad destino USB / SD</string>
+    <string name="action_change_target_usb_sd">Cambiar destino USB / SD (%1$s)</string>
+    <string name="drive_select_usb_sd_short">Elegir USB / SD</string>
 </resources>

@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Save-Ordner wird als ZIP gepackt…</string>
     <string name="cloud_upload_unsupported_game">Nicht unterstütztes Spielformat: %1$s (.wbfs, .rvz, .wia, .iso, .gcz, .gcm, .n64, .z64, .sfc)</string>
     <string name="cloud_upload_success">Hochgeladen: %1$s (%2$s) → %3$s</string>
+
+    <!-- Bibliothek: Klare Trennung Interner Speicher vs. USB / SD -->
+    <string name="library_header_internal_subtitle">Intern (Handy-Speicher)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (externes Laufwerk)</string>
+    <string name="library_internal_empty_title">Ordner aus internem Speicher hinzufügen</string>
+    <string name="library_internal_helper">Wähle den Ordner auf deinem Handy, in dem deine Spiele liegen (z. B. Downloads oder WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Spiele-Ordner wählen</string>
+    <string name="library_internal_pick_folder_short">Ordner wählen</string>
+    <string name="library_internal_no_folder_short">Noch kein Spiele-Ordner gewählt</string>
+    <string name="library_usb_empty_title">USB / SD-Karte verbinden</string>
+    <string name="library_usb_empty_body">Wähle deinen USB-Stick oder deine SD-Karte, um externe Wii-, GameCube- und Emulator-Ordner einzubinden.</string>
+    <string name="library_usb_pick_drive_btn">USB / SD-Karte wählen</string>
+    <string name="library_usb_no_folder_short">Kein externes Laufwerk verbunden</string>
+    <string name="library_folders_change_or_add_btn">Ordner + / Ändern</string>
+    <string name="library_folders_more_count">+%1$d weitere</string>
+    <string name="library_internal_dialog_title">Ordner im internen Speicher</string>
+    <string name="library_usb_dialog_title">USB / SD-Ordner (extern)</string>
+    <string name="library_dialog_add_another_internal_btn">Weiteren Spiele-Ordner hinzufügen</string>
+    <string name="library_dialog_add_another_usb_btn">USB / SD-Ordner hinzufügen</string>
+    <string name="library_dialog_remove_folder_cd">Ordner entfernen</string>
+    <string name="action_add_internal_folder">Spiele-Ordner (Interner Speicher)</string>
+    <string name="action_set_target_usb_sd">USB / SD-Ziellaufwerk wählen</string>
+    <string name="action_change_target_usb_sd">USB / SD-Ziellaufwerk ändern (%1$s)</string>
+    <string name="drive_select_usb_sd_short">USB / SD wählen</string>
 </resources>

@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Creazione archivio ZIP dei salvataggi…</string>
     <string name="cloud_upload_unsupported_game">Formato di gioco non supportato: %1$s</string>
     <string name="cloud_upload_success">Caricato: %1$s (%2$s) → %3$s</string>
+
+    <!-- Libreria: Separazione chiara Memoria interna vs USB / SD -->
+    <string name="library_header_internal_subtitle">Interno (Memoria del telefono)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (Unità esterna)</string>
+    <string name="library_internal_empty_title">Aggiungi cartella dalla memoria interna</string>
+    <string name="library_internal_helper">Scegli la cartella sul tuo telefono in cui si trovano i tuoi giochi (es. Downloads o WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Scegli cartella giochi</string>
+    <string name="library_internal_pick_folder_short">Scegli cartella</string>
+    <string name="library_internal_no_folder_short">Nessuna cartella giochi collegata</string>
+    <string name="library_usb_empty_title">Collega USB / Scheda SD</string>
+    <string name="library_usb_empty_body">Seleziona la chiavetta USB o la scheda SD per collegare cartelle esterne Wii, GameCube ed emulatori.</string>
+    <string name="library_usb_pick_drive_btn">Scegli USB / SD</string>
+    <string name="library_usb_no_folder_short">Nessuna unità esterna collegata</string>
+    <string name="library_folders_change_or_add_btn">Cambia / +</string>
+    <string name="library_folders_more_count">+%1$d altre</string>
+    <string name="library_internal_dialog_title">Cartelle della memoria interna</string>
+    <string name="library_usb_dialog_title">Cartelle USB / SD (esterne)</string>
+    <string name="library_dialog_add_another_internal_btn">Aggiungi un\'altra cartella giochi</string>
+    <string name="library_dialog_add_another_usb_btn">Aggiungi cartella USB / SD</string>
+    <string name="library_dialog_remove_folder_cd">Rimuovi cartella</string>
+    <string name="action_add_internal_folder">Cartella giochi (Memoria interna)</string>
+    <string name="action_set_target_usb_sd">Scegli unità destinazione USB / SD</string>
+    <string name="action_change_target_usb_sd">Cambia destinazione USB / SD (%1$s)</string>
+    <string name="drive_select_usb_sd_short">Scegli USB / SD</string>
 </resources>

@@ -366,7 +366,7 @@ fun TinyWiiApp(
     val driveChipLabel = if (hasTargetDrive) {
         uiState.settings.targetDriveName ?: stringResource(R.string.drive_active_target)
     } else {
-        stringResource(R.string.drive_select_target)
+        stringResource(R.string.drive_select_usb_sd_short)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -409,25 +409,37 @@ fun TinyWiiApp(
                                         onDismissRequest = { showDriveMenu = false }
                                     ) {
                                         DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Filled.CreateNewFolder,
+                                                    contentDescription = null,
+                                                    tint = wii.accentCyan
+                                                )
+                                            },
+                                            text = { Text(stringResource(R.string.action_add_internal_folder)) },
+                                            onClick = {
+                                                showDriveMenu = false
+                                                mountFolderLauncher.launch(null)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Filled.Usb,
+                                                    contentDescription = null,
+                                                    tint = wii.accentCyan
+                                                )
+                                            },
                                             text = {
                                                 Text(
                                                     text = uiState.settings.targetDriveName?.let {
-                                                        "${stringResource(R.string.action_change_target)} ($it)"
-                                                    } ?: stringResource(R.string.action_set_target)
+                                                        stringResource(R.string.action_change_target_usb_sd, it)
+                                                    } ?: stringResource(R.string.action_set_target_usb_sd)
                                                 )
                                             },
                                             onClick = {
                                                 showDriveMenu = false
                                                 targetDriveLauncher.launch(null)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null) },
-                                            text = { Text(stringResource(R.string.action_add_folder)) },
-                                            onClick = {
-                                                showDriveMenu = false
-                                                mountFolderLauncher.launch(null)
                                             }
                                         )
                                     }
@@ -551,6 +563,7 @@ fun TinyWiiApp(
                             LibraryScreen(
                                 state = uiState,
                                 onMountFolder = { mountFolderLauncher.launch(null) },
+                                onRemoveMountedFolder = { viewModel.removeMountedFolder(it) },
                                 onImportGames = { importGamesLauncher.launch(arrayOf("*/*")) },
                                 onPickTargetDrive = { targetDriveLauncher.launch(null) },
                                 onRescan = { viewModel.rescanLibrary() },

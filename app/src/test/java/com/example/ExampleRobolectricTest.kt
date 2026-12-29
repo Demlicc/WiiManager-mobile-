@@ -892,6 +892,67 @@ class ExampleRobolectricTest {
         assertTrue("Legitimate small catalog cache must be preserved", githubCatalog.exists())
         githubCatalog.delete()
     }
+
+    @Test
+    fun `internal storage library labels never mention USB or SD and formatReadableFolderPath formats SAF paths cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // Readable SAF path formatting
+        assertEquals(
+            "/Download/WiiGames",
+            com.example.io.SafTreeHelper.formatReadableFolderPath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FWiiGames",
+                "WiiGames"
+            )
+        )
+        assertEquals(
+            "/",
+            com.example.io.SafTreeHelper.formatReadableFolderPath(
+                "content://com.android.externalstorage.documents/tree/primary%3A",
+                "Internal"
+            )
+        )
+        assertEquals(
+            "1A2B-3C4D:/wbfs",
+            com.example.io.SafTreeHelper.formatReadableFolderPath(
+                "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3Awbfs",
+                "wbfs"
+            )
+        )
+        assertEquals(
+            "WiiGames",
+            com.example.io.SafTreeHelper.formatReadableFolderPath("", "WiiGames")
+        )
+
+        // Verify EN and DE internal-storage Library strings never falsely say USB or SD
+        val internalResIds = listOf(
+            R.string.library_header_internal_subtitle,
+            R.string.library_internal_empty_title,
+            R.string.library_internal_helper,
+            R.string.library_internal_pick_folder_btn,
+            R.string.library_internal_dialog_title,
+            R.string.action_add_internal_folder
+        )
+        listOf(java.util.Locale.ENGLISH, java.util.Locale.GERMAN).forEach { locale ->
+            val cfg = android.content.res.Configuration(context.resources.configuration)
+            cfg.setLocale(locale)
+            val localized = context.createConfigurationContext(cfg)
+            internalResIds.forEach { resId ->
+                val text = localized.getString(resId)
+                assertTrue("Expected non-blank internal string for $locale", text.isNotBlank())
+                org.junit.Assert.assertFalse(
+                    "Internal storage string '$text' ($locale) must not reference USB",
+                    text.contains("USB", ignoreCase = true)
+                )
+                org.junit.Assert.assertFalse(
+                    "Internal storage string '$text' ($locale) must not reference SD-Karte/SD card",
+                    text.contains("SD-", ignoreCase = true) || text.contains("SD ", ignoreCase = true)
+                )
+            }
+            val usbHeader = localized.getString(R.string.library_header_usb_sd_subtitle)
+            assertTrue("USB/SD header ($locale) should clearly indicate USB / SD", usbHeader.contains("USB", ignoreCase = true))
+        }
+    }
 }
 
 

@@ -767,4 +767,28 @@
     <string name="cloud_upload_packaging_save_folder">Compactando pasta de saves em ZIP…</string>
     <string name="cloud_upload_unsupported_game">Formato de jogo não suportado: %1$s</string>
     <string name="cloud_upload_success">Enviado: %1$s (%2$s) → %3$s</string>
+
+    <!-- Biblioteca: Separação clara Armazenamento interno vs USB / SD -->
+    <string name="library_header_internal_subtitle">Interno (Armazenamento do celular)</string>
+    <string name="library_header_usb_sd_subtitle">USB / SD (Unidade externa)</string>
+    <string name="library_internal_empty_title">Adicionar pasta do armazenamento interno</string>
+    <string name="library_internal_helper">Escolha a pasta no seu celular onde estão seus jogos (ex.: Downloads ou WiiGames).</string>
+    <string name="library_internal_pick_folder_btn">Escolher pasta de jogos</string>
+    <string name="library_internal_pick_folder_short">Escolher pasta</string>
+    <string name="library_internal_no_folder_short">Nenhuma pasta de jogos vinculada</string>
+    <string name="library_usb_empty_title">Conectar USB / Cartão SD</string>
+    <string name="library_usb_empty_body">Selecione seu pendrive USB ou cartão SD para vincular pastas externas de Wii, GameCube e emuladores.</string>
+    <string name="library_usb_pick_drive_btn">Escolher USB / SD</string>
+    <string name="library_usb_no_folder_short">Nenhuma unidade externa conectada</string>
+    <string name="library_folders_change_or_add_btn">Alterar / +</string>
+    <string name="library_folders_more_count">+%1$d mais</string>
+    <string name="library_internal_dialog_title">Pastas no armazenamento interno</string>
+    <string name="library_usb_dialog_title">Pastas USB / SD (externas)</string>
+    <string name="library_dialog_add_another_internal_btn">Adicionar outra pasta de jogos</string>
+    <string name="library_dialog_add_another_usb_btn">Adicionar pasta USB / SD</string>
+    <string name="library_dialog_remove_folder_cd">Remover pasta</string>
+    <string name="action_add_internal_folder">Pasta de jogos (Interno)</string>
+    <string name="action_set_target_usb_sd">Escolher unidade destino USB / SD</string>
+    <string name="action_change_target_usb_sd">Alterar destino USB / SD (%1$s)</string>
+    <string name="drive_select_usb_sd_short">Escolher USB / SD</string>
 </resources>
